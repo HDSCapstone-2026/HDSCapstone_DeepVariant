@@ -3,3 +3,14 @@ __pycache__/
 results/
 gatk-baseline-*.out
 gatk-baseline-*.err
+
+.nextflow/
+.nextflow.log*
+work/
+gatk-nextflow-*.out
+gatk-nextflow-*.err
+
+logs/
+validation-fixtures/
+validation-results/
+validation-work/
