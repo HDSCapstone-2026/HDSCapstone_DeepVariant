@@ -1,9 +1,7 @@
 # Federated Learning and Evaluation for Joint Variant Calling using DeepVariant
-## HDSC325 Capstone Project 4: 
+## HDSC325 Capstone Project 4 
 
-Authors:
-Adriana Manjon
-Hengyuan Wang
+**Authors:** Adriana Manjon & Hengyuan Wang
 
 ## Overview
 A Nextflow pipeline that streams CRAM data directly from the [1000 Genomes DRAGEN v4.4.7 S3 bucket](s3://1000genomes-dragen-v4-4-7) (no full-file download required), calls variants with DeepVariant (GPU-accelerated), and validates accuracy against GIAB truth sets using hap.py/vcfeval. Built for FASRC HPC, using Singularity for containerized tools and conda for hap.py/rtg-tools.
@@ -56,9 +54,3 @@ Edit `manifest.csv` to add target sample/region rows (`sample, region`).
 - **RTG Tools auto-sizes its JVM heap off total physical node RAM**, not SLURM cgroup limit — causes silent OOM-kills (exit 137) under SLURM even with generous `memory` directives. Fix: `environment_setup.sh` sets `RTG_MEM=20G` in the conda env's `rtg.cfg`. (a similar value under your job's actual allocation could also be used)
 - **hap.py's confident BED must be intersected to the called region** — passing the genome-wide GIAB confident BED against a region-limited VCF produces near-zero recall (everything outside the called region counts as a false negative). Always use the region-restricted `IntersectConfidentBed` output, never the raw GIAB BED, for region-limited runs.
 - **Biocontainers images use musl libc (Alpine-based)** — host `glibc` binaries (e.g. bind-mounted Java/RTG) will fail to load inside them. Use a conda environment instead of trying to bridge musl/glibc containers.
-
-## Next Steps
-- [ ] Add ROC plot generation from hap.py's `.roc.all.csv.gz` output
-- [ ] Scale to full chromosome / whole-genome regions for statistically robust accuracy metrics
-- [ ] Expand manifest to full 3,202-sample set
-- [ ] Design federated silo partitioning strategy
