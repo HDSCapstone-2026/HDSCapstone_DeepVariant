@@ -51,7 +51,38 @@ Edit `manifest.csv` to add target sample/region rows (`sample, region`).
 - SLURM scheduler with GPU partition access
 
 ## Outputs
+All outputs are written under `results/<sample_id>/`, organized by pipeline stage:
 
+```
+results/
+└── <sample_id>/
+├── deepvariant/
+│ ├── <sample_id><region>.vcf.gz            # Called variants (SNPs + indels)
+│ ├── <sample_id><region>.vcf.gz.tbi        # Index for the VCF
+│ └── <sample_id>_<region>.g.vcf.gz         # gVCF — includes reference-confident blocks,
+│                                           # needed for downstream joint/cohort genotyping
+│ 
+└── happy/                                  # Only produced for GIAB samples (currently NA12878)
+├── <sample_id>_happy_eval.summary.csv      # Headline precision/recall/F1 by variant type
+├── <sample_id>_happy_eval.extended.csv     # Same metrics broken out by additional strata
+├── <sample_id>_happy_eval.vcf.gz           # Annotated comparison VCF (TP/FP/FN per record)
+├── <sample_id>_happy_eval.roc.all.csv.gz   # Precision/recall at each quality threshold
+└── <sample_id>_roc.png                     # ROC-style precision-recall plot (IN PROGRESS - not yet available)
+```
+
+### Interpreting `*.summary.csv`
+
+One row per variant type (`SNP`, `INDEL`) × filter level (`ALL`, `PASS`). For accuracy assessment, use the **`PASS`** rows — these reflect DeepVariant's actual filtered output, matching real-world usage.
+
+| Column | Meaning |
+|---|---|
+| `TRUTH.TOTAL` | Number of GIAB truth variants within the evaluated region |
+| `TRUTH.TP` | Truth variants correctly called (true positives) |
+| `TRUTH.FN` | Truth variants missed (false negatives) |
+| `QUERY.FP` | Called variants not in truth (false positives) |
+| `METRIC.Recall` | TP / (TP + FN) — fraction of real variants found |
+| `METRIC.Precision` | TP / (TP + FP) — fraction of calls that are correct |
+| `METRIC.F1_Score` | Harmonic mean of precision and recall |
 
 ## Troubleshooting
 - **SSL cert errors inside Singularity containers**: minimal biocontainers used for this project lacked a CA bundle; `environment_setup.sh` copies the host's bundle to `./certs/` and processes pass it via `SSL_CERT_FILE`/`CURL_CA_BUNDLE`.
