@@ -21,7 +21,6 @@ Once complete, these results will serve as a baseline for comparison against var
 ## Planned
 - Joint genotyping step with GLNexus
 - DeepVariant fine-tuning on 1000Genomes & GIAB
-- Federated silo partitioning logic for training and joint genotyping
 
 ## Nextflow Pipeline Steps
 1. **StreamCRAM** — extracts a region from a sample's remote CRAM via `samtools view -T <ref> <url> <region>`
