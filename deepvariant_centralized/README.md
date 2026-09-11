@@ -1,0 +1,65 @@
+# Centralized DeepVariant Baseline Pipeline
+## HDSC325 Capstone Project 4 
+
+**Authors:** Adriana Manjon & Hengyuan Wang
+
+## Overview
+A Nextflow pipeline that streams CRAM data directly from the [1000 Genomes DRAGEN v4.4.7 S3 bucket](s3://1000genomes-dragen-v4-4-7) (no full-file download required), calls variants with DeepVariant (GPU-accelerated), and validates accuracy against GIAB truth sets using hap.py/vcfeval. Built for FASRC HPC, using Singularity for containerized tools and conda for hap.py/rtg-tools. 
+
+Once complete, these results will serve as a baseline for comparison against variant calling results using the federated learning framework.
+
+## Current Status
+- CRAM region-streaming from S3 (no local full-file downloads)
+- DeepVariant variant calling (GPU-accelerated via Singularity)
+- hap.py/vcfeval accuracy validation against GIAB (NA12878/HG001)
+- Region-restricted confident-BED intersection for meaningful accuracy metrics
+
+## In Progress
+- ROC plot generation
+- Scaling to full sample manifest / whole-genome regions
+
+## Planned
+- Joint genotyping step with GLNexus
+- DeepVariant fine-tuning on 1000Genomes & GIAB
+- Federated silo partitioning logic for training and joint genotyping
+
+## Nextflow Pipeline Steps
+1. **StreamCRAM** — extracts a region from a sample's remote CRAM via `samtools view -T <ref> <url> <region>`
+2. **IndexBAM** — indexes the extracted BAM
+3. **DeepVariant** — calls variants (GPU Singularity container)
+4. **RegionBed / IntersectConfidentBed** — builds a region-restricted GIAB confident-regions BED (required for meaningful hap.py scoring — see Troubleshooting)
+5. **HapPyEval** — compares DeepVariant output against GIAB truth (NA12878 only)
+
+## Setup
+```bash
+git clone https://github.com/adriana-manjon/HDSCapstone_DeepVariant.git
+cd HDSCapstone_DeepVariant/deepvariant_centralized
+bash environment_setup.sh
+```
+This pulls Singularity containers ([samtools](https://hub.docker.com/r/staphb/samtools), [DeepVariant-GPU](https://github.com/google/deepvariant), [bedtools](https://github.com/arq5x/bedtools2)), sets up the `happy_eval` conda environment, downloads and indexes the GRCh38 reference, builds the vcfeval SDF template, and installs Nextflow locally.
+
+## Running
+```bash
+sbatch dv_central_nextflow.sbatch
+```
+Edit `manifest.csv` to add target sample/region rows (`sample, region`).
+
+## Requirements
+- Singularity/Apptainer
+- A `jdk` module (Java 17+)
+- conda/mamba (or Miniforge module)
+- SLURM scheduler with GPU partition access
+
+## Outputs
+
+
+## Troubleshooting
+- **SSL cert errors inside Singularity containers**: minimal biocontainers used for this project lacked a CA bundle; `environment_setup.sh` copies the host's bundle to `./certs/` and processes pass it via `SSL_CERT_FILE`/`CURL_CA_BUNDLE`.
+- **`conda run` misresolves Java for this environment** — always invoke `rtg`/`hap.py` via direct `conda activate` + direct binary paths, not `conda run -n ... <cmd>`.
+- **RTG Tools auto-sizes its JVM heap off total physical node RAM**, not SLURM cgroup limit — causes silent OOM-kills (exit 137) under SLURM even with generous `memory` directives. Fix: `environment_setup.sh` sets `RTG_MEM=20G` in the conda env's `rtg.cfg`. (a similar value under your job's actual allocation could also be used)
+- **hap.py's confident BED must be intersected to the called region** — passing the genome-wide GIAB confident BED against a region-limited VCF produces near-zero recall (everything outside the called region counts as a false negative). Always use the region-restricted `IntersectConfidentBed` output, never the raw GIAB BED, for region-limited runs.
+- **Biocontainers images use musl libc (Alpine-based)** — host `glibc` binaries (e.g. bind-mounted Java/RTG) will fail to load inside them. Use a conda environment instead of trying to bridge musl/glibc containers.
+
+## References
+- [1000Genomes GRCh38 Reference](https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/technical/reference/GRCh38_reference_genome/)
+- [NIST Genome in a Bottle (GIAB)](https://www.nist.gov/programs-projects/genome-bottle)
