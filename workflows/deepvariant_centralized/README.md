@@ -32,7 +32,7 @@ Once complete, these results will serve as a baseline for comparison against var
 ## Setup
 ```bash
 git clone https://github.com/adriana-manjon/HDSCapstone_DeepVariant.git
-cd HDSCapstone_DeepVariant/deepvariant_centralized
+cd HDSCapstone_DeepVariant/workflows/deepvariant_centralized
 bash environment_setup.sh
 ```
 This pulls Singularity containers ([samtools](https://hub.docker.com/r/staphb/samtools), [DeepVariant-GPU](https://github.com/google/deepvariant), [bedtools](https://github.com/arq5x/bedtools2)), sets up the `happy_eval` conda environment, downloads and indexes the GRCh38 reference, builds the vcfeval SDF template, and installs Nextflow locally.
@@ -71,7 +71,9 @@ results/
 
 ### Interpreting `*.summary.csv`
 
-One row per variant type (`SNP`, `INDEL`) × filter level (`ALL`, `PASS`). For accuracy assessment, use the **`PASS`** rows — these reflect DeepVariant's actual filtered output, matching real-world usage.
+One row per variant type (`SNP`, `INDEL`) × filter level (`ALL`, `PASS`). For accuracy assessment, use the **`PASS`** rows — these reflect DeepVariant's actual filtered output, matching real-world usage. 
+
+See [NA12878_test_happy_eval.summary.csv](./NA12878_test_happy_eval.summary.csv) for test results on GIAB HG001 chr20:1000000:2000000.
 
 | Column | Meaning |
 |---|---|
@@ -91,5 +93,6 @@ One row per variant type (`SNP`, `INDEL`) × filter level (`ALL`, `PASS`). For a
 - **Biocontainers images use musl libc (Alpine-based)** — host `glibc` binaries (e.g. bind-mounted Java/RTG) will fail to load inside them. Use a conda environment instead of trying to bridge musl/glibc containers.
 
 ## References
+- [FASRC HPC Documentation](https://docs.rc.fas.harvard.edu)
 - [1000Genomes GRCh38 Reference](https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/technical/reference/GRCh38_reference_genome/)
 - [NIST Genome in a Bottle (GIAB)](https://www.nist.gov/programs-projects/genome-bottle)
