@@ -32,8 +32,8 @@ A Nextflow pipeline that streams CRAM data directly from the [1000 Genomes DRAGE
 
 ## Setup
 ```bash
-git clone <repo>
-cd <repo>
+git clone https://github.com/adriana-manjon/HDSCapstone_DeepVariant.git
+cd HDSCapstone_DeepVariant
 bash environment_setup.sh
 ```
 This pulls Singularity containers (samtools, DeepVariant-GPU, bedtools), sets up the `happy_eval` conda environment, downloads and indexes the GRCh38 reference, builds the vcfeval SDF template, and installs Nextflow locally.
