@@ -1,5 +1,5 @@
-# HDSC325 Capstone Project 4: 
-## *Federated Learning and Evaluation for Joint Variant Calling using DeepVariant*
+# Federated Learning and Evaluation for Joint Variant Calling using DeepVariant
+## HDSC325 Capstone Project 4: 
 
 Authors:
 Adriana Manjon
