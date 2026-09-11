@@ -1,0 +1,16 @@
+*.sif
+*.fa
+*.fa.fai
+*.sdf/
+*.bam
+*.bai
+*.vcf.gz
+*.vcf.gz.tbi
+*.g.vcf.gz
+work/
+results/
+happy_output/
+.nextflow*
+logs/
+giab_truth/
+certs/

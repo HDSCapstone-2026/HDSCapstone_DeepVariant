@@ -1,0 +1,103 @@
+#!/bin/bash
+set -euo pipefail
+
+mkdir -p ./refs ./containers ./certs ./giab_truth/HG001
+
+# Pull containers
+echo "Pulling Docker containers..."
+singularity pull ./containers/samtools_latest.sif docker://quay.io/biocontainers/samtools:1.22.1--h96c455f_0
+singularity pull ./containers/deepvariant_latest-gpu.sif docker://google/deepvariant:1.10.0-gpu
+singularity pull ./containers/bedtools_v2.31.1.sif docker://quay.io/biocontainers/bedtools:2.31.1--h13024bc_3
+
+# set up nextflow
+setup_nextflow() {
+    mkdir -p ./bin
+    if [[ -x ./bin/nextflow ]]; then
+        echo "Nextflow already installed at ./bin/nextflow — skipping."
+        return
+    fi
+    module load jdk
+    cd ./bin
+    curl -s https://get.nextflow.io | bash
+    cd ..
+    echo "Nextflow installed at ./bin/nextflow — add this to your PATH or call it directly."
+}
+
+setup_nextflow
+
+# locate host's CA bundle 
+setup_certs() {
+    if [[ -f /etc/pki/tls/certs/ca-bundle.crt ]]; then
+        cp /etc/pki/tls/certs/ca-bundle.crt ./certs/ca-bundle.crt
+    elif [[ -f /etc/ssl/certs/ca-certificates.crt ]]; then
+        cp /etc/ssl/certs/ca-certificates.crt ./certs/ca-bundle.crt
+    else
+        echo "WARNING: could not find a system CA bundle automatically." >&2
+        echo "Set SSL_CERT_FILE manually or locate one with: find /etc -iname '*ca-bundle*' -o -iname '*ca-certificates*'" >&2
+    fi
+    echo "CA bundle ready at ./certs/ca-bundle.crt"
+}
+
+setup_certs
+
+# Set up conda env for hap.py/rtg-tools
+if ! conda info --envs | grep -q happy_eval; then
+    echo "Creating conda virtual environment..."
+    mamba create -n happy_eval -c bioconda -c conda-forge hap.py rtg-tools -y
+fi
+
+RTG_CFG=$(find ~/.conda/envs/happy_eval -name "rtg.cfg" 2>/dev/null | head -1)
+    if [[ -n "$RTG_CFG" ]] && ! grep -q "^RTG_MEM=" "$RTG_CFG"; then
+        echo "RTG_MEM=20G" >> "$RTG_CFG"
+    fi
+
+# Download reference genome
+if [[ ! -f ./refs/GRCh38_full.fa ]]; then
+    echo "Downloading reference genome..."
+    echo "NOTE: fasta (.fa) and index (.fai ) files will be stored locally to prevent repeated pulls."
+    curl -L -o ./refs/GRCh38_full.fa "https://1000genomes.s3.amazonaws.com/technical/reference/GRCh38_reference_genome/GRCh38_full_analysis_set_plus_decoy_hla.fa"
+    singularity exec ./containers/samtools_latest.sif samtools faidx ./refs/GRCh38_full.fa
+else
+    echo "Reference genome files already exist - skipping download."
+fi
+
+
+# NOTE: must call rtg directly (not via `conda run`) - conda run triggers errors
+# the Java path for this environment. See README troubleshooting section.
+build_sdf() {
+    if [[ -d ./refs/GRCh38_full.sdf ]]; then
+        echo "SDF template already exists — skipping."
+        return
+    fi
+    echo "Building vcfeval SDF template (this can take a while)..."
+    HAPPY_ENV_BIN=$(dirname "$(find ~/.conda/envs/happy_eval -maxdepth 2 -name "rtg" -type f 2>/dev/null | head -1)")
+    "${HAPPY_ENV_BIN}/rtg" format -o ./refs/GRCh38_full.sdf ./refs/GRCh38_full.fa
+}
+
+build_sdf
+
+echo "Reference genome files saved to ./refs directory."
+
+# fetch GIAB truth files
+echo "Saving GIAB truth VCF, gVCF, and high-confidence BED..."
+BASE_URL="https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/release/NA12878_HG001/NISTv4.2.1/GRCh38"
+
+(
+    cd ./giab_truth/HG001
+
+    if [[ ! -f ./giab_truth/HG001/HG001_GRCh38_1_22_v4.2.1_benchmark.vcf.gz ]]; then
+        curl -L -O "${BASE_URL}/HG001_GRCh38_1_22_v4.2.1_benchmark.vcf.gz"
+    fi
+
+    if [[ ! -f ./giab_truth/HG001/HG001_GRCh38_1_22_v4.2.1_benchmark.vcf.gz.tbi ]]; then
+        curl -L -O "${BASE_URL}/HG001_GRCh38_1_22_v4.2.1_benchmark.vcf.gz.tbi"
+    fi
+
+    if [[ ! -f ./giab_truth/HG001/HG001_GRCh38_1_22_v4.2.1_benchmark.bed ]]; then
+        curl -L -O "${BASE_URL}/HG001_GRCh38_1_22_v4.2.1_benchmark.bed"
+    fi
+)
+
+echo "GIAB files saved to ./giab_truth/HG001 directory."
+
+echo "Setup complete!"
