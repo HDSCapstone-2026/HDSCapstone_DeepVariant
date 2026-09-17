@@ -3,7 +3,7 @@
 
 **Authors:** Adriana Manjon & Hengyuan Wang
 
-## Updates (11-Sep-2026)
+## Updates (18-Sep-2026)
 - Created baseline nextflow and slurm scripts to orchestrate variant calling pipeline (CRAM -> BAM -> gVCF -> benchmarking)
     - **GATK HPC Baseline Test**
         - The GATK baseline workflow and slurm compute scripts are availalable in [workflows/gatk](./workflows/gatk/README.md).
