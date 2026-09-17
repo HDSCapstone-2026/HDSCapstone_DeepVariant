@@ -45,6 +45,38 @@ process IndexBAM {
     """
 }
 
+process MakeExamplesTrain {
+    tag { "${samp_id}_${split}" }
+
+    publishDir {"make_examples/${split}/examples"}, mode: 'copy'
+
+    input:
+    tuple val(samp_id), val(split), val(region), path(bam_file), path(bai_file)
+    path ref
+    path ref_fai
+    path truth_vcf
+    path truth_vcf_tbi
+    path confident_bed
+
+    output:
+    tuple val(samp_id), val(split), path("${samp_id}_${split}.tfrecord.gz")
+
+    script:
+    def region_tag=region.replace(':', '_')
+    """
+    /opt/deepvariant/bin/make_examples \\
+        --mode=training \\
+        --ref ${ref} \\
+        --reads ${bam_file} \\
+        --examples "${samp_id}_${split}.tfrecord.gz" \\
+        --truth_variants ${truth_vcf} \\
+        --confident_regions ${confident_bed} \\
+        --regions ${region} \\
+        --channel_list=read_base,base_quality,mapping_quality,strand,read_supports_variant,base_differs_from_ref \\
+        --task 0
+    """
+}
+
 process DeepVariant {
     tag { "${samp_id}_${region}" }
 
@@ -124,7 +156,7 @@ process HapPyEval {
     path ref_fai
 
     output:
-    path("${samp_id}_happy_eval.*")
+    tuple val(samp_id), val(region), path("${samp_id}_happy_eval.*")
 
     script:
     """
@@ -143,21 +175,69 @@ process HapPyEval {
     """
 }
 
+process ROCplot {
+    tag { "${samp_id}_${region}" }
+
+    publishDir {"results/${samp_id}/happy"}, mode: 'copy'
+
+    input:
+    tuple val(samp_id), val(region), path(happy_outputs)
+    path roc_plot_script
+
+    output:
+    path("${samp_id}_roc.png")
+
+    script:
+    """
+    source /n/sw/Miniforge3-26.1.0-0/etc/profile.d/conda.sh
+    conda activate happy_eval
+
+    python ${roc_plot_script} ${samp_id}_happy_eval.roc.all.csv.gz ${samp_id}_roc.png
+    """
+}
+
 workflow {
     ref_ch = Channel.fromPath(params.ref_path)
     ref_fai_ch = Channel.fromPath(params.ref_fai_path)
     truth_ch = Channel.fromPath(params.truth_vcf)
     truth_tbi_ch = Channel.fromPath(params.truth_vcf_tbi)
     bed_ch = Channel.fromPath(params.confident_bed)
+
+    training_samples_ch = Channel
+        .fromPath(params.training_samples)
+        .splitCsv(header:true)
+        .map {row -> tuple(row.sample, row.split, row.region)}
     
     samples_ch = Channel
         .fromPath(params.samples)
         .splitCsv(header:true)
         .map {row -> tuple(row.sample, row.region)}
+
+    all_regions_ch = samples_ch
+        .mix(training_samples_ch.map {s, split, region -> tuple(s, region)})
+        .unique()
     
-    bam_ch = StreamCRAM(samples_ch, ref_ch.first(), ref_fai_ch.first())
+    bam_ch = StreamCRAM(all_regions_ch, ref_ch.first(), ref_fai_ch.first())
     indexed = IndexBAM(bam_ch)
-    dv_out = DeepVariant(indexed, ref_ch.first(), ref_fai_ch.first())
+
+    // --Training Branch: Join indexed BAMs back w split labels ---------------------------------------
+    train_with_split = training_samples_ch
+        .map {s, split, region -> tuple("${s}_${region}", split)}
+        .join(indexed.map {s, region, bam, bai -> tuple("${s}_${region}", s, region, bam, bai)})
+        .map {key, split, s, region, bam, bai -> tuple(s, split, region, bam, bai)}
+    
+    examples_out = MakeExamplesTrain(train_with_split, ref_ch.first(), ref_fai_ch.first(), truth_ch.first(), truth_tbi_ch.first(), bed_ch.first())
+    
+    // --Main Inference Branch: Join indexed BAMs back for DeepVariant ----------------------------------
+    main_w_ids = samples_ch.map {s, region -> tuple("${s}_${region}")}
+    
+    dv_input = indexed
+        .map {s, region, bam, bai -> tuple("${s}_${region}", s, region, bam, bai)}
+        .join(main_w_ids.map {key -> tuple(key)})
+        .map {key, s, region, bam, bai -> tuple(s, region, bam, bai)}
+
+    dv_out = DeepVariant(dv_input, ref_ch.first(), ref_fai_ch.first())
+
     region_bed_ch = RegionBed(samples_ch)
     confident_ch = IntersectConfidentBed(region_bed_ch, bed_ch.first())
     
@@ -173,4 +253,7 @@ workflow {
         .map { tuple(it[1], it[2], it[3], it[4], it[5], it[6]) }
     
     HapPyEval(joined, truth_ch.first(), truth_tbi_ch.first(), ref_ch.first(), ref_fai_ch.first())
+    
+    roc_plot_ch = Channel.fromPath("${projectDir}/src/roc_plot.py")
+    ROCplot(HapPyEval.out, roc_plot_ch)
 }

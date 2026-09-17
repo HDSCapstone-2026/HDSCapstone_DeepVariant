@@ -1,0 +1,3 @@
+sample,region,split
+NA12878,chr1:1000000-2000000,train
+NA12878,chr21:1000000-2000000,tune

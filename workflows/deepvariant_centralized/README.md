@@ -13,10 +13,12 @@ Once complete, these results will serve as a baseline for comparison against var
 - DeepVariant variant calling (GPU-accelerated via Singularity)
 - hap.py/vcfeval accuracy validation against GIAB (NA12878/HG001)
 - Region-restricted confident-BED intersection for meaningful accuracy metrics
+- ROC plot generation from hap.py output
+- Labeled training/tuning/test example generation (`make_examples --mode=training`) — chr 1 (training), chr21 (tuning), chr20 (held-out test)
 
 ## In Progress
-- ROC plot generation
 - Scaling to full sample manifest / whole-genome regions
+- Resolving DeepVariant's Keras-based `train` binary config format
 
 ## Planned
 - Joint genotyping step with GLNexus
@@ -25,9 +27,11 @@ Once complete, these results will serve as a baseline for comparison against var
 ## Nextflow Pipeline Steps
 1. **StreamCRAM** — extracts a region from a sample's remote CRAM via `samtools view -T <ref> <url> <region>`
 2. **IndexBAM** — indexes the extracted BAM
-3. **DeepVariant** — calls variants (GPU Singularity container)
-4. **RegionBed / IntersectConfidentBed** — builds a region-restricted GIAB confident-regions BED (required for meaningful hap.py scoring — see Troubleshooting)
-5. **HapPyEval** — compares DeepVariant output against GIAB truth (NA12878 only)
+3. **MakeExamplesTrain** - generates labeled training examples for the train/tune split based on GIAB labels
+4. **DeepVariant** — calls variants (GPU Singularity container)
+5. **RegionBed / IntersectConfidentBed** — builds a region-restricted GIAB confident-regions BED (required for meaningful hap.py scoring — see Troubleshooting)
+6. **HapPyEval** — compares DeepVariant output against GIAB truth (NA12878 only)
+7. **ROCplot** - generates a precision/recall plot from hap.py output
 
 ## Setup
 ```bash
@@ -41,7 +45,7 @@ This pulls Singularity containers ([samtools](https://hub.docker.com/r/staphb/sa
 ```bash
 sbatch dv_central_nextflow.sbatch
 ```
-Edit `manifest.csv` to add target sample/region rows (`sample, region`).
+Edit `src/manifest.csv` to add target sample/region rows (`sample,region`) for inference, and `train_manifest.csv` (`sample,region,split`) for generating labeled training/tuning/test examples.
 
 ## Requirements
 - Singularity/Apptainer
@@ -50,7 +54,7 @@ Edit `manifest.csv` to add target sample/region rows (`sample, region`).
 - SLURM scheduler with GPU partition access
 
 ## Outputs
-All outputs are written under `results/<sample_id>/`, organized by pipeline stage:
+All gVCF outputs are written under `results/<sample_id>/`, and all TFRecords outputs from `make_examples are written under `make_examples/<split>/` organized by pipeline stage:
 
 ```
 results/
@@ -66,14 +70,19 @@ results/
 ├── <sample_id>_happy_eval.extended.csv     # Same metrics broken out by additional strata
 ├── <sample_id>_happy_eval.vcf.gz           # Annotated comparison VCF (TP/FP/FN per record)
 ├── <sample_id>_happy_eval.roc.all.csv.gz   # Precision/recall at each quality threshold
-└── <sample_id>_roc.png                     # ROC-style precision-recall plot (IN PROGRESS - not yet available)
+└── <sample_id>_roc.png                     # ROC-style precision-recall plo
+│ 
+└── make_examples/                          
+├── <split>/                                # train, tune, or test
+├── <examples>/
+├── <sample_id>_<split>.tfrecord.gz         # Labeled examples for model training
 ```
 
 ### Interpreting `*.summary.csv`
 
 One row per variant type (`SNP`, `INDEL`) × filter level (`ALL`, `PASS`). For accuracy assessment, use the **`PASS`** rows — these reflect DeepVariant's actual filtered output, matching real-world usage. 
 
-See [NA12878_test_happy_eval.summary.csv](./NA12878_test_happy_eval.summary.csv) for test results on GIAB HG001 chr20:1000000:2000000.
+See [test_results/NA12878_test_happy_eval.summary.csv](./test_results/NA12878_test_happy_eval.summary.csv) and [test_results/NA12878_roc.png](./test_results/NA12878_roc.png) for test results on GIAB HG001 chr20:1000000:2000000.
 
 | Column | Meaning |
 |---|---|
@@ -84,6 +93,9 @@ See [NA12878_test_happy_eval.summary.csv](./NA12878_test_happy_eval.summary.csv)
 | `METRIC.Recall` | TP / (TP + FN) — fraction of real variants found |
 | `METRIC.Precision` | TP / (TP + FP) — fraction of calls that are correct |
 | `METRIC.F1_Score` | Harmonic mean of precision and recall |
+
+## Train / Test / Tune Design
+Following DeepVariant's own published training convention: chromosomes 1–19 and 22 for training, chromosome 21 for tuning/validation, chromosome 20 held out entirely for testing. `train_manifest.csv` currently uses small representative windows (1Mb) on chr1 and chr21 to validate the mechanics at low cost; `manifest.csv`'s chr20 row is the held-out test set, run only through the inference path (`StreamCRAM` → `DeepVariant` → `HapPyEval`), never through `MakeExamplesTrain`.
 
 ## Troubleshooting
 - **SSL cert errors inside Singularity containers**: minimal biocontainers used for this project lacked a CA bundle; `environment_setup.sh` copies the host's bundle to `./certs/` and processes pass it via `SSL_CERT_FILE`/`CURL_CA_BUNDLE`.
