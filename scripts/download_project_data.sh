@@ -10,6 +10,24 @@ mkdir -p "$REF_DIR" "$GIAB_DIR"
 module load ncf/1.0.0-fasrc01
 module load awscli/2.13.25-linux_x64-ncf
 
+SAMTOOLS_IMAGE="${SAMTOOLS_IMAGE:-$DATA_ROOT/containers/samtools-1.22.1.sif}"
+
+if command -v samtools >/dev/null 2>&1; then
+    SAMTOOLS=(samtools)
+elif command -v singularity >/dev/null 2>&1; then
+    mkdir -p "$(dirname "$SAMTOOLS_IMAGE")"
+    if [[ ! -s "$SAMTOOLS_IMAGE" ]]; then
+        echo "Pulling samtools container: $SAMTOOLS_IMAGE"
+        singularity pull "${SAMTOOLS_IMAGE}.partial" \
+            docker://quay.io/biocontainers/samtools:1.22.1--h96c455f_0
+        mv "${SAMTOOLS_IMAGE}.partial" "$SAMTOOLS_IMAGE"
+    fi
+    SAMTOOLS=(singularity exec "$SAMTOOLS_IMAGE" samtools)
+else
+    echo "Neither native samtools nor Singularity is available." >&2
+    exit 1
+fi
+
 download_if_missing() {
     local url="$1"
     local output="$2"
@@ -39,14 +57,8 @@ REFERENCE="$REF_DIR/GRCh38_full.fa"
 
 download_if_missing "$REFERENCE_URL" "$REFERENCE"
 
-if ! command -v samtools >/dev/null 2>&1; then
-    echo "samtools is required to create the FASTA index." >&2
-    echo "Find it with: module spider samtools" >&2
-    exit 1
-fi
-
 if [[ ! -s "${REFERENCE}.fai" ]]; then
-    samtools faidx "$REFERENCE"
+    "${SAMTOOLS[@]}" faidx "$REFERENCE"
 fi
 
 echo "Downloading GIAB HG001/NA12878 truth files..."
