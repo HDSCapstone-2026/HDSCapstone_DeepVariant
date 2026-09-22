@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-mkdir -p ./refs ./containers ./certs ./giab_truth/HG001
+mkdir -p ./refs ./containers ./certs ./giab_truth/HG001 ./training_config
 
 # Pull containers
 echo "Pulling Docker containers..."
@@ -42,14 +42,21 @@ setup_certs
 
 # Set up conda env for hap.py/rtg-tools
 if ! conda info --envs | grep -q happy_eval; then
-    echo "Creating conda virtual environment..."
-    mamba create -n happy_eval -c bioconda -c conda-forge hap.py rtg-tools -y
+    echo "Creating conda virtual environment for hap.py..."
+    mamba create -n happy_eval -c bioconda -c conda-forge hap.py=0.3.14 rtg-tools matplotlib -y
 fi
 
 RTG_CFG=$(find ~/.conda/envs/happy_eval -name "rtg.cfg" 2>/dev/null | head -1)
     if [[ -n "$RTG_CFG" ]] && ! grep -q "^RTG_MEM=" "$RTG_CFG"; then
         echo "RTG_MEM=20G" >> "$RTG_CFG"
     fi
+
+# Set up conda env for dv_shuffle
+if ! conda info --envs | grep -q dv_shuffle; then
+    echo "Creating dv_shuffle conda environment..."
+    mamba create -n dv_shuffle -c conda-forge python=3.10 tensorflow-cpu apache-beam -y
+    /n/sw/Miniforge3-26.1.0-0/bin/pip install --python "$(find ~/.conda/envs/dv_shuffle -name python3.10 | head -1)" "apache-beam[tfrecord]"
+fi
 
 # Download reference genome
 if [[ ! -f ./refs/GRCh38_full.fa ]]; then
@@ -60,7 +67,6 @@ if [[ ! -f ./refs/GRCh38_full.fa ]]; then
 else
     echo "Reference genome files already exist - skipping download."
 fi
-
 
 # NOTE: must call rtg directly (not via `conda run`) - conda run triggers errors
 # the Java path for this environment. See README troubleshooting section.
@@ -99,5 +105,43 @@ BASE_URL="https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/release/NA128
 )
 
 echo "GIAB files saved to ./giab_truth/HG001 directory."
+
+# --- DeepVariant training config artifacts ---
+# These are sourced directly from the DeepVariant GitHub repo, since they aren't
+# bundled in the Docker/Singularity image itself. Needed for the `train` binary
+# (fine-tuning step) — see README's training section for context.
+
+DV_CONFIG_URL="https://raw.githubusercontent.com/google/deepvariant/refs/heads/r1.10/deepvariant/dv_config.py"
+DV_PROTO_URL="https://raw.githubusercontent.com/google/deepvariant/refs/heads/r1.10/deepvariant/protos/deepvariant.proto"
+SHUFFLE_URL="https://raw.githubusercontent.com/google/deepvariant/refs/heads/r1.10/tools/shuffle_tfrecords_beam.py"
+
+if [[ ! -f training_config/dv_config.py ]]; then
+    curl -L -o training_config/dv_config.py "$DV_CONFIG_URL"
+else
+    echo "dv_config.py already present — skipping."
+fi
+
+if [[ ! -f training_config/deepvariant.proto ]]; then
+    curl -L -o training_config/deepvariant.proto "$DV_PROTO_URL"
+else
+    echo "deepvariant.proto already present — skipping."
+fi
+
+cat > src/example_info_template.json << 'EOF'
+{
+  "version": "1.10.0",
+  "shape": [100, 221, 7],
+  "channels": [1, 2, 3, 4, 5, 6, 19]
+}
+EOF
+
+if [[ ! -f src/shuffle_tfrecords_beam.py ]]; then
+    curl -L -o src/shuffle_tfrecords_beam.py "$SHUFFLE_URL"
+else
+    echo "shuffle_tf_records_beam.py already present — skipping."
+fi
+
+
+echo "Training config artifacts ready in ./training_config/"
 
 echo "Setup complete!"

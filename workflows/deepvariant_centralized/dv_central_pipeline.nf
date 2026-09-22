@@ -48,7 +48,7 @@ process IndexBAM {
 process MakeExamplesTrain {
     tag { "${samp_id}_${split}" }
 
-    publishDir {"make_examples/${split}/examples"}, mode: 'copy'
+    publishDir {"training/${split}/examples"}, mode: 'copy'
 
     input:
     tuple val(samp_id), val(split), val(region), path(bam_file), path(bai_file)
@@ -57,9 +57,10 @@ process MakeExamplesTrain {
     path truth_vcf
     path truth_vcf_tbi
     path confident_bed
+    path example_info_template
 
     output:
-    tuple val(samp_id), val(split), path("${samp_id}_${split}.tfrecord.gz")
+    tuple val(samp_id), val(split), path("${samp_id}_${split}.tfrecord.gz"), path("example_info.json")
 
     script:
     def region_tag=region.replace(':', '_')
@@ -72,8 +73,35 @@ process MakeExamplesTrain {
         --truth_variants ${truth_vcf} \\
         --confident_regions ${confident_bed} \\
         --regions ${region} \\
-        --channel_list=read_base,base_quality,mapping_quality,strand,read_supports_variant,base_differs_from_ref \\
+        --channel_list="BASE_CHANNELS,insert_size" \\
         --task 0
+    
+    cp ${example_info_template} example_info.json
+    """
+}
+
+process ShuffleExamples {
+    tag { "${samp_id}_${split}" }
+
+    publishDir {"training/${split}_shuffled"}, mode: 'copy'
+
+    input:
+    tuple val(samp_id), val(split), path(tfrecord), path(example_info)
+
+    output:
+    tuple val(samp_id), val(split), path("${samp_id}_${split}.shuffled*.tfrecord.gz"), path("${samp_id}_${split}_dataset_config.pbtxt"), path("example_info.json")
+
+    script:
+    """
+    source /n/sw/Miniforge3-26.1.0-0/etc/profile.d/conda.sh
+    conda activate dv_shuffle
+
+    python3 ${projectDir}/src/shuffle_tfrecords_beam.py \\
+        --input_pattern_list="${tfrecord}" \\
+        --output_pattern_prefix="\$(pwd)/${samp_id}_${split}.shuffled" \\
+        --output_dataset_config_pbtxt="\$(pwd)/${samp_id}_${split}_dataset_config.pbtxt" \\
+        --output_dataset_name="${samp_id}_${split}" \\
+        --runner=DirectRunner
     """
 }
 
@@ -168,7 +196,7 @@ process HapPyEval {
         ${vcf} \\
         -f ${confident_bed} \\
         -r ${ref} \\
-        --engine-vcfeval-template ${env('HOME')}/refs/GRCh38_full.sdf \\
+        --engine-vcfeval-template ${projectDir}/refs/GRCh38_full.sdf \\
         -o ${samp_id}_happy_eval \\
         --engine=vcfeval \\
         --threads=8
@@ -202,6 +230,7 @@ workflow {
     truth_ch = Channel.fromPath(params.truth_vcf)
     truth_tbi_ch = Channel.fromPath(params.truth_vcf_tbi)
     bed_ch = Channel.fromPath(params.confident_bed)
+    example_info_ch = Channel.fromPath("${projectDir}/src/example_info_template.json")
 
     training_samples_ch = Channel
         .fromPath(params.training_samples)
@@ -226,7 +255,19 @@ workflow {
         .join(indexed.map {s, region, bam, bai -> tuple("${s}_${region}", s, region, bam, bai)})
         .map {key, split, s, region, bam, bai -> tuple(s, split, region, bam, bai)}
     
-    examples_out = MakeExamplesTrain(train_with_split, ref_ch.first(), ref_fai_ch.first(), truth_ch.first(), truth_tbi_ch.first(), bed_ch.first())
+    examples_out = MakeExamplesTrain(
+        train_with_split, 
+        ref_ch.first(), ref_fai_ch.first(), 
+        truth_ch.first(), truth_tbi_ch.first(), 
+        bed_ch.first(),
+        example_info_ch.first()
+    )
+
+    shuffled_out = ShuffleExamples(examples_out)
+
+    // --Split shuffled_out by split label for feeding into train -------
+    train_shuffled = shuffled_out.filter {it[1] == 'train'}
+    tune_shuffled = shuffled_out.filter {it[1] == 'tune'}
     
     // --Main Inference Branch: Join indexed BAMs back for DeepVariant ----------------------------------
     main_w_ids = samples_ch.map {s, region -> tuple("${s}_${region}")}
@@ -254,6 +295,6 @@ workflow {
     
     HapPyEval(joined, truth_ch.first(), truth_tbi_ch.first(), ref_ch.first(), ref_fai_ch.first())
     
-    roc_plot_ch = Channel.fromPath("${projectDir}/src/roc_plot.py")
+    roc_plot_ch = Channel.fromPath("${projectDir}/roc_plot.py")
     ROCplot(HapPyEval.out, roc_plot_ch)
 }
