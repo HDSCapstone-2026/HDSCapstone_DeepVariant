@@ -308,19 +308,3 @@ F1 values.
 ROC="$BASE/NA12878_gatk_happy_eval_1mb.roc.all.csv.gz"
 PNG="$BASE/NA12878_gatk_roc_1mb_raw.png"
 ```
-
-The final Cannon run produced the expected hap.py summary, extended metrics,
-ROC tables, metrics JSON, and annotated VCF with exit code `0:0`.
-
-## Final result
-
-The final GATK HaplotypeCaller precision-recall result for the NA12878 1 Mb
-chr20 benchmark is shown below. Copy the generated PNG into
-`workflows/gatk_centralized/test_results/` using the filename below to render
-it in this README:
-
-```text
-test_results/NA12878_gatk_roc_1mb_raw.png
-```
-
-![GATK HaplotypeCaller precision-recall](test_results/NA12878_gatk_roc_1mb_raw.png)
