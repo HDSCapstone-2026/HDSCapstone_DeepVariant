@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-mkdir -p ./refs ./containers ./certs ./giab_truth/HG001 ./training_config
+mkdir -p ./refs ./containers ./certs ./giab_truth/HG001 ./training_config ./checkpoints/wgs_pretrained
 
 # Pull containers
 echo "Pulling Docker containers..."
@@ -114,6 +114,9 @@ echo "GIAB files saved to ./giab_truth/HG001 directory."
 DV_CONFIG_URL="https://raw.githubusercontent.com/google/deepvariant/refs/heads/r1.10/deepvariant/dv_config.py"
 DV_PROTO_URL="https://raw.githubusercontent.com/google/deepvariant/refs/heads/r1.10/deepvariant/protos/deepvariant.proto"
 SHUFFLE_URL="https://raw.githubusercontent.com/google/deepvariant/refs/heads/r1.10/tools/shuffle_tfrecords_beam.py"
+WGS_CKPT_IDX = "https://storage.googleapis.com/download/storage/v1/b/deepvariant/o/models%2FDeepVariant%2F1.10.0%2Fcheckpoints%2Fwgs%2Fdeepvariant.wgs.ckpt.index?generation=1770670458842646&alt=media"
+EXAMPLE_INFO = "https://storage.googleapis.com/download/storage/v1/b/deepvariant/o/models%2FDeepVariant%2F1.10.0%2Fcheckpoints%2Fwgs%2Fmodel.example_info.json?generation=1770670458828807&alt=media"
+
 
 if [[ ! -f training_config/dv_config.py ]]; then
     curl -L -o training_config/dv_config.py "$DV_CONFIG_URL"
@@ -141,7 +144,18 @@ else
     echo "shuffle_tf_records_beam.py already present — skipping."
 fi
 
-
 echo "Training config artifacts ready in ./training_config/"
+
+if [[ ! -f checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.index ]]; then
+    curl -L -o checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.index "$WGS_CKPT_IDX"
+else
+    echo "pretrained WGS checkpoint already present - skipping."
+
+if [[ ! -f checkpoints/wgs_pretrained/model.example_info.json ]]; then
+    curl -L -o checkpoints/wgs_pretrained/model.example_info.json "$EXAMPLE_INFO"
+else
+    echo "model.example_info.json already present - skipping."
+
+echo "Pretrained model (WGS) checkpoints loaded."
 
 echo "Setup complete!"

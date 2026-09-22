@@ -16,11 +16,11 @@ Once complete, these results will serve as a baseline for comparison against var
 - ROC plot generation from hap.py output
 - Labeled training/tuning/test example generation (`make_examples --mode=training`) — chr 1 (training), chr21 (tuning), chr20 (held-out test)
 - Example shuffling (`ShuffleExamples`, via `shuffle_tfrecords_beam.py`)
+- Integrated DeepVariant pre-trained checkpoint for fine-tuning to avoid training model from scratch (`gs://deepvariant/models/DeepVariant/1.10.0/checkpoints/wgs/`)
 - **DeepVariant model fine-tuning demonstrated end-to-end** — A complete training run (2 epochs, early stopping, checkpoint selection) has been executed successfully, producing real checkpoints under `training/experiment_test/checkpoints/`
 
 ## In Progress
 - Scaling to full sample manifest / whole-genome regions
-- Integrating DeepVariant pre-trained checkpoint for fine-tuning to avoid training model from scratch (`gs://deepvariant/models/DeepVariant/1.10.0/checkpoints/wgs/`)
 
 ## Planned
 - Joint genotyping step with GLNexus

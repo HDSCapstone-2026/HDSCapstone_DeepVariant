@@ -105,6 +105,48 @@ process ShuffleExamples {
     """
 }
 
+process Train {
+    tag { "${samp_id}" }
+
+    publishDir { "training/experiment_${samp_id}" }, mode: 'copy'
+
+    input:
+    tuple val(samp_id), path(train_tfrecords), path(train_pbtxt_ref), path(tune_tfrecords), path(tune_pbtxt_ref), path(example_info)
+    path dv_config
+    path checkpoint_index
+    path checkpoint_data
+
+    output:
+    path("checkpoints")
+
+    script:
+    def checkpoint_prefix = checkpoint_index.name.replace('.index', '')
+    """
+    TRAIN_N=\$(grep num_examples ${train_pbtxt_ref} | awk '{print \$2}')
+    TUNE_N=\$(grep num_examples ${tune_pbtxt_ref} | awk '{print \$2}')
+
+    cat > train_local.pbtxt << EOF
+    name: "${samp_id}_train"
+    tfrecord_path: "\$(pwd)/${samp_id}_train.shuffled-?????-of-?????.tfrecord.gz"
+    num_examples: \${TRAIN_N}
+    EOF
+
+    cat > tune_local.pbtxt << EOF
+    name: "${samp_id}_tune"
+    tfrecord_path: "\$(pwd)/${samp_id}_tune.shuffled-?????-of-?????.tfrecord.gz"
+    num_examples: \${TUNE_N}
+    EOF
+
+    /opt/deepvariant/bin/train \\
+        --config=\$(pwd)/training_config/${dv_config}:wgs+test \\
+        --config.init_checkpoint=\$(pwd)/${checkpoint_prefix} \\
+        --config.train_dataset_pbtxt=train_local.pbtxt \\
+        --config.tune_dataset_pbtxt=tune_local.pbtxt \\
+        --experiment_dir=\$(pwd)
+    """
+
+}
+
 process DeepVariant {
     tag { "${samp_id}_${region}" }
 
@@ -263,11 +305,23 @@ workflow {
         example_info_ch.first()
     )
 
+    dv_config_ch = Channel.fromPath("${projectDir}/dv_config.py")
+    checkpoint_index_ch = Channel.fromPath("${projectDir}/checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.index")
+    checkpoint_data_ch  = Channel.fromPath("${projectDir}/checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.data-00000-of-00001")
+
     shuffled_out = ShuffleExamples(examples_out)
 
     // --Split shuffled_out by split label for feeding into train -------
     train_shuffled = shuffled_out.filter {it[1] == 'train'}
+        .map { s, split, tf, pbtxt, info -> tuple(s, tf, pbtxt) }
     tune_shuffled = shuffled_out.filter {it[1] == 'tune'}
+        .map { s, split, tf, pbtxt, info -> tuple(s, tf, pbtxt, tf.getClass()) }
+
+    train_tune_joined = train_shuffled
+        .join(shuffled_out.filter { it[1] == 'tune' }.map { s, split, tf, pbtxt, info -> tuple(s, tf, pbtxt, info) })
+        .map { s, train_tf, train_pbtxt, tune_tf, tune_pbtxt, example_info -> tuple(s, train_tf, train_pbtxt, tune_tf, tune_pbtxt, example_info) }
+    
+    Train(train_tune_joined, dv_config_ch.first(), checkpoint_index_ch.first(), checkpoint_data_ch.first())
     
     // --Main Inference Branch: Join indexed BAMs back for DeepVariant ----------------------------------
     main_w_ids = samples_ch.map {s, region -> tuple("${s}_${region}")}
