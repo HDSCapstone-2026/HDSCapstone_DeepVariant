@@ -9,10 +9,12 @@ roc_file = sys.argv[1]   # e.g. NA12878_happy_eval.roc.all.csv.gz
 output_png = sys.argv[2]
 
 df = pd.read_csv(roc_file)
-df = df[df['Filter'] == 'PASS']
+# keep only overall (unstratified) curve by variant type
+df = df[(df['Filter'] == 'PASS') & (df['Subtype'] == '*') & (df['Subset'] == '*')]
 
 fig, ax = plt.subplots(figsize=(6,6))
 for vtype, group in df.groupby('Type'):
+    group = group.sort_values('QQ') # sort by quality threshold before plotting
     ax.plot(group['METRIC.Recall'], group['METRIC.Precision'], label=vtype)
 
 ax.set_xlabel('Recall')

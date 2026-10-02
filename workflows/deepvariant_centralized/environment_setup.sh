@@ -8,6 +8,7 @@ echo "Pulling Docker containers..."
 singularity pull ./containers/samtools_latest.sif docker://quay.io/biocontainers/samtools:1.22.1--h96c455f_0
 singularity pull ./containers/deepvariant_latest-gpu.sif docker://google/deepvariant:1.10.0-gpu
 singularity pull ./containers/bedtools_v2.31.1.sif docker://quay.io/biocontainers/bedtools:2.31.1--h13024bc_3
+singularity pull containers/bcftools.sif docker://quay.io/biocontainers/bcftools:1.24--h118bc1c_2
 
 # set up nextflow
 setup_nextflow() {
@@ -142,6 +143,15 @@ if [[ ! -f src/shuffle_tfrecords_beam.py ]]; then
     curl -L -o src/shuffle_tfrecords_beam.py "$SHUFFLE_URL"
 else
     echo "shuffle_tf_records_beam.py already present — skipping."
+fi
+
+if [[ ! -f training_config/wgs_calling_regions.hg38.bed ]]; then
+    curl -L -o training_config/wgs_calling_regions.hg38.interval_list \
+    "https://storage.googleapis.com/gcp-public-data--broad-references/hg38/v0/wgs_calling_regions.hg38.interval_list"
+    grep -v "^@" training_config/wgs_calling_regions.hg38.interval_list | \
+    awk -F'\t' 'BEGIN{OFS="\t"} {print $1, $2-1, $3}' > training_config/wgs_calling_regions.hg38.bed
+else 
+    echo "wgs_calling_regions.hg38.bed already present - skipping."
 fi
 
 echo "Training config artifacts ready in ./training_config/"
