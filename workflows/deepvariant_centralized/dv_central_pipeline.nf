@@ -165,6 +165,7 @@ process Train {
         --config.train_dataset_pbtxt=train_local.pbtxt \\
         --config.tune_dataset_pbtxt=tune_local.pbtxt \\
         --config.learning_rate=0.0001 \\
+        --config.batch_size=1024 \\
         --experiment_dir=\$(pwd)
     """
 
