@@ -71,7 +71,27 @@
       </tbody>
     </table>
 
-    <footer>Counts sourced from bcftools stats output supplied from the Cannon run. This report is descriptive and is not a GIAB accuracy assessment.</footer>
+    <h2>hap.py / GIAB evaluation</h2>
+    <p>Evaluation of the post-VQSR NA12878 callset against the GIAB HG001 truth set in the same chr20 interval.</p>
+    <div class="grid">
+      <div class="card"><div class="label">SNP precision</div><div class="value">100.00%</div></div>
+      <div class="card"><div class="label">SNP recall</div><div class="value">98.00%</div></div>
+      <div class="card"><div class="label">SNP F1</div><div class="value">98.99%</div></div>
+      <div class="card"><div class="label">INDEL precision</div><div class="value">100.00%</div></div>
+      <div class="card"><div class="label">INDEL recall</div><div class="value">98.43%</div></div>
+      <div class="card"><div class="label">INDEL F1</div><div class="value">99.21%</div></div>
+    </div>
+    <table>
+      <thead><tr><th>Type</th><th>Filter</th><th>Truth total</th><th>Truth TP</th><th>Truth FN</th><th>Query total</th><th>Precision</th><th>Recall</th><th>F1</th></tr></thead>
+      <tbody>
+        <tr><td>SNP</td><td>ALL</td><td>1,650</td><td>1,617</td><td>33</td><td>1,786</td><td>1.0000</td><td>0.9800</td><td>0.9899</td></tr>
+        <tr><td>SNP</td><td>PASS</td><td>1,650</td><td>1,617</td><td>33</td><td>1,786</td><td>1.0000</td><td>0.9800</td><td>0.9899</td></tr>
+        <tr><td>INDEL</td><td>ALL</td><td>191</td><td>188</td><td>3</td><td>321</td><td>1.0000</td><td>0.9843</td><td>0.9921</td></tr>
+        <tr><td>INDEL</td><td>PASS</td><td>191</td><td>183</td><td>8</td><td>300</td><td>1.0000</td><td>0.9581</td><td>0.9786</td></tr>
+      </tbody>
+    </table>
+
+    <footer>Counts sourced from bcftools stats and hap.py output supplied from the Cannon run. The VQSR callset was evaluated against GIAB HG001; this is a 1 Mb interval benchmark and not a whole-genome performance estimate.</footer>
   </main>
 </body>
 </html>
