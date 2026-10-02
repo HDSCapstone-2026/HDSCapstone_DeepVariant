@@ -5,7 +5,7 @@
 #SBATCH --output=logs/qc-%j.out
 #SBATCH --error=logs/qc-%j.err
 set -euo pipefail
-source "$(cd "$(dirname "$0")" && pwd)/lib.sh"
+source "${SLURM_SUBMIT_DIR:-$PWD}/scripts/lib.sh"
 for v in REFERENCE RESULTS_ROOT; do require_var "$v"; done
 [[ -e "$RESULTS_ROOT/status/vqsr.indel.complete" ]] || { echo "INDEL VQSR incomplete" >&2; exit 1; }
 FINAL="$RESULTS_ROOT/recalibrated/cohort.vqsr.snp.indel.vcf.gz"
