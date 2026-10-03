@@ -1,0 +1,9 @@
+{
+  "errors": [],
+  "sample_count": 2504,
+  "status": "PASS",
+  "warnings": [
+    "unreachable cram_uri: NA12878.cram",
+    "unreachable vcf_uri: NA12878.cnv.vcf.gz"
+  ]
+}
