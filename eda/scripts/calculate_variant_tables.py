@@ -35,10 +35,10 @@ def main() -> None:
     with opener(args.vcf) as handle:
         for line in handle:
             if line.startswith("#CHROM"):
-                fields=line.rstrip("\n").split("\t"); samples=fields[9:]; pop_order=sorted({meta.get(s,{}).get("superpopulation",NA) for s in samples})
+                fields=line.rstrip("\n").split("\t"); vcf_samples=fields[9:]; sample_indices=[i for i,s in enumerate(vcf_samples) if s in meta]; samples=[vcf_samples[i] for i in sample_indices]; pop_order=sorted({meta.get(s,{}).get("superpopulation",NA) for s in samples})
                 continue
             if line.startswith("#") or not samples: continue
-            f=line.rstrip("\n").split("\t"); ref=f[3]; alts=f[4].split(","); kind=variant_class(ref,alts); calls=[genotype(x) for x in f[9:]]; site_pops=defaultdict(lambda:[0,0,0])
+            f=line.rstrip("\n").split("\t"); ref=f[3]; alts=f[4].split(","); kind=variant_class(ref,alts); calls=[genotype(f[9+i]) for i in sample_indices]; site_pops=defaultdict(lambda:[0,0,0])
             for sample, gt in zip(samples,calls):
                 if gt is None: continue
                 a,b=gt; nonref=(a>0 or b>0); hom_alt=(a>0 and b>0); het=(a != b)
