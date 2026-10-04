@@ -1,6 +1,6 @@
 # EDA Summary
 
-Generated: `2026-10-03T20:34:07.500772+00:00`
+Generated: `2026-10-04T16:32:17.677157+00:00`
 
 - Samples in canonical manifest: **2504**
 - Inventory records: **97**
