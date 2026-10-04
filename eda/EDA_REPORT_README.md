@@ -11,7 +11,6 @@ Read the report in this order:
 3. Population and family summaries
 4. Callable-region and benchmark sections
 5. Variant metrics and allele-frequency spectrum
-6. Federated-site summary
 
 Treat `NA` as “not available or not computable from the supplied inputs,” not as zero. Empty tables indicate that the corresponding upstream resource or analysis was not supplied.
 
@@ -67,9 +66,7 @@ Aggregates variant burden and Ti/Tv by superpopulation. These values are only co
 
 Reports explicit, non-overlapping allele-frequency bins, singleton counts, and private-variant counts. Frequency spectra are sensitive to sample size and missing genotypes; a population with fewer callable samples will not be directly comparable without accounting for that difference.
 
-### Federated-site summary
-
-Records sample-to-site assignments, assignment seed, superpopulation composition, benchmark exclusion, and family leakage checks. IID/non-IID claims require both the assignment rule and quantitative composition or distributional diagnostics; site composition alone is not proof of non-IIDness.
+Federated-site assignments remain available in `eda/tables/federated_site_summary.tsv` for downstream modeling, but are intentionally excluded from the presentation report.
 
 ## Current scope caveats
 
