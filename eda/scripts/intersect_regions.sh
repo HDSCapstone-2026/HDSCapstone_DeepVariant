@@ -9,5 +9,8 @@ if command -v bedtools >/dev/null 2>&1; then
   j=$(awk -v i="$i" -v c="$c" -v b="$b" 'BEGIN {d=c+b-i; if(d==0) print "NA"; else print i/d}')
   printf 'benchmark\t%s\t%s\t%s\t%s\n' "$c" "$b" "$i" "$j" >> "$output"
 else
-  printf 'benchmark\tNA\tNA\tNA\tNA\n' >> "$output"
+  c=$(awk '{n += $3-$2} END {print n+0}' "$callable"); b=$(awk '{n += $3-$2} END {print n+0}' "$benchmark")
+  i=$(awk 'NR==FNR {if ($0 !~ /^#/ && NF>=3) {n++; bc[n]=$1; bs[n]=$2; be[n]=$3} next} $0 !~ /^#/ && NF>=3 {for (j=1;j<=n;j++) if (bc[j]==$1 && bs[j]<$3 && be[j]>$2) {x=(bs[j]>$2?bs[j]:$2); y=(be[j]<$3?be[j]:$3); if(y>x) z+=y-x}} END {print z+0}' "$benchmark" "$callable")
+  j=$(awk -v i="$i" -v c="$c" -v b="$b" 'BEGIN {d=c+b-i; if(d==0) print "NA"; else print i/d}')
+  printf 'benchmark\t%s\t%s\t%s\t%s\n' "$c" "$b" "$i" "$j" >> "$output"
 fi
