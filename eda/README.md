@@ -9,4 +9,4 @@ export EDA_S3_INVENTORY=/path/to/s3_inventory.txt # optional; otherwise aws is i
 sbatch eda/scripts/eda_cannon.sbatch
 ```
 
-Optional inputs include `EDA_BED`, `EDA_FAI`, `EDA_BENCHMARK_BED`, `EDA_HAPPY_SUMMARY`, `EDA_BCFTOOLS_STATS`, and `EDA_JOINT_VCF`. Missing optional inputs produce explicit `NA` outputs. The canonical machine-readable outputs are under `eda/tables/`, with validation and provenance under `eda/data/processed/`.
+The EDA analysis scope is chromosomes 20–22. Prepare the callable and benchmark BEDs with `scripts/prepare_chr20_22_regions.sh` before submission. Optional inputs include `EDA_BED`, `EDA_FAI`, `EDA_BENCHMARK_BED`, `EDA_HAPPY_SUMMARY`, `EDA_BCFTOOLS_STATS`, and `EDA_JOINT_VCF`. Missing optional inputs produce explicit `NA` outputs. The canonical machine-readable outputs are under `eda/tables/`, with validation and provenance under `eda/data/processed/`.
