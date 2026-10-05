@@ -60,7 +60,7 @@ Reports per-sample total variant sites, SNVs, insertions, deletions, multialleli
 
 ### Population variant metrics
 
-Aggregates variant burden and Ti/Tv by superpopulation. These values are only comparable when populations have comparable sample sizes, callability, filters, and missingness.
+Aggregates variant burden, heterozygous and homozygous-alternate calls, the Het/Hom ratio, and Ti/Tv by superpopulation. These values are only comparable when populations have comparable sample sizes, callability, filters, and missingness.
 
 ### Allele-frequency spectrum
 

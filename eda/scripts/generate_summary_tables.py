@@ -15,7 +15,7 @@ REQUIRED = {
  "benchmark_region_overlap.tsv": ["benchmark", "callable_bp", "benchmark_bp", "intersection_bp", "jaccard"],
  "benchmark_accuracy.tsv": ["sample_id", "variant_class", "tp", "fp", "fn", "precision", "recall", "f1"],
  "sample_variant_metrics.tsv": ["sample_id", "total_variants", "snvs", "insertions", "deletions", "multiallelic_sites", "heterozygous_calls", "homozygous_alt_calls", "het_hom_ratio", "ti_tv", "snp_indel_ratio"],
- "population_variant_metrics.tsv": ["superpopulation", "sample_count", "total_variants", "snvs", "indels", "ti_tv"],
+ "population_variant_metrics.tsv": ["superpopulation", "sample_count", "total_variants", "snvs", "indels", "heterozygous_calls", "homozygous_alt_calls", "het_hom_ratio", "ti_tv"],
  "allele_frequency_spectrum.tsv": ["population", "af_bin", "variant_count", "singleton_count", "private_variant_count"],
  "federated_site_summary.tsv": ["site_id", "sample_id", "split_type", "superpopulation", "family_group", "assignment_seed", "benchmark_excluded", "family_leakage_check"],
 }
