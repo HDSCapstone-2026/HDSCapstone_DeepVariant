@@ -35,13 +35,15 @@ def genotype_class(gt: tuple[int, int] | None) -> str:
         return "hom_ref"
     if a == b and a > 0:
         return "hom_alt"
-    return "heterozygous"
+    if a == 0 or b == 0:
+        return "het_ref_alt"
+    return "het_alt_alt"
 
 def main() -> None:
     ap=argparse.ArgumentParser(); ap.add_argument("--vcf", type=Path, required=True); ap.add_argument("--manifest", type=Path, required=True); ap.add_argument("--sample-output", type=Path, default=Path("eda/tables/sample_variant_metrics.tsv")); ap.add_argument("--population-output", type=Path, default=Path("eda/tables/population_variant_metrics.tsv")); ap.add_argument("--af-output", type=Path, default=Path("eda/tables/allele_frequency_spectrum.tsv")); args=ap.parse_args()
     manifest=read_tsv(args.manifest); meta={r.get("sample_id",""):r for r in manifest}; samples=[]
     sample_stats=defaultdict(lambda: {"total":0,"snvs":0,"insertions":0,"deletions":0,"multi":0,"het":0,"hom_alt":0,"ti":0,"tv":0})
-    genotype_stats=defaultdict(lambda: {"hom_ref":0,"heterozygous":0,"hom_alt":0,"missing":0})
+    genotype_stats=defaultdict(lambda: {"hom_ref":0,"het_ref_alt":0,"het_alt_alt":0,"hom_alt":0,"missing":0})
     pop_stats=defaultdict(lambda: {"samples":set(),"total":0,"snvs":0,"indels":0,"het":0,"hom_alt":0,"private":0,"ti":0,"tv":0})
     af_counts=defaultdict(lambda: {"variants":0,"singletons":0,"private":0}); pop_order=[]
     with opener(args.vcf) as handle:
@@ -68,7 +70,11 @@ def main() -> None:
             for pop,(ac,an,carriers) in site_pops.items():
                 af=ac/an if an else None
                 if af is None: continue
-                label=next((name for name,lo,hi in AF_BINS if (label:=name) and ((name=="0" and af==0) or (name!="0" and lo < af <= hi))),"NA")
+                label="NA"
+                for name, lo, hi in AF_BINS:
+                    if (name == "0" and af == 0) or (name != "0" and lo < af <= hi):
+                        label=name
+                        break
                 key=(pop,label); af_counts[key]["variants"]+=1; af_counts[key]["singletons"]+=ac==1; af_counts[key]["private"]+=len(present)==1
     sample_rows=[]
     for sample in samples:
@@ -79,7 +85,7 @@ def main() -> None:
     genotype_rows=[]
     for (scope, population), counts in sorted(genotype_stats.items()):
         all_calls=sum(counts.values()); called=all_calls-counts["missing"]
-        for label in ("hom_ref", "heterozygous", "hom_alt", "missing"):
+        for label in ("hom_ref", "het_ref_alt", "het_alt_alt", "hom_alt", "missing"):
             count=counts[label]
             genotype_rows.append({"scope":scope,"population":population,"genotype_class":label,"genotype_count":count,"percent_all_calls":(100*count/all_calls if all_calls else NA),"percent_called_genotypes":(100*count/called if called else NA)})
     write_tsv(args.sample_output,sample_rows,["sample_id","total_variants","snvs","insertions","deletions","multiallelic_sites","heterozygous_calls","homozygous_alt_calls","het_hom_ratio","ti_tv","snp_indel_ratio"])
