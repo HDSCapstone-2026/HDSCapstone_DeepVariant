@@ -30,7 +30,7 @@ def main() -> None:
     ap=argparse.ArgumentParser(); ap.add_argument("--vcf", type=Path, required=True); ap.add_argument("--manifest", type=Path, required=True); ap.add_argument("--sample-output", type=Path, default=Path("eda/tables/sample_variant_metrics.tsv")); ap.add_argument("--population-output", type=Path, default=Path("eda/tables/population_variant_metrics.tsv")); ap.add_argument("--af-output", type=Path, default=Path("eda/tables/allele_frequency_spectrum.tsv")); args=ap.parse_args()
     manifest=read_tsv(args.manifest); meta={r.get("sample_id",""):r for r in manifest}; samples=[]
     sample_stats=defaultdict(lambda: {"total":0,"snvs":0,"insertions":0,"deletions":0,"multi":0,"het":0,"hom_alt":0,"ti":0,"tv":0})
-    pop_stats=defaultdict(lambda: {"samples":set(),"total":0,"snvs":0,"indels":0,"het":0,"hom_alt":0,"ti":0,"tv":0})
+    pop_stats=defaultdict(lambda: {"samples":set(),"total":0,"snvs":0,"indels":0,"het":0,"hom_alt":0,"private":0,"ti":0,"tv":0})
     af_counts=defaultdict(lambda: {"variants":0,"singletons":0,"private":0}); pop_order=[]
     with opener(args.vcf) as handle:
         for line in handle:
@@ -49,6 +49,7 @@ def main() -> None:
                     base=alts[0][0]; transition={ref+base,base+ref} <= {"AG","GA","CT","TC"}; st["ti"]+=transition; st["tv"]+=not transition; pop_stats[pop]["ti"]+=transition; pop_stats[pop]["tv"]+=not transition
                 site_pops[pop][0]+=a+b; site_pops[pop][1]+=2; site_pops[pop][2]+=1; pop_stats[pop]["samples"].add(sample); pop_stats[pop]["total"]+=1; pop_stats[pop]["snvs"]+=kind=="SNV"; pop_stats[pop]["indels"]+=kind in {"insertion","deletion"};
             present=[p for p,v in site_pops.items() if v[0]>0]
+            if len(present)==1: pop_stats[present[0]]["private"]+=1
             for pop,(ac,an,carriers) in site_pops.items():
                 af=ac/an if an else None
                 if af is None: continue
@@ -58,10 +59,10 @@ def main() -> None:
     for sample in samples:
         st=sample_stats[sample]; sample_rows.append({"sample_id":sample,"total_variants":st["total"],"snvs":st["snvs"],"insertions":st["insertions"],"deletions":st["deletions"],"multiallelic_sites":st["multi"],"heterozygous_calls":st["het"],"homozygous_alt_calls":st["hom_alt"],"het_hom_ratio":(st["het"]/st["hom_alt"] if st["hom_alt"] else NA),"ti_tv":(st["ti"]/st["tv"] if st["tv"] else NA),"snp_indel_ratio":(st["snvs"]/(st["insertions"]+st["deletions"]) if st["insertions"]+st["deletions"] else NA)})
     pop_rows=[]
-    for pop,st in sorted(pop_stats.items()): pop_rows.append({"superpopulation":pop,"sample_count":len(st["samples"]),"total_variants":st["total"],"snvs":st["snvs"],"indels":st["indels"],"heterozygous_calls":st["het"],"homozygous_alt_calls":st["hom_alt"],"het_hom_ratio":(st["het"]/st["hom_alt"] if st["hom_alt"] else NA),"ti_tv":(st["ti"]/st["tv"] if st["tv"] else NA)})
-    af_rows=[{"population":pop,"af_bin":bin_name,"variant_count":v["variants"],"singleton_count":v["singletons"],"private_variant_count":v["private"]} for (pop,bin_name),v in sorted(af_counts.items())]
+    for pop,st in sorted(pop_stats.items()): pop_rows.append({"superpopulation":pop,"sample_count":len(st["samples"]),"total_variants":st["total"],"snvs":st["snvs"],"indels":st["indels"],"heterozygous_calls":st["het"],"homozygous_alt_calls":st["hom_alt"],"het_hom_ratio":(st["het"]/st["hom_alt"] if st["hom_alt"] else NA),"private_variant_count":st["private"],"private_variant_ratio":(st["private"]/st["total"] if st["total"] else NA),"ti_tv":(st["ti"]/st["tv"] if st["tv"] else NA)})
+    af_rows=[{"population":pop,"af_bin":bin_name,"variant_count":v["variants"],"singleton_count":v["singletons"],"private_variant_count":v["private"],"private_variant_ratio":(v["private"]/v["variants"] if v["variants"] else NA)} for (pop,bin_name),v in sorted(af_counts.items())]
     write_tsv(args.sample_output,sample_rows,["sample_id","total_variants","snvs","insertions","deletions","multiallelic_sites","heterozygous_calls","homozygous_alt_calls","het_hom_ratio","ti_tv","snp_indel_ratio"])
-    write_tsv(args.population_output,pop_rows,["superpopulation","sample_count","total_variants","snvs","indels","heterozygous_calls","homozygous_alt_calls","het_hom_ratio","ti_tv"])
-    write_tsv(args.af_output,af_rows,["population","af_bin","variant_count","singleton_count","private_variant_count"])
+    write_tsv(args.population_output,pop_rows,["superpopulation","sample_count","total_variants","snvs","indels","heterozygous_calls","homozygous_alt_calls","het_hom_ratio","private_variant_count","private_variant_ratio","ti_tv"])
+    write_tsv(args.af_output,af_rows,["population","af_bin","variant_count","singleton_count","private_variant_count","private_variant_ratio"])
     print(f"vcf_samples={len(samples)} sample_rows={len(sample_rows)} population_rows={len(pop_rows)} af_rows={len(af_rows)}")
 if __name__ == "__main__": main()

@@ -60,11 +60,11 @@ Reports per-sample total variant sites, SNVs, insertions, deletions, multialleli
 
 ### Population variant metrics
 
-Aggregates variant burden, heterozygous and homozygous-alternate calls, the Het/Hom ratio, and Ti/Tv by superpopulation. These values are only comparable when populations have comparable sample sizes, callability, filters, and missingness.
+Aggregates variant burden, heterozygous and homozygous-alternate calls, the Het/Hom ratio, private-variant count, private-variant ratio, and Ti/Tv by superpopulation. The private-variant ratio is private variants divided by total variants for that superpopulation. These values are only comparable when populations have comparable sample sizes, callability, filters, and missingness.
 
 ### Allele-frequency spectrum
 
-Reports explicit, non-overlapping allele-frequency bins, singleton counts, and private-variant counts. Frequency spectra are sensitive to sample size and missing genotypes; a population with fewer callable samples will not be directly comparable without accounting for that difference.
+Reports explicit, non-overlapping allele-frequency bins, singleton counts, private-variant counts, and `private_variant_ratio` (`private_variant_count / variant_count` within each population and AF bin). Frequency spectra are sensitive to sample size and missing genotypes; a population with fewer callable samples will not be directly comparable without accounting for that difference.
 
 Federated-site assignments remain available in `eda/tables/federated_site_summary.tsv` for downstream modeling, but are intentionally excluded from the presentation report.
 
