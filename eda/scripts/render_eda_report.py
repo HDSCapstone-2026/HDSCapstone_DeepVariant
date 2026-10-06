@@ -15,6 +15,7 @@ TABLES = [
     ("Sample variant metrics", "sample_variant_metrics.tsv"),
     ("Population variant metrics", "population_variant_metrics.tsv"),
     ("Allele-frequency spectrum", "allele_frequency_spectrum.tsv"),
+    ("Genotype class balance", "genotype_class_balance.tsv"),
 ]
 
 INVENTORY_ASSETS = {"BED", "CRAI", "CRAM", "VCF", "VCF_INDEX"}

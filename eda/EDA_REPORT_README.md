@@ -66,6 +66,10 @@ Aggregates variant burden, heterozygous and homozygous-alternate calls, the Het/
 
 Reports explicit, non-overlapping allele-frequency bins, singleton counts, private-variant counts, and `private_variant_ratio` (`private_variant_count / variant_count` within each population and AF bin). Frequency spectra are sensitive to sample size and missing genotypes; a population with fewer callable samples will not be directly comparable without accounting for that difference.
 
+### Genotype class balance
+
+Reports counts and percentages of observed diploid genotype calls as `hom_ref` (0/0), `heterozygous` (one reference and one alternate allele), `hom_alt` (same non-reference allele on both chromosomes), and `missing`. Use `percent_called_genotypes` to assess imbalance among called genotype classes; use `percent_all_calls` to also show missingness. The table includes an overall cohort view and one row set per superpopulation.
+
 Federated-site assignments remain available in `eda/tables/federated_site_summary.tsv` for downstream modeling, but are intentionally excluded from the presentation report.
 
 ## Current scope caveats

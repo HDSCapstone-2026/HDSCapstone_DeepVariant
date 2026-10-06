@@ -17,6 +17,7 @@ REQUIRED = {
  "sample_variant_metrics.tsv": ["sample_id", "total_variants", "snvs", "insertions", "deletions", "multiallelic_sites", "heterozygous_calls", "homozygous_alt_calls", "het_hom_ratio", "ti_tv", "snp_indel_ratio"],
  "population_variant_metrics.tsv": ["superpopulation", "sample_count", "total_variants", "snvs", "indels", "heterozygous_calls", "homozygous_alt_calls", "het_hom_ratio", "private_variant_count", "private_variant_ratio", "ti_tv"],
  "allele_frequency_spectrum.tsv": ["population", "af_bin", "variant_count", "singleton_count", "private_variant_count", "private_variant_ratio"],
+ "genotype_class_balance.tsv": ["scope", "population", "genotype_class", "genotype_count", "percent_all_calls", "percent_called_genotypes"],
  "federated_site_summary.tsv": ["site_id", "sample_id", "split_type", "superpopulation", "family_group", "assignment_seed", "benchmark_excluded", "family_leakage_check"],
 }
 MANIFEST_COLUMNS = ["sample_id", "cohort", "source_dataset", "population", "superpopulation", "sex", "family_id", "father_id", "mother_id", "is_trio_child", "is_related", "sequencing_type", "sequencing_platform", "reference_build", "coverage_target", "cram_uri", "cram_size_bytes", "crai_uri", "vcf_uri", "vcf_size_bytes", "gvcf_uri", "callable_bed_uri", "truth_vcf_uri", "truth_bed_uri", "giab_sample_id", "platinum_sample_id", "has_cram", "has_vcf", "has_gvcf", "has_truth", "has_callable_region"]
