@@ -63,15 +63,15 @@ Rare/private variant proportions are diagnostics rather than assignment targets.
 Build assignments and a silo summary:
 
 ```bash
-python3 eda/scripts/build_population_silos.py \\
+python3 federated_variant_calling/scripts/build_population_silos.py \\
   --manifest /path/to/sample_manifest.tsv \\
   --relatedness /path/to/relatedness_edges.tsv \\
   --sample-metrics /path/to/sample_variant_metrics.tsv \\
   --population-metrics /path/to/population_variant_metrics.tsv \\
-  --output eda/tables/population_silo_assignments.tsv \\
-  --summary-output eda/tables/population_silo_summary.tsv \\
-  --relatedness-audit-output eda/tables/relatedness_audit.tsv \\
-  --diagnostics-output eda/data/processed/population_silo_diagnostics.json \\
+  --output federated_variant_calling/outputs/population_silo_assignments.tsv \\
+  --summary-output federated_variant_calling/outputs/population_silo_summary.tsv \\
+  --relatedness-audit-output federated_variant_calling/outputs/relatedness_audit.tsv \\
+  --diagnostics-output federated_variant_calling/outputs/population_silo_diagnostics.json \\
   --seed 20261007 \\
   --validation-fraction 0.10 \\
   --test-fraction 0.20
