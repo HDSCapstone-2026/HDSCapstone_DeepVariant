@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
 import json
 import statistics
@@ -10,7 +11,26 @@ from collections import defaultdict
 from fractions import Fraction
 from pathlib import Path
 
-from common import NA, read_tsv, write_tsv
+NA = "NA"
+
+
+def read_tsv(path: Path):
+    if not path.exists() or path.stat().st_size == 0:
+        return []
+    with path.open(newline="", encoding="utf-8") as handle:
+        return [{key: (value or "").strip() for key, value in row.items()} for row in csv.DictReader(handle, delimiter="\t")]
+
+
+def write_tsv(path: Path, rows, columns=None):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rows = list(rows)
+    if columns is None:
+        columns = list(rows[0]) if rows else []
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=columns, delimiter="\t", extrasaction="ignore")
+        writer.writeheader()
+        for row in rows:
+            writer.writerow({column: row.get(column, NA) if row.get(column, NA) not in {None, ""} else NA for column in columns})
 
 SUPERPOPS = {"AFR", "AMR", "EAS", "EUR", "SAS"}
 ROLES = {"train_validation_test", "validation_test_only", "benchmark_test_only", "eda_only"}
@@ -81,10 +101,10 @@ def main():
     ap.add_argument("--relatedness", type=Path)
     ap.add_argument("--sample-metrics", type=Path)
     ap.add_argument("--population-metrics", type=Path)
-    ap.add_argument("--output", type=Path, default=Path("eda/tables/population_silo_assignments.tsv"))
-    ap.add_argument("--summary-output", type=Path, default=Path("eda/tables/population_silo_summary.tsv"))
-    ap.add_argument("--relatedness-audit-output", type=Path, default=Path("eda/tables/relatedness_audit.tsv"))
-    ap.add_argument("--diagnostics-output", type=Path, default=Path("eda/data/processed/population_silo_diagnostics.json"))
+    ap.add_argument("--output", type=Path, default=Path("federated_variant_calling/outputs/population_silo_assignments.tsv"))
+    ap.add_argument("--summary-output", type=Path, default=Path("federated_variant_calling/outputs/population_silo_summary.tsv"))
+    ap.add_argument("--relatedness-audit-output", type=Path, default=Path("federated_variant_calling/outputs/relatedness_audit.tsv"))
+    ap.add_argument("--diagnostics-output", type=Path, default=Path("federated_variant_calling/outputs/population_silo_diagnostics.json"))
     ap.add_argument("--seed", type=int, default=20261007)
     ap.add_argument("--validation-fraction", type=float, default=0.10)
     ap.add_argument("--test-fraction", type=float, default=0.20)
