@@ -98,6 +98,7 @@ def metric_summary(rows, metric):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--manifest", type=Path, required=True)
+    ap.add_argument("--family", type=Path)
     ap.add_argument("--relatedness", type=Path)
     ap.add_argument("--sample-metrics", type=Path)
     ap.add_argument("--population-metrics", type=Path)
@@ -121,6 +122,16 @@ def main():
     if not all(sample_ids) or len(sample_ids) != len(set(sample_ids)):
         raise ValueError("sample_id must be nonempty and unique")
     by_id = {row["sample_id"]: row for row in rows}
+    if args.family:
+        family_rows = read_tsv(args.family)
+        seen_family_ids = set()
+        for family_row in family_rows:
+            sample_id = value(family_row, "sample_id", default=NA)
+            if sample_id in seen_family_ids:
+                raise ValueError(f"duplicate family row: {sample_id}")
+            seen_family_ids.add(sample_id)
+            if sample_id in by_id:
+                by_id[sample_id].update({key: val for key, val in family_row.items() if key != "sample_id" and val not in {"", NA}})
     role_inferred = False
     for row in rows:
         pop = value(row, "superpopulation")

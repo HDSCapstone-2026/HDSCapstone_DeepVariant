@@ -65,6 +65,7 @@ Build assignments and a silo summary:
 ```bash
 python3 federated_variant_calling/scripts/build_population_silos.py \\
   --manifest /path/to/sample_manifest.tsv \\
+  --family /path/to/family_membership.tsv \\
   --relatedness /path/to/relatedness_edges.tsv \\
   --sample-metrics /path/to/sample_variant_metrics.tsv \\
   --population-metrics /path/to/population_variant_metrics.tsv \\
