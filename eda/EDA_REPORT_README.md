@@ -40,11 +40,11 @@ Reports median file size and interquartile range by asset type. Large variation 
 
 ### Callable-region summary
 
-Reports interval count, callable base pairs, interval lengths, and callable fraction. Always check the denominator. A chr20-only BED compared with a whole-GRCh38 `.fai` produces a genome-scale fraction that should not be interpreted as the callable fraction of chr20.
+Reports interval count, callable base pairs, interval lengths, and callable fraction for the chr20–22 analysis scope. Always check the denominator. A chr20–22 BED compared with a whole-GRCh38 `.fai` produces a genome-scale fraction that should not be interpreted as the callable fraction of chr20–22.
 
 ### Benchmark overlap
 
-Compares callable and benchmark regions using base-pair overlap and Jaccard similarity. The callable BED and benchmark BED must use the same genome build, contig naming convention, and coordinate convention. Prefer benchmark files restricted to the same analysis scope, such as chr20:1–2 Mb.
+Compares callable and benchmark regions using base-pair overlap and Jaccard similarity. The callable BED and benchmark BED must use the same genome build, contig naming convention, and coordinate convention. Restrict both files to chr20–22 before comparison.
 
 ### Benchmark accuracy
 
@@ -60,11 +60,15 @@ Reports per-sample total variant sites, SNVs, insertions, deletions, multialleli
 
 ### Population variant metrics
 
-Aggregates variant burden and Ti/Tv by superpopulation. These values are only comparable when populations have comparable sample sizes, callability, filters, and missingness.
+Aggregates variant burden, heterozygous and homozygous-alternate calls, the Het/Hom ratio, private-variant count, private-variant ratio, and Ti/Tv by superpopulation. The private-variant ratio is private variants divided by total variants for that superpopulation. These values are only comparable when populations have comparable sample sizes, callability, filters, and missingness.
 
 ### Allele-frequency spectrum
 
-Reports explicit, non-overlapping allele-frequency bins, singleton counts, and private-variant counts. Frequency spectra are sensitive to sample size and missing genotypes; a population with fewer callable samples will not be directly comparable without accounting for that difference.
+Reports explicit, non-overlapping allele-frequency bins, singleton counts, private-variant counts, and `private_variant_ratio` (`private_variant_count / variant_count` within each population and AF bin). Frequency spectra are sensitive to sample size and missing genotypes; a population with fewer callable samples will not be directly comparable without accounting for that difference.
+
+### Genotype class balance
+
+Reports counts and percentages of observed diploid genotype calls as `hom_ref` (0/0), `het_ref_alt` (one reference and one alternate allele, such as 0/1), `het_alt_alt` (two different alternate alleles, such as 1/2), `hom_alt` (same non-reference allele on both chromosomes), and `missing`. Use `percent_called_genotypes` to assess imbalance among called genotype classes; use `percent_all_calls` to also show missingness. The table includes an overall cohort view and one row set per superpopulation.
 
 Federated-site assignments remain available in `eda/tables/federated_site_summary.tsv` for downstream modeling, but are intentionally excluded from the presentation report.
 
@@ -72,7 +76,7 @@ Federated-site assignments remain available in `eda/tables/federated_site_summar
 
 - The Cannon tables are generated from the resources and VCFs supplied through environment variables at submission time.
 - A 3,202-sample metadata manifest does not mean that 3,202 samples have local or indexed VCF/CRAM resources in the current inventory.
-- The current variant VCF is a chr20:1–2 Mb cohort resource, so variant and AF results are regional rather than whole-genome results.
+- The target analysis scope is chr20–22; variant and AF results are regional rather than whole-genome results unless the supplied VCF covers the full genome.
 - Benchmark results are sample- and region-specific; they should not be generalized to the full cohort.
 - Validation warnings should be resolved or explicitly documented before using the report for final scientific conclusions.
 

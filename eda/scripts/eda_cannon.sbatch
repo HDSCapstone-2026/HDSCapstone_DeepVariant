@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Cannon-first, ordered EDA table pipeline.
+# EDA_BED and EDA_BENCHMARK_BED must be normalized to the chr20-22 scope.
 # Configure paths with EDA_ROOT, EDA_SAMPLES, EDA_PEDIGREE, EDA_BED, EDA_FAI, etc.
 #SBATCH --job-name=dragen-eda
 #SBATCH --partition=shared

@@ -1,3 +1,4 @@
 scope	chromosome	interval_count	callable_bp	callable_fraction	mean_interval_bp	median_interval_bp
 genome	NA	163	893470	0.00027770396635781877	5481.411042944786	3505
-chromosome	chr20	163	893470	NA	NA	NA
+analysis_scope	chr20-22	163	893470	0.013864249343156224	NA	NA
+chromosome	chr20	163	893470	0.013864249343156224	NA	NA
