@@ -8,7 +8,19 @@ echo "Pulling Docker containers..."
 singularity pull ./containers/samtools_latest.sif docker://quay.io/biocontainers/samtools:1.22.1--h96c455f_0
 singularity pull ./containers/deepvariant_latest-gpu.sif docker://google/deepvariant:1.10.0-gpu
 singularity pull ./containers/bedtools_v2.31.1.sif docker://quay.io/biocontainers/bedtools:2.31.1--h13024bc_3
-singularity pull containers/bcftools.sif docker://quay.io/biocontainers/bcftools:1.24--h118bc1c_2
+singularity pull ./containers/bcftools.sif docker://quay.io/biocontainers/bcftools:1.24--h118bc1c_2
+singularity pull ./containers/parabricks_4.7.1-1.sif docker://nvcr.io/nvidia/clara/clara-parabricks:4.7.1-1
+singularity pull ./containers/pb_train_4.3.2-1.sif docker://nvcr.io/nvidia/clara/deepvariant_train:4.3.2-1
+# TensorRT container: pick the NGC tag whose release notes list TensorRT 10.14.x (to match Parabricks 4.7.1)
+singularity pull ./containers/tensorrt_10.14.sif docker://nvcr.io/nvidia/tensorrt:26.01-py3
+
+# tf2onnx env; pin tensorflow to the version inside the DV container so the SavedModel loads cleanly
+DV_TF=$(singularity exec ./containers/deepvariant_latest-gpu.sif python3 -c "import tensorflow as tf; print(tf.__version__)")
+mamba create -y -n dv_onnx python=3.10
+conda activate dv_onnx
+pip install "tensorflow-cpu==${DV_TF}" "tf2onnx==1.16.1" "onnx==1.16.2"   # newer onnx needs ml_dtypes>=0.5, which TF pins lower
+conda deactivate
+
 
 # set up nextflow
 setup_nextflow() {

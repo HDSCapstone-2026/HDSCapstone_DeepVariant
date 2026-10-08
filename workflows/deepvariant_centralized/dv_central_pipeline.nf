@@ -65,7 +65,7 @@ process ExtractCohortTruth {
     """
 }
 
-process MakeExamplesTrain {
+process Pb_MakeExamples {
     tag { "${samp_id}_${split}_${region}" }
 
     publishDir {"training/${split}/examples"}, mode: 'copy'
@@ -78,22 +78,31 @@ process MakeExamplesTrain {
     path example_info_template
 
     output:
-    tuple val(samp_id), val(split), path("${samp_id}_${split}_${region.replace(':','_')}.tfrecord.gz"), path("example_info.json")
+    tuple val(samp_id), val(split), path("${samp_id}_${split}_${region.replace(':','_')}.tfrecord-*.gz"), path("example_info.json")
 
     script:
     def region_tag=region.replace(':', '_')
+    def streams = 2
+    def threads_per_stream = Math.max(1, (task.cpus / streams) as int)
     """
-    /opt/deepvariant/bin/make_examples \\
-        --mode=training \\
-        --ref ${ref} \\
-        --reads ${bam_file} \\
-        --examples "${samp_id}_${split}_${region_tag}.tfrecord.gz" \\
-        --truth_variants ${truth_vcf} \\
-        --confident_regions ${confident_bed} \\
-        --regions ${region} \\
-        --channel_list="BASE_CHANNELS,insert_size" \\
-        --task 0
+    cp -L ${bam_file} reads.bam && cp -L ${bai_file} reads.bam.bai   # pbrun follows symlinks; keep BAM+BAI side by side
     
+    # Pb only loads the -L contig, so the confident BED must not name other contigs
+    awk -v c="${region.tokenize(':')[0]}" '\$1 == c' ${confident_bed} > confident_region.bed
+
+    pbrun make_examples \\
+    --ref ${ref} \\
+    --reads reads.bam \\
+    -L ${region} \\
+    --truth-variants ${truth_vcf} \\
+    --examples "${samp_id}_${split}_${region_tag}.tfrecord.gz" \\
+    --confident-regions confident_region.bed \\
+    --num-gpus 1 \\
+    --num-streams-per-gpu ${streams} \\
+    --num-cpu-threads-per-stream ${threads_per_stream} \\
+    --disable-use-window-selector-model \\
+    --channel-insert-size
+
     cp ${example_info_template} example_info.json
     """
 }
@@ -127,6 +136,30 @@ process ShuffleExamples {
     """
 }
 
+process Pb_Shuffle {
+    tag { "${samp_id}_${split}" }
+
+    publishDir {"training/${split}_shuffled"}, mode: 'copy'
+
+    input:
+    tuple val(samp_id), val(split), path(tfrecords), path(example_info)
+
+    output:
+    tuple val(samp_id), val(split), path("${samp_id}_${split}.shuffled*.tfrecord.gz"), path("${samp_id}_${split}_dataset_config.pbtxt"), path("example_info.json")
+
+    script:
+    def nonempty = (tfrecords instanceof List ? tfrecords : [tfrecords]).findAll {it.size() > 1000}
+    def input_list = nonempty.collect { '$PWD/' + it.name }.join(' ')
+    """
+    pbrun shuffle \\
+    --input-pattern-list ${input_list} \\
+    --output-pattern-prefix "\$(pwd)/${samp_id}_${split}.shuffled" \\
+    --output-dataset-config-pbtxt "\$(pwd)/${samp_id}_${split}_dataset_config.pbtxt" \\
+    --output-dataset-name "${samp_id}_${split}" \\
+    --direct-num-workers ${task.cpus}
+    """
+}
+
 process Train {
     tag { "${samp_id}" }
 
@@ -146,16 +179,18 @@ process Train {
     """
     TRAIN_N=\$(grep num_examples ${train_pbtxt_ref} | awk '{print \$2}')
     TUNE_N=\$(grep num_examples ${tune_pbtxt_ref} | awk '{print \$2}')
+    TRAIN_PAT=\$(basename "\$(grep tfrecord_path ${train_pbtxt_ref} | cut -d'"' -f2)")
+    TUNE_PAT=\$(basename  "\$(grep tfrecord_path ${tune_pbtxt_ref} | cut -d'"' -f2)")
 
     cat > train_local.pbtxt << EOF
     name: "${samp_id}_train"
-    tfrecord_path: "\$(pwd)/${samp_id}_train.shuffled-?????-of-?????.tfrecord.gz"
+    tfrecord_path: "\$(pwd)/\${TRAIN_PAT}"
     num_examples: \${TRAIN_N}
     EOF
 
     cat > tune_local.pbtxt << EOF
     name: "${samp_id}_tune"
-    tfrecord_path: "\$(pwd)/${samp_id}_tune.shuffled-?????-of-?????.tfrecord.gz"
+    tfrecord_path: "\$(pwd)/\${TUNE_PAT}"
     num_examples: \${TUNE_N}
     EOF
 
@@ -171,7 +206,132 @@ process Train {
 
 }
 
-process DeepVariantStock {
+process ExportSavedModel {
+    tag { model_tag }
+
+    input:
+    tuple val(model_tag), path(ckpt_dir), path(example_info)
+    path export_script
+
+    output:
+    tuple val(model_tag), path("savedmodel_${model_tag}")
+
+    script:
+    """
+    # Fine-tuned run: newest EMA checkpoint
+    # Pre-trained: The single *.ckpt in the dir
+
+    if [ -f ${ckpt_dir}/ema/checkpoint ]; then
+        NAME=\$(grep '^model_checkpoint_path:' ${ckpt_dir}/ema/checkpoint | cut -d'"' -f2)
+        PREFIX=${ckpt_dir}/ema/\${NAME}
+    elif [ -f ${ckpt_dir}/checkpoint ]; then
+        NAME=\$(grep '^model_checkpoint_path:' ${ckpt_dir}/checkpoint | cut -d'"' -f2)
+        PREFIX=${ckpt_dir}/\${NAME}
+    else 
+        PREFIX=\$(ls ${ckpt_dir}/*.index | head -1); PREFIX=\${PREFIX%.index}
+    fi
+
+    DVZIP=\$(ls /opt/deepvariant/bin/train.zip /opt/deepvariant/bin/call_variants.zip 2>/dev/null | head -1)
+    python3 -m zipfile -e \${DVZIP} dvzip
+    DVROOT=\$(dirname \$(dirname \$(find dvzip -path '*/deepvariant/keras_modeling.py' | head -1)))
+    export PYTHONPATH=\$(pwd)/\${DVROOT}:\${PYTHONPATH:-}
+    export TF_CPP_MIN_LOG_LEVEL=2
+    python3 ${export_script} \${PREFIX} ${example_info} savedmodel_${model_tag}
+    rm -rf dvzip
+    """
+}
+
+process ConvertOnnx {
+    tag { model_tag }
+
+    input:
+    tuple val(model_tag), path(savedmodel)
+
+    output:
+    tuple val(model_tag), path("${model_tag}.onnx")
+
+    script:
+    """
+    source /n/sw/Miniforge3-26.1.0-0/etc/profile.d/conda.sh
+    conda activate dv_onnx
+
+    # Match NVIDIA's stock engine: input "input_1" [128,100,221,7], output "classification" [128,3]
+    python3 -m tf2onnx.convert --saved-model ${savedmodel} --opset 17 \\
+        --rename-inputs input_1 --rename-outputs classification \\
+        --output tmp.onnx
+
+    python3 - <<'EOF'
+import onnx
+m = onnx.load("tmp.onnx")
+for t in list(m.graph.input) + list(m.graph.output):
+    t.type.tensor_type.shape.dim[0].dim_value = 128   # Parabricks uses a fixed batch of 128
+    print(t.name, [d.dim_value for d in t.type.tensor_type.shape.dim])
+onnx.save(m, "${model_tag}.onnx")
+EOF
+    """
+}
+
+process BuildPbEngine {
+    tag { model_tag }
+
+    publishDir { "training/engines" }, mode: 'copy'
+
+    input:
+    tuple val(model_tag), path(onnx), path(example_info)
+
+    output:
+    tuple val(model_tag), path("${model_tag}.eng")
+
+    script:
+    """
+    # Parabricks 4.7 engines are built with TensorRT 10.14.x; a mismatched version will not load.
+    trtexec --help 2>&1 | grep -q 'TensorRT v1014' || { echo "Need TensorRT 10.14.x"; trtexec --help 2>&1 | grep -o 'TensorRT v[0-9]*'; exit 1; }
+    
+    # A TensorRT engine only runs on the GPU type it was built on: build on the same partition as Pb_DeepVariantCustom
+    nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
+    
+    trtexec --onnx=${onnx} --saveEngine=${model_tag}.eng
+    """
+}
+
+process Pb_DeepVariantCustom {
+    tag {"${samp_id}_${region}_${model_tag}"}
+
+    publishDir {"results/${samp_id}/deepvariant_${model_tag}"}, mode: 'copy'
+
+    input:
+    tuple val(samp_id), val(region), path(bam_file), path(bai_file), val(model_tag), path(engine)
+    path ref
+    path ref_fai
+
+    output:
+    tuple val(model_tag), val(samp_id), val(region), path("${samp_id}_${region.replace(':','_')}_${model_tag}.vcf.gz"), path("${samp_id}_${region.replace(':','_')}_${model_tag}.g.vcf.gz")
+
+    script:
+    def pfx = "${samp_id}_${region.replace(':','_')}_${model_tag}"
+    """
+    cp -L ${bam_file} reads.bam && cp -L ${bai_file} reads.bam.bai   # pbrun follows symlinks; keep BAM+BAI side by side
+    pbrun deepvariant \\
+        --ref ${ref} \\
+        --in-bam reads.bam \\
+        -L ${region} \\
+        --pb-model-file ${engine} \\
+        --disable-small-model \\
+        --gvcf \\
+        --out-variants ${pfx}.g.vcf.gz \\
+        --num-gpus 1 \\
+        --num-streams-per-gpu 1    # converted engine is big (batch up to 1024); 4 default streams run out of GPU memory
+
+    for f in *.vcf.gz; do 
+        case "\$f" in 
+            *.g.vcf.gz|${pfx}.vcf.gz) ;;
+            *) mv "\$f" ${pfx}.vcf.gz ;;
+        esac
+    done
+    """
+}
+
+process Pb_DeepVariantStock {
     tag { "${samp_id}_${region}_stock" }
 
     publishDir {"results/${samp_id}/deepvariant_stock"}, mode: 'copy'
@@ -183,22 +343,27 @@ process DeepVariantStock {
 
     output:
     tuple val('stock'), val(samp_id), val(region), 
-    path("${samp_id}_${region.replace(':','_')}_stock.vcf.gz"), 
-    path("${samp_id}_${region.replace(':','_')}_stock.vcf.gz.tbi"), 
+    path("${samp_id}_${region.replace(':','_')}_stock.vcf.gz"),
     path("${samp_id}_${region.replace(':','_')}_stock.g.vcf.gz")
 
     script:
-    def region_tag=region.replace(':', '_')
+    def pfx="${samp_id}_${region.replace(':','_')}_stock"
     """
-    /opt/deepvariant/bin/run_deepvariant \\
-        --model_type=WGS \\
+    cp -L ${bam_file} reads.bam && cp -L ${bai_file} reads.bam.bai   # pbrun follows symlinks; keep BAM+BAI side by side
+    pbrun deepvariant \\
         --ref=${ref} \\
-        --reads=${bam_file} \\
-        --regions=${region} \\
-        --output_vcf=${samp_id}_${region_tag}_stock.vcf.gz \\
-        --output_gvcf=${samp_id}_${region_tag}_stock.g.vcf.gz \\
-        --intermediate_results_dir=intermediate \\
-        --num_shards=${task.cpus}
+        --in-bam reads.bam \\
+        -L ${region} \\
+        --gvcf \\
+        --out-variants ${pfx}.g.vcf.gz \\
+        --num-gpus 1
+    
+    for f in *.vcf.gz; do
+        case "\$f" in 
+            *.g.vcf.gz|${pfx}.vcf.gz) ;;
+            *) mv "\$f" ${pfx}.vcf.gz ;;
+        esac
+    done
     """
 }
 
@@ -370,6 +535,8 @@ workflow {
     bed_ch = Channel.fromPath(params.confident_bed)
     example_info_ch = Channel.fromPath("${projectDir}/src/example_info_template.json")
     eval_samples_ch = Channel.fromList (params.eval_samples)
+    pb_ref_ch = Channel.fromPath(params.pb_ref_path)
+    pb_ref_fai_ch = Channel.fromPath(params.pb_ref_fai_path)
 
     training_samples_ch = Channel
         .fromPath(params.training_samples)
@@ -403,16 +570,16 @@ workflow {
         .join(cohort_truth_out.map { s, region, tvcf, ttbi -> tuple("${s}_${region}", tvcf, ttbi)})
         .map {key, split, s, region, bam, bai, tvcf, ttbi -> tuple(s, split, region, bam, bai, tvcf, ttbi)}
     
-    examples_out = MakeExamplesTrain(
+    examples_out = Pb_MakeExamples(
         train_with_split, 
-        ref_ch.first(), ref_fai_ch.first(), 
+        pb_ref_ch.first(), pb_ref_fai_ch.first(), 
         training_confident_bed_ch.first(),
         example_info_ch.first()
     )
-
+    
     grouped_examples = examples_out
         .groupTuple(by: [0,1])      // group by (samp_id, split)
-        .map { s, split, tf_list, info_list -> tuple(s, split, tf_list, info_list[0])}
+        .map { s, split, tf_lists, info_list -> tuple(s, split, tf_lists.flatten(), info_list[0]) }
 
     shuffled_out = ShuffleExamples(grouped_examples)
 
@@ -423,8 +590,6 @@ workflow {
     // --Split shuffled_out by split label for feeding into train -------
     train_shuffled = shuffled_out.filter {it[1] == 'train'}
         .map { s, split, tf, pbtxt, info -> tuple(s, tf, pbtxt) }
-    tune_shuffled = shuffled_out.filter {it[1] == 'tune'}
-        .map { s, split, tf, pbtxt, info -> tuple(s, tf, pbtxt, tf.getClass()) }
 
     train_tune_joined = train_shuffled
         .join(shuffled_out.filter { it[1] == 'tune' }.map { s, split, tf, pbtxt, info -> tuple(s, tf, pbtxt, info) })
@@ -440,14 +605,30 @@ workflow {
         .join(main_w_ids.map {key -> tuple(key)})
         .map {key, s, region, bam, bai -> tuple(s, region, bam, bai)}
 
-    dv_stock_out = DeepVariantStock(dv_input, ref_ch.first(), ref_fai_ch.first())
-    dv_finetuned_out = DeepVariantFineTuned(dv_input, ref_ch.first(), ref_fai_ch.first(), model_ckpt_dir.first())
+    export_script_ch = Channel.fromPath("${projectDir}/src/export_savedmodel.py")
     
-    dv_out = dv_stock_out.mix(dv_finetuned_out)
+    // fine-tuned checkpoint plus the pretrained one 
+    ckpt_dirs = model_ckpt_dir.map { d -> tuple('finetuned', d) }
+    if (params.validate_pb_conversion) {
+        ckpt_dirs = ckpt_dirs.mix(
+            Channel.fromPath("${projectDir}/checkpoints/wgs_pretrained", type: 'dir')
+                   .map { d -> tuple('converted_stock', d) })
+    }
+    ckpt_with_info = ckpt_dirs.combine(example_info_ch)        // (tag, dir, example_info)
+
+    saved = ExportSavedModel(ckpt_with_info, export_script_ch.first())
+    onnx  = ConvertOnnx(saved)
+    engines = BuildPbEngine(onnx.combine(example_info_ch))     // (tag, engine)
+    
+    dv_stock_out = Pb_DeepVariantStock(dv_input, pb_ref_ch.first(), pb_ref_fai_ch.first())
+    dv_custom_out = Pb_DeepVariantCustom(dv_input.combine(engines), pb_ref_ch.first(), pb_ref_fai_ch.first())
+    // dv_finetuned_out = DeepVariantFineTuned(dv_input, ref_ch.first(), ref_fai_ch.first(), model_ckpt_dir.first())
+    
+    dv_out = dv_stock_out.mix(dv_custom_out)
 
     gvcf_grouped = dv_out
-        .map { model_tag, samp_id, region, vcf, tbi, gvcf -> tuple(model_tag, region, gvcf) }
-        .groupTuple(by: [0,1]) //group gVCFs by (model_tag, region)
+        .map { tag, s, region, vcf, gvcf -> tuple(tag, region, gvcf) } 
+        .groupTuple(by: [0,1])
     
     joint_out = GLnexus(gvcf_grouped)
 
