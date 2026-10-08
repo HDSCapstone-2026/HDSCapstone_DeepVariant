@@ -18,15 +18,17 @@ The 3,202-sample release is expected to have approximately 893 AFR, 490 AMR, 601
 
 ## Hard assignment criteria
 
-### Population enrichment
+### Population enrichment with controlled mixing
 
-Each silo contains one superpopulation by default. This creates population-enriched rather than IID-random silos. Unknown superpopulation labels cause the script to fail instead of being silently assigned.
+Each sample group has a primary silo matching its superpopulation. By default, 80% of assignment groups remain in that primary silo and 20% are deterministically assigned to one of the other four population silos. The cross-population fraction is configurable with `--cross-population-fraction`; use `0` to recover pure population silos.
+
+The 20% is applied at the assignment-group level so families and qualifying related groups are never split. Therefore, observed sample percentages may differ slightly from 80/20 when groups have different sizes. The destination among the four alternate silos is selected deterministically and approximately uniformly. Unknown superpopulation labels cause the script to fail instead of being silently assigned.
 
 ### Family integrity
 
 The unit of assignment is a connected assignment group built from `family_id`, parent-child links, and optional qualifying relatedness edges. If family metadata is absent, the sample ID is provisionally used as a singleton and the missing metadata is recorded. All members of a group receive the same silo and split.
 
-By default, a group containing samples from multiple superpopulations causes an error because strict family integrity and one-population-per-silo cannot both be satisfied. Use `--allow-mixed-families` only after documenting the exception; such groups are assigned to `silo_MIXED` and excluded from the primary five-silo comparison.
+By default, a group containing samples from multiple superpopulations causes an error. Use `--allow-mixed-families` only after documenting the exception; such groups remain in `silo_MIXED` and are not subject to the ordinary cross-population mixing rule.
 
 ### Deterministic train/test split
 
@@ -74,11 +76,12 @@ python3 federated_variant_calling/scripts/build_population_silos.py \\
   --relatedness-audit-output federated_variant_calling/outputs/relatedness_audit.tsv \\
   --diagnostics-output federated_variant_calling/outputs/population_silo_diagnostics.json \\
   --seed 20261007 \\
+  --cross-population-fraction 0.20 \\
   --validation-fraction 0.10 \\
   --test-fraction 0.20
 ```
 
-The relatedness, sample-metrics, and population-metrics inputs are optional. They enrich diagnostics but do not move samples between population silos. Use `--default-data-role train_validation_test` only for a legacy manifest whose data role has been separately documented.
+The relatedness, sample-metrics, and population-metrics inputs are optional. Metrics enrich diagnostics but do not move samples between silos. Assignment groups determine both cross-population mixing and train/validation/test splitting. Use `--default-data-role train_validation_test` only for a legacy manifest whose data role has been separately documented.
 
 ## Required experiment controls
 
@@ -107,7 +110,7 @@ Variant categories must be derived from training partitions only to prevent test
 
 ## Outputs
 
-- `population_silo_assignments.tsv`: one row per sample with silo and split assignment;
+- `population_silo_assignments.tsv`: one row per sample with silo and split assignment, including the primary silo, whether cross-population mixing occurred, and the mixing hash;
 - `population_silo_summary.tsv`: counts and available distribution diagnostics by silo and effective split;
 - `relatedness_audit.tsv`: related-pair boundary checks;
 - `population_silo_diagnostics.json`: assignment criteria, seed, mixed-family checks, and provenance.

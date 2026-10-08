@@ -67,8 +67,8 @@ def number(text):
         return None
 
 
-def digest_fraction(seed, group):
-    payload = json.dumps(["population-split-v1", str(seed), group], ensure_ascii=False, separators=(",", ":"))
+def digest_fraction(seed, group, namespace="population-split-v1"):
+    payload = json.dumps([namespace, str(seed), group], ensure_ascii=False, separators=(",", ":"))
     digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
     return digest, int(digest, 16)
 
@@ -82,6 +82,23 @@ def choose_split(digest_integer, validation_fraction, test_fraction):
     if digest_integer * validation_cut.denominator < denominator * validation_cut.numerator:
         return "validation"
     return "train"
+
+
+def choose_silo(superpopulation, digest_integer, cross_population_fraction):
+    """Keep most groups in their population silo, with deterministic mixing."""
+    if superpopulation == "MIXED" or cross_population_fraction == 0:
+        return superpopulation
+
+    denominator = 2 ** 256
+    threshold = Fraction(str(1.0 - cross_population_fraction))
+    if digest_integer * threshold.denominator < denominator * threshold.numerator:
+        return superpopulation
+
+    alternatives = sorted(SUPERPOPS - {superpopulation})
+    remainder = digest_integer - int(denominator * threshold)
+    mixing_range = denominator - int(denominator * threshold)
+    index = min(len(alternatives) - 1, (remainder * len(alternatives)) // mixing_range)
+    return alternatives[index]
 
 
 def metric_summary(rows, metric):
@@ -109,11 +126,19 @@ def main():
     ap.add_argument("--seed", type=int, default=20261007)
     ap.add_argument("--validation-fraction", type=float, default=0.10)
     ap.add_argument("--test-fraction", type=float, default=0.20)
+    ap.add_argument(
+        "--cross-population-fraction",
+        type=float,
+        default=0.20,
+        help="fraction of assignment groups mixed into another population silo (default: 0.20)",
+    )
     ap.add_argument("--default-data-role", choices=sorted(ROLES), default=None)
     ap.add_argument("--allow-mixed-families", action="store_true")
     args = ap.parse_args()
     if args.validation_fraction <= 0 or args.test_fraction <= 0 or args.validation_fraction + args.test_fraction >= 1:
         raise ValueError("validation and test fractions must be positive and sum to less than 1")
+    if args.cross_population_fraction < 0 or args.cross_population_fraction >= 1:
+        raise ValueError("cross-population fraction must be >= 0 and < 1")
 
     rows = read_tsv(args.manifest)
     if not rows:
@@ -221,7 +246,12 @@ def main():
         pop = pops[0] if len(pops) == 1 else "MIXED"
         roles = {row["_role"] for row in members}
         digest, digest_integer = digest_fraction(args.seed, group)
+        silo_digest, silo_digest_integer = digest_fraction(args.seed, group, "population-silo-v1")
         reserved = choose_split(digest_integer, args.validation_fraction, args.test_fraction)
+        assigned_pop = choose_silo(pop, silo_digest_integer, args.cross_population_fraction)
+        primary_silo = f"silo_{pop}"
+        silo = f"silo_{assigned_pop}"
+        silo_reason = "primary_population" if assigned_pop == pop else "cross_population_mixing"
         if "benchmark_test_only" in roles:
             effective, reason = "test", "role_override:benchmark_test_only"
         elif "eda_only" in roles:
@@ -230,10 +260,10 @@ def main():
             effective, reason = "unused_reserved_train", "role_override:validation_test_only"
         else:
             effective, reason = reserved, "hash"
-        group_records[group] = {"silo": f"silo_{pop}", "reserved": reserved, "effective": effective, "hash": digest, "reason": reason}
+        group_records[group] = {"silo": silo, "primary_silo": primary_silo, "reserved": reserved, "effective": effective, "hash": digest, "silo_hash": silo_digest, "reason": reason, "silo_reason": silo_reason}
         for member in members:
             row = member
-            assignments.append({"sample_id": row["sample_id"], "cohort": value(row, "cohort"), "population": value(row, "population"), "superpopulation": row["_pop"], "family_id": value(row, "family_id"), "assignment_group_id": group, "silo_id": f"silo_{pop}", "data_role": row["_role"], "reserved_split": reserved, "effective_split": effective, "split_reason": reason, "exclusion_reason": row["_role"] if row["_role"] in {"eda_only", "benchmark_test_only", "validation_test_only"} else "", "assignment_hash": digest, "assignment_seed": args.seed, "family_metadata_missing": str(row["_family_metadata_missing"]).lower(), "family_leakage_check": "PASS"})
+            assignments.append({"sample_id": row["sample_id"], "cohort": value(row, "cohort"), "population": value(row, "population"), "superpopulation": row["_pop"], "family_id": value(row, "family_id"), "assignment_group_id": group, "silo_id": silo, "primary_silo_id": primary_silo, "silo_assignment_reason": silo_reason, "data_role": row["_role"], "reserved_split": reserved, "effective_split": effective, "split_reason": reason, "exclusion_reason": row["_role"] if row["_role"] in {"eda_only", "benchmark_test_only", "validation_test_only"} else "", "assignment_hash": digest, "silo_assignment_hash": silo_digest, "assignment_seed": args.seed, "family_metadata_missing": str(row["_family_metadata_missing"]).lower(), "family_leakage_check": "PASS"})
 
     assignment_by_id = {row["sample_id"]: row for row in assignments}
     audit = []
@@ -262,11 +292,11 @@ def main():
                 result[f"population_{key}"] = metric_value
         summary.append(result)
 
-    write_tsv(args.output, assignments, ["sample_id", "cohort", "population", "superpopulation", "family_id", "assignment_group_id", "silo_id", "data_role", "reserved_split", "effective_split", "split_reason", "exclusion_reason", "assignment_hash", "assignment_seed", "family_metadata_missing", "family_leakage_check"])
+    write_tsv(args.output, assignments, ["sample_id", "cohort", "population", "superpopulation", "family_id", "assignment_group_id", "silo_id", "primary_silo_id", "silo_assignment_reason", "data_role", "reserved_split", "effective_split", "split_reason", "exclusion_reason", "assignment_hash", "silo_assignment_hash", "assignment_seed", "family_metadata_missing", "family_leakage_check"])
     write_tsv(args.relatedness_audit_output, audit, ["sample_id_1", "sample_id_2", "relationship", "silo_1", "silo_2", "split_1", "split_2", "status"])
     write_tsv(args.summary_output, summary, list(summary[0]) if summary else ["silo_id", "superpopulation", "effective_split"])
     violations = [row for row in audit if row["status"] == "VIOLATION"]
-    diagnostics = {"status": "FAIL" if violations else "PASS", "manifest": str(args.manifest), "sample_count": len(rows), "assignment_group_count": len(groups), "silo_count": len({row["silo_id"] for row in assignments}), "seed": args.seed, "validation_fraction": args.validation_fraction, "test_fraction": args.test_fraction, "role_inferred": role_inferred, "mixed_group_count": len(mixed_groups), "mixed_group_examples": dict(list(mixed_groups.items())[:10]), "unmatched_metric_rows": unmatched_metrics, "relatedness_edge_count": len(related_edges), "relatedness_violation_count": len(violations), "criteria": {"population_enriched": "one superpopulation per primary silo", "family_integrity": "assignment groups remain within one silo and one effective split", "hash": "population-split-v1 SHA-256 exact rational thresholds", "role_overrides": "benchmark_test_only=test, eda_only=eda_only, validation_test_only=train hash=unused_reserved_train", "metrics": "per-sample metrics are diagnostics and do not move samples between silos"}}
+    diagnostics = {"status": "FAIL" if violations else "PASS", "manifest": str(args.manifest), "sample_count": len(rows), "assignment_group_count": len(groups), "silo_count": len({row["silo_id"] for row in assignments}), "seed": args.seed, "validation_fraction": args.validation_fraction, "test_fraction": args.test_fraction, "cross_population_fraction": args.cross_population_fraction, "role_inferred": role_inferred, "mixed_group_count": len(mixed_groups), "mixed_group_examples": dict(list(mixed_groups.items())[:10]), "unmatched_metric_rows": unmatched_metrics, "relatedness_edge_count": len(related_edges), "relatedness_violation_count": len(violations), "criteria": {"population_enriched": "each group stays in its primary superpopulation silo with deterministic cross-population mixing", "family_integrity": "assignment groups remain within one silo and one effective split", "hash": "population-split-v1 and population-silo-v1 SHA-256 exact rational thresholds", "role_overrides": "benchmark_test_only=test, eda_only=eda_only, validation_test_only=train hash is unused_reserved_train", "metrics": "per-sample metrics are diagnostics and do not move samples between silos"}}
     args.diagnostics_output.parent.mkdir(parents=True, exist_ok=True)
     args.diagnostics_output.write_text(json.dumps(diagnostics, indent=2) + "\n")
     if violations:
