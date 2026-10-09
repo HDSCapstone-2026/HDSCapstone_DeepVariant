@@ -68,7 +68,7 @@ process ExtractCohortTruth {
 process Pb_MakeExamples {
     tag { "${samp_id}_${split}_${region}" }
 
-    publishDir {"training/${split}/examples"}, mode: 'copy'
+    // publishDir {"training/${split}/examples"}, mode: 'copy'
 
     input:
     tuple val(samp_id), val(split), val(region), path(bam_file), path(bai_file), path(truth_vcf), path(truth_vcf_tbi)
@@ -110,7 +110,7 @@ process Pb_MakeExamples {
 process ShuffleExamples {
     tag { "${samp_id}_${split}" }
 
-    publishDir {"training/${split}_shuffled"}, mode: 'copy'
+    // publishDir {"training/${split}_shuffled"}, mode: 'copy'
 
     input:
     tuple val(samp_id), val(split), path(tfrecords), path(example_info)
@@ -163,7 +163,8 @@ process Pb_Shuffle {
 process Train {
     tag { "${samp_id}" }
 
-    publishDir { "training/experiment_${samp_id}" }, mode: 'copy'
+    // publishDir { "training/experiment_${samp_id}" }, mode: 'copy'
+    publishDir { "${params.scratch}/training/experiment_${samp_id}" }, mode: 'copy'
 
     input:
     tuple val(samp_id), path(train_tfrecords), path(train_pbtxt_ref), path(tune_tfrecords), path(tune_pbtxt_ref), path(example_info)
@@ -297,7 +298,9 @@ process BuildPbEngine {
 process Pb_DeepVariantCustom {
     tag {"${samp_id}_${region}_${model_tag}"}
 
-    publishDir {"results/${samp_id}/deepvariant_${model_tag}"}, mode: 'copy'
+    // publishDir {"results/${samp_id}/deepvariant_${model_tag}"}, mode: 'copy'
+    publishDir { "${params.scratch}/results/${samp_id}/deepvariant_${model_tag}" }, mode: 'copy', pattern: '*.g.vcf.gz'
+    publishDir { "results/${samp_id}/deepvariant_${model_tag}" },                   mode: 'copy', pattern: '*[!g].vcf.gz*'
 
     input:
     tuple val(samp_id), val(region), path(bam_file), path(bai_file), val(model_tag), path(engine)
@@ -334,7 +337,9 @@ process Pb_DeepVariantCustom {
 process Pb_DeepVariantStock {
     tag { "${samp_id}_${region}_stock" }
 
-    publishDir {"results/${samp_id}/deepvariant_stock"}, mode: 'copy'
+    // publishDir {"results/${samp_id}/deepvariant_stock"}, mode: 'copy'
+    publishDir { "${params.scratch}/results/${samp_id}/deepvariant_stock" }, mode: 'copy', pattern: '*.g.vcf.gz'
+    publishDir { "results/${samp_id}/deepvariant_stock" },                   mode: 'copy', pattern: '*[!g].vcf.gz*'
 
     input:
     tuple val(samp_id), val(region), path(bam_file), path(bai_file)
@@ -407,7 +412,8 @@ process DeepVariantFineTuned {
 process GLnexus {
     tag { "${region}_${model_tag}" }
 
-    publishDir {"results/joint/${model_tag}"}, mode: 'copy'
+    // publishDir {"results/joint/${model_tag}"}, mode: 'copy'
+    publishDir { "${params.scratch}/results/joint/${model_tag}" }, mode: 'copy'
     
     input:
     tuple val(model_tag), val(region), path(gvcfs)
