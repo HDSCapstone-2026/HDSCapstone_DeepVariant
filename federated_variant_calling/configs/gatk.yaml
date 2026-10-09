@@ -1,0 +1,26 @@
+pipeline: gatk_vqsr
+entrypoint: workflows/gatk_joint_vqsr/scripts/submit_pipeline.sh
+profile: slurm
+allowed_parameters:
+  - reference_fai
+  - reference_dict
+  - truth_vcf
+  - truth_vcf_tbi
+  - training_vcf
+  - training_vcf_tbi
+  - known_sites_vcf
+  - known_sites_vcf_tbi
+  - intervals
+  - sample_map
+  - gvcf_root
+  - gatk_image
+  - rtg_sdf
+  - snp_tranche
+  - indel_tranche
+  - annotations
+  - resume
+notes:
+  - GATK/VQSR outputs are workflow artifacts and are never FedAvg inputs.
+  - The checked-in entrypoint is a validated SLURM submission script, not a Nextflow script.
+  - Cross-silo joint genotyping and resource governance require explicit data sharing approval.
+

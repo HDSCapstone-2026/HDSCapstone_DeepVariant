@@ -15,8 +15,9 @@ def run_baselines(data_root, output_dir, config):
         train, test = merged(sites); model = ToyModelAdapter(train[0].shape[1], config['experiment']['seed'])
         model.train(train, config['training']); return model.evaluate(test)
     rows = []
-    for name, sites in [('single_site', [0]), ('centralized', [0, 1, 2])]:
-        m = train_eval(sites); rows.append({'method': name, **{k: m[k] for k in ('accuracy','precision','recall','f1')}})
+    sites = list(range(int(config.get('federation', {}).get('num_clients', 5))))
+    for name, selected in [('single_site', [sites[0]]), ('centralized', sites)]:
+        m = train_eval(selected); rows.append({'method': name, **{k: m[k] for k in ('accuracy','precision','recall','f1')}})
     # Federated result is already computed by the caller and read from its summary.
     import json
     summary = json.loads((Path(output_dir) / 'summary' / 'experiment_summary.json').read_text())
