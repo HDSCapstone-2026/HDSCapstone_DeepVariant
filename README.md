@@ -21,28 +21,49 @@
 - **Software:** DeepVariant [latest-gpu], GATK, GLnexus [v1.4.3], hap.py, Nextflow
 - **Environment:** FASRC (Slurm); storage limited to 100 GB
 
-## Updates (02-Oct-2026)
-- **DeepVariant Pipeline:** Added a fine-tuning step using 1000Genomes data, joint genotyping step using GLnexus, and hap.py evaluation 
-- **GATK Pipeline:** Added VQSR filtering, joint genotyping step, and hap.py evaluation
-- **Preliminary Results:** a comparison of stock DeepVariant, fine-tuned DeepVariant, and GATK + VQSR on GIAB HG001 (NA12878), chr20:1000000-2000000, is in [reports/NA12878_chr20_1mb_comparison.md](./reports/NA12878_chr20_1mb_comparison.md). These are single-sample, single-region results.
-- comparison of preliminary results are available [here](./reports/NA12878_baseline_comparison.md)
+## Action Items (02-Oct)
+1. Adapt NVIDIA proposal for this project and submit request for more compute (Adriana, Alex, & Santiago)
+2. Switch to NVIDIA Parabricks container for variant calling to speed up inference (Adriana)
+3. EDA and Modeling Plan (for HDSC325 course) (Adriana & Alex)
+4. Set up Flower skeleton and explore partitioning logic (Alex)
 
-### GATK baseline
-- Workflows and Slurm scripts: [gatk_centralized](./workflows/gatk_centralized/README.md) and [gatk_joint_vqsr](./workflows/gatk_joint_vqsr/README.md).
-- The guide explains required analysis-ready BAMs and reference files, submission commands, outputs and verification limits.
-
-### DeepVariant baseline
-- Workflow and Slurm scripts: [deepvariant_centralized](./workflows/deepvariant_centralized/README.md).
-- Establishes a baseline using GPU-accelerated DeepVariant, tested on a small region of GIAB HG001 (NA12878).
-- The guide details how to set up and run the test pipeline on an HPC with a slurm scheduler.
-
-### Federated learning
-- Added a [Flower skeleton](./federated_variant_calling/README.md) as a proof of concept for federated learning on HPC, training a small PyTorch classifier on a non-genomic test dataset.
+## Updates (09-Oct-2026)
+- **DeepVariant Pipeline:** 
+    - Added a fine-tuning step using 1000Genomes data using, joint genotyping step using GLnexus, and hap.py evaluation 
+    - Switched from Google to NVIDIA Parabricks container for DeepVariant `make_examples` and `call_variants` steps, set up fine-tuning with GPU-acceleration
+- **EDA**
+    - Explored ancestry of 1KGP cohort, and established preliminary plan for silo stratification
+    - Created `build_population_silos.py` to stratify based on variant distribution across populations (see [Population Siloing Overview](./federated_variant_calling/POPULATION_SILOING_README.md))
+- **Federated Learning** 
+    - Added [Flower skeleton](./federated_variant_calling/README.md) as a proof of concept for federated learning on HPC, training a small PyTorch classifier on a non-genomic test dataset.
+- **Outlined priority and stretch goals for the project** (see below)
 
 ## In Progress
-- Fine-tune DeepVariant on larger cohort subset
 - Assess compute requirements/availability for full-scale fine-tuning run on centralized pipeline
+- Working with Santiago Romero Brufau to submit application for additional compute
 
 ## Planned
-- Federated silo partitioning logic for training and joint genotyping
+- Fine-tune DeepVariant on whole cohort and individual silos as a baseline
 - Test implementation of DeepVariant across simulated sites using Flower skeleton
+
+## Project Outline
+### Scaling and Validation Strategy
+- **Priority 1**: Federated Variant Calling with WES Data
+    - Fine-tune DeepVariant with increasing granularity
+        1. Start by fine-tuning across fully-centralized cohort (no federation)
+        2. Federated fine-tuning across 5 super-population enriched silos (AMR, AFR, EAS, EUR, SAS)
+        3. Increase number of silos for fine-tuning (26 population-enriched silos; 1 for each constituent population in 1KGP cohort)
+    - Evaluate federated performance against centralized (ceiling) and single-silo performance, evaluating precision, recall, and F1 across populations
+- **Priority 2**: Federated Variant Calling with WGS Data
+    - Apply the same approach as in Priority 1, but with WGS data
+- **Future Extensions**
+    - Once we establish a working federated training pipeline, we will explore additional applications, including:
+        - Federated joint genotyping and downstream variant quality filtering (e.g., VQSR)
+        - Federated variant calling using Oxford Nanopore (ONT) long-read sequencing data.
+
+### Division of Responsibilities
+**Adriana**: DeepVariant Fine-Tuning
+- Develop and validate the DeepVariant fine-tuning workflow, including training configurations, model evaluation, and adaptation to local silo training
+**Alex**: Silo construction & Flower integration
+- Build the population-enriched silo creation pipeline, incorporating population composition and family relationships
+- Set up the Flower federated learning framework to orchestrate local training and global model aggregation.
