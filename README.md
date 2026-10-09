@@ -64,6 +64,7 @@
 ### Division of Responsibilities
 **Adriana**: DeepVariant Fine-Tuning
 - Develop and validate the DeepVariant fine-tuning workflow, including training configurations, model evaluation, and adaptation to local silo training
+
 **Alex**: Silo construction & Flower integration
 - Build the population-enriched silo creation pipeline, incorporating population composition and family relationships
 - Set up the Flower federated learning framework to orchestrate local training and global model aggregation.
