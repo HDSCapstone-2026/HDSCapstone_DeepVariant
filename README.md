@@ -48,13 +48,13 @@
 
 ## Project Outline
 ### Scaling and Validation Strategy
-- **Priority 1**: Federated Variant Calling with WES Data
+- **Priority 1: Federated Variant Calling with WES Data**
     - Fine-tune DeepVariant with increasing granularity
         1. Start by fine-tuning across fully-centralized cohort (no federation)
         2. Federated fine-tuning across 5 super-population enriched silos (AMR, AFR, EAS, EUR, SAS)
         3. Increase number of silos for fine-tuning (26 population-enriched silos; 1 for each constituent population in 1KGP cohort)
     - Evaluate federated performance against centralized (ceiling) and single-silo performance, evaluating precision, recall, and F1 across populations
-- **Priority 2**: Federated Variant Calling with WGS Data
+- **Priority 2: Federated Variant Calling with WGS Data**
     - Apply the same approach as in Priority 1, but with WGS data
 - **Future Extensions**
     - Once we establish a working federated training pipeline, we will explore additional applications, including:
