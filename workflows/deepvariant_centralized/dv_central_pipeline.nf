@@ -21,7 +21,9 @@ process StreamCRAM {
     tuple val(samp_id), val(region), path("*.bam")
 
     script:
-    def cram_url = "${params.cram_base}/${samp_id}/${samp_id}.cram"
+    def is_giab = samp_id==~ /HG00[1-7]/
+    def base = is_giab ? params.giab_cram_base : params.cram_base
+    def cram_url = "${base}/${samp_id}/${samp_id}.cram"
     def bam_name = "${samp_id}_${region.replace(':', '_')}.bam"
     """
     samtools view -b -T ${ref} -o ${bam_name} ${cram_url} ${region}
@@ -65,16 +67,48 @@ process ExtractCohortTruth {
     """
 }
 
+process ExtractTruth {
+    tag { "${samp_id}_${region}" }
+    
+    input:
+    tuple val(samp_id), val(region)
+    path training_confident_bed
+
+    output:
+    tuple val(samp_id), val(region), path("${rt}_truth.vcf.gz"), path("${rt}_truth.vcf.gz.tbi"), path("${rt}_confident.bed")
+
+    script:
+    rt = "${samp_id}_${region.replace(':','_')}"
+    def chrom = region.split(':')[0]
+    def (start, end) = region.split(':')[1].split('-')
+    if (samp_id ==~ /HG00[1-7]/) {
+        def tdir = "${params.giab_truth_dir}/${samp_id}"
+        """
+        bcftools view -r ${region} ${tdir}/${samp_id}_GRCh38_1_22_v4.2.1_benchmark.vcf.gz -Oz -o ${rt}_truth.vcf.gz
+        bcftools index -t ${rt}_truth.vcf.gz
+        awk -v c="${chrom}" '\$1 == c' ${training_confident_bed} > ${rt}_confident.bed   # callable regions for training, as for 1000G samples
+        """
+    } else {
+        def cohort_url = "https://1000genomes-dragen-v4-4-7.s3.amazonaws.com/data/cohorts/gvcf-genotyper-dragen-4.4.7/hg38/3202-samples-cohort/biallelic-vcf/3202_samples_cohort_gg_${chrom}.biallelic.vcf.gz"
+        """
+        bcftools view -r ${region} -s ${samp_id} --trim-alt-alleles -Ou "${cohort_url}" \\
+            | bcftools norm -m +any -Ou \\
+            | bcftools annotate -x INFO -Oz -o ${samp_id}_${region.replace(':','_')}_1000G_truth.vcf.gz
+        bcftools index -t ${samp_id}_${region.replace(':','_')}_1000G_truth.vcf.gz
+        awk -v c="${chrom}" '\$1 == c' ${training_confident_bed} > ${rt}_confident.bed
+        """
+    }
+}
+
 process Pb_MakeExamples {
     tag { "${samp_id}_${split}_${region}" }
 
     // publishDir {"training/${split}/examples"}, mode: 'copy'
 
     input:
-    tuple val(samp_id), val(split), val(region), path(bam_file), path(bai_file), path(truth_vcf), path(truth_vcf_tbi)
+    tuple val(samp_id), val(split), val(region), path(bam_file), path(bai_file), path(truth_vcf), path(truth_vcf_tbi), path(confident_bed)
     path ref
     path ref_fai
-    path confident_bed
     path example_info_template
 
     output:
@@ -467,15 +501,14 @@ process IntersectConfidentBed {
     tag { "${samp_id}_${region}" }
 
     input:
-    tuple val(samp_id), val(region), path(region_bed)
-    path confident_bed
+    tuple val(samp_id), val(region), path(region_bed), path(giab_bed)
 
     output:
     tuple val(samp_id), val(region), path("${samp_id}_confident.bed")
 
     script:
     """
-    bedtools intersect -a ${confident_bed} -b ${region_bed} > ${samp_id}_confident.bed
+    bedtools intersect -a ${giab_bed} -b ${region_bed} > ${samp_id}_confident.bed
     """
 
 }
@@ -486,9 +519,7 @@ process HapPyEval {
     publishDir {"results/joint/${model_tag}/happy"}, mode: 'copy'
 
     input:
-    tuple val(samp_id), val(region), val(model_tag), path(vcf), path(vcf_tbi), path(confident_bed)
-    path truth_vcf
-    path truth_vcf_tbi
+    tuple val(samp_id), val(region), val(model_tag), path(vcf), path(vcf_tbi), path(confident_bed), path(truth_vcf), path(truth_vcf_tbi)
     path ref
     path ref_fai
 
@@ -536,13 +567,14 @@ process ROCplot {
 workflow {
     ref_ch = Channel.fromPath(params.ref_path)
     ref_fai_ch = Channel.fromPath(params.ref_fai_path)
-    truth_ch = Channel.fromPath(params.truth_vcf)
-    truth_tbi_ch = Channel.fromPath(params.truth_vcf_tbi)
-    bed_ch = Channel.fromPath(params.confident_bed)
     example_info_ch = Channel.fromPath("${projectDir}/src/example_info_template.json")
-    eval_samples_ch = Channel.fromList (params.eval_samples)
     pb_ref_ch = Channel.fromPath(params.pb_ref_path)
     pb_ref_fai_ch = Channel.fromPath(params.pb_ref_fai_path)
+
+    def giab_truth = { s ->
+        def p = "${params.giab_truth_dir}/${s}/${s}_GRCh38_1_22_v4.2.1_benchmark"
+        [ file ("${p}.vcf.gz"), file ("${p}.vcf.gz.tbi"), file ("${p}.bed") ]
+    }
 
     training_samples_ch = Channel
         .fromPath(params.training_samples)
@@ -553,6 +585,8 @@ workflow {
         .fromPath(params.samples)
         .splitCsv(header:true)
         .map {row -> tuple(row.sample, row.region)}
+
+    eval_samples_ch = samples_ch.map {s, region -> s}.unique().filter { it ==~ /HG00[1-7]/ }
 
     all_regions_ch = samples_ch
         .mix(training_samples_ch.map {s, split, region -> tuple(s, region)})
@@ -570,16 +604,17 @@ workflow {
     cohort_truth_out = ExtractCohortTruth(cohort_regions_ch)
 
     // --Training Branch: Join indexed BAMs back w split labels ---------------------------------------
+    truth_out = ExtractTruth(cohort_regions_ch, training_confident_bed_ch.first())
+    
     train_with_split = training_samples_ch
         .map {s, split, region -> tuple("${s}_${region}", split)}
         .join(indexed.map {s, region, bam, bai -> tuple("${s}_${region}", s, region, bam, bai)})
-        .join(cohort_truth_out.map { s, region, tvcf, ttbi -> tuple("${s}_${region}", tvcf, ttbi)})
-        .map {key, split, s, region, bam, bai, tvcf, ttbi -> tuple(s, split, region, bam, bai, tvcf, ttbi)}
+        .join(truth_out.map { s, region, tvcf, ttbi, bed -> tuple("${s}_${region}", tvcf, ttbi, bed)})
+        .map {key, split, s, region, bam, bai, tvcf, ttbi, bed -> tuple(s, split, region, bam, bai, tvcf, ttbi, bed)}
     
     examples_out = Pb_MakeExamples(
         train_with_split, 
-        pb_ref_ch.first(), pb_ref_fai_ch.first(), 
-        training_confident_bed_ch.first(),
+        pb_ref_ch.first(), pb_ref_fai_ch.first(),
         example_info_ch.first()
     )
     
@@ -644,20 +679,21 @@ workflow {
 
     extracted_out = ExtractSampleVCF(extract_input)
 
-    region_bed_ch = RegionBed(samples_ch)
-    confident_ch = IntersectConfidentBed(region_bed_ch, bed_ch.first())
-
-    confident_for_eval = confident_ch
-        .combine(eval_samples_ch)
-        .filter {samp_id, region, bed, eval_samp -> samp_id == eval_samp }
-        .map { samp_id, region, bed, eval_samp -> tuple(samp_id, region, bed) }
+    eval_regions = samples_ch.filter { s, regions -> s ==~/HG00[1-7]/ }
+    region_bed_ch = RegionBed(eval_regions)
+    confident_ch = IntersectConfidentBed(
+        region_bed_ch.map { s, region, rbed -> tuple(s, region, rbed, giab_truth(s)[2]) }
+    )
     
     joined = extracted_out
-        .combine(confident_for_eval)
+        .combine(confident_ch)
         .filter { samp_id, region, model_tag, vcf, tbi, c_samp_id, c_region, bed -> samp_id == c_samp_id && region == c_region }
-        .map { samp_id, region, model_tag, vcf, tbi, c_samp_id, c_region, bed -> tuple(samp_id, region, model_tag, vcf, tbi, bed)}
+        .map { samp_id, region, model_tag, vcf, tbi, c_samp_id, c_region, bed -> 
+            def t = giab_truth(samp_id)
+            tuple(samp_id, region, model_tag, vcf, tbi, bed, t[0], t[1])
+        }
     
-    HapPyEval(joined, truth_ch.first(), truth_tbi_ch.first(), ref_ch.first(), ref_fai_ch.first())
+    HapPyEval(joined, ref_ch.first(), ref_fai_ch.first())
     
     roc_plot_ch = Channel.fromPath("${projectDir}/src/roc_plot.py")
     ROCplot(HapPyEval.out, roc_plot_ch.first())
