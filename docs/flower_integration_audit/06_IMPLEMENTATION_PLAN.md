@@ -1,5 +1,13 @@
 # 06 — Implementation plan
 
+## Confirmed pilot decisions
+
+- Use five logically isolated population silos on the same SLURM cluster. Build their membership with the existing family-safe silo builder and documented cross-population mixing policy.
+- Require all five silos to return a valid update before committing a round.
+- Flower carries full shared model weights and FedAvg weights them by the actual DeepVariant training-example count. Optimizer state remains local and is reset for each round.
+- Keep the fixed test sets out of training, tuning, and model selection. Run final inference and benchmarking after federated training.
+- The candidate cohort is all 3,202 1000 Genomes samples across chromosomes 20–22. Use GIAB truth labels where available. Whether non-GIAB 1000 Genomes samples receive another training-label source or remain calling-only is still open; resolve this before building training manifests and verify that every silo has eligible training examples.
+
 ## Phase 0 — Repair the baseline and freeze the training/model contract
 
 Complexity: medium  
@@ -8,20 +16,23 @@ Dependency: DeepVariant environment and representative checkpoint available
 Tasks:
 
 - repair `environment_setup.sh` and verify it with `bash -n`;
-- download and checksum both WGS checkpoint shards, not only the index;
+- obtain the WGS checkpoint index and every associated data file, and checksum each file;
 - run a lightweight baseline preflight that checks all required paths before submitting GPU work;
+- materialize the family-safe silo assignments, using the documented population-mixing policy, into five validated site-ready train/validation/test manifests; verify required reads, labels, references, and regions exist and that related samples and fixed test assignments remain together;
 
 - pin the exact DeepVariant image digest and `dv_config.py` version;
 - identify all checkpoint variables, shapes, dtypes, EMA/optimizer behavior, and channel metadata;
-- decide whether the federated update is full model state or a restricted trainable-variable set;
+- implement the selected full-shared-model-weight contract; enumerate inference-affecting variables, EMA and non-trainable state, BatchNorm state if present, and excluded optimizer slots/counters; reset local optimizer state each round and define how the aggregate is reconstructed as a valid next-round DeepVariant checkpoint;
 - define checkpoint and metric schemas;
-- define global and local checkpoint versioning.
+- define global and local checkpoint versioning;
+- define the validated round-zero DeepVariant bundle used when no committed federated checkpoint exists.
 
 Acceptance criteria:
 
 - two independent processes load the same bundle and report the same architecture/config hash;
 - a round-trip bundle preserves every federated tensor exactly;
-- a reconstructed local checkpoint can be consumed by `DeepVariantFineTuned`.
+- an aggregated bundle can be materialized as a valid DeepVariant starting checkpoint, loaded for another local training round, and consumed by the inference/calling path;
+- the shared-state, EMA, non-trainable-state, and optimizer-state policies are documented and exercised by the round-trip.
 
 Risk: DeepVariant's EMA and optimizer state may not be valid to average directly. This is the highest-priority technical uncertainty.
 
@@ -33,16 +44,22 @@ Dependency: Phase 0
 Tasks:
 
 - add silo, round, manifest, checkpoint, and output parameters;
+- train one model per silo by grouping generated examples by silo and split, combining all eligible samples within that silo into its train and validation datasets; use the confirmed chromosome 20–22 pilot regions and only samples with an approved label source;
 - separate train/validation/test manifests;
+- exclude test-role samples before entering the training-mode example-generation branch; do not generate test examples as part of training or validation preparation;
 - make the checkpoint input explicit rather than fixed to `checkpoints/wgs_pretrained`;
 - scope `publishDir` and work directories by site and round;
 - emit `status.json`, `metrics.json`, and a validated local checkpoint bundle;
-- preserve the centralized baseline invocation and outputs.
+- preserve the centralized baseline invocation and outputs. Federated behavior must be opt-in through explicit parameters or a separate Nextflow profile; do not change the defaults used by the current centralized invocation, its pretrained checkpoint selection, or its publish/work paths;
+- keep federated round outputs under a separate experiment/site/round/attempt root so they cannot overwrite centralized outputs.
 
 Acceptance criteria:
 
 - one silo can run from an externally supplied checkpoint;
-- the test manifest is not passed to `MakeExamplesTrain`;
+- one silo's combined train and validation dataset is used for one local model update, regardless of its number of samples;
+- the existing centralized command, run without federated parameters, retains its current behavior and output locations;
+- a federated invocation requires explicit federated mode and writes only under its configured federated output root;
+- test-role samples never enter any training-mode example-generation, shuffle, tuning, or training branch; final test evaluation uses the post-training inference/benchmark path;
 - rerunning the same completed round with `-resume` does not corrupt outputs;
 - a failed task produces a clear terminal status and nonzero workflow result.
 
@@ -59,7 +76,7 @@ Tasks:
 
 - implement named, ordered tensor extraction and reconstruction;
 - validate shapes/dtypes/config hashes before training and before aggregation;
-- implement local adapter `train` and `evaluate` around the runner;
+- implement a distinct `DeepVariantFederatedAdapter` with local `get_parameters`, `set_parameters`, `train`, and `evaluate`; keep the existing execution-only `DeepVariantAdapter` and its VCF/workflow-result contract separate;
 - atomically publish result/checkpoint manifests;
 - unit-test malformed bundles, stale input versions, missing EMA pointers, and partial output directories.
 
@@ -67,6 +84,7 @@ Acceptance criteria:
 
 - fake-runner tests complete without SLURM;
 - one real local round produces a valid update and approved metrics;
+- client training returns only named model arrays, the actual DeepVariant training-example count from the generated dataset config, and allowlisted aggregate metrics; it does not return VCFs or workflow artifacts;
 - no raw local genomic artifact is included in the returned Flower payload.
 
 ## Phase 3 — Implement SLURM/Nextflow lifecycle
@@ -76,11 +94,12 @@ Dependency: Phase 1
 
 Tasks:
 
-- submit with `sbatch --parsable`;
+- for the same-cluster pilot, run the Flower server and five logical clients in one SLURM allocation; each client launches Nextflow directly, and Nextflow submits workflow tasks through its SLURM executor;
+- for multi-process deployment, use `sbatch --parsable` only to launch a client controller allocation if required by cluster policy; that client launches Nextflow directly. Do not wrap Nextflow task submissions in another `sbatch` layer;
 - persist job and Nextflow IDs;
 - poll `squeue`/`sacct` with bounded intervals;
 - handle pending, running, completed, failed, cancelled, and timeout states;
-- use `scancel` on timeout;
+- use `scancel` for a timed-out SLURM-hosted client controller and cancel its tracked Nextflow tasks; for the single-allocation pilot, terminate the client/Nextflow controller and cancel its tracked tasks;
 - retry into a new attempt directory only for explicitly retryable failures;
 - collect stdout/stderr and resource usage.
 
@@ -89,7 +108,8 @@ Acceptance criteria:
 - fake Slurm command tests cover all terminal states;
 - a timeout never returns a model update;
 - duplicate client attempts cannot overwrite each other;
-- a completed result is atomically discoverable by the Flower client.
+- a completed result is atomically discoverable by the Flower client;
+- Flower/client request and response timeouts cover the configured maximum local workflow/job duration, including queue time and result validation.
 
 ## Phase 4 — Connect Flower for one-client and five-client simulations
 
@@ -98,18 +118,22 @@ Dependency: Phases 2–3
 
 Tasks:
 
-- replace toy adapter with a feature-flagged DeepVariant adapter;
+- route DeepVariant-mode `ClientApp` training through a distinct `DeepVariantFederatedAdapter`; keep synthetic mode and standalone workflow invocation as separate paths;
 - use one local client first, then five clients in one allocation;
-- implement FedAvg with explicit update validation and sample/example weighting;
+- implement FedAvg over the Phase 0 full-shared-weight contract, weighted by actual generated DeepVariant training-example counts; keep and reset each client's optimizer state locally each round;
+- require all five clients for a round to commit; bind each accepted update to its trusted configured silo identity, round, and parent global checkpoint ID, and reject stale or duplicate updates;
+- on startup/restart, initialize from the latest committed DeepVariant global bundle; never fall back to the synthetic initial model in DeepVariant mode;
+- require retries to use a new attempt directory and the same parent global checkpoint for that round;
 - record per-round global checkpoint metadata and aggregate metrics;
 - add leave-one-silo-out and N+1 evaluation controls from the silo README.
 
 Acceptance criteria:
 
-- two rounds complete with five isolated site roots;
+- two rounds complete with five logically isolated site roots on the same SLURM cluster, using the family-safe builder's documented assignment policy;
 - global checkpoint IDs advance monotonically;
-- one failed site is handled according to configured quorum policy;
-- fixed silo test sets are evaluated unchanged before and after federation.
+- each round's accepted updates share the same parent checkpoint ID;
+- a failed client contributes no partial update, and the round commits only after all five clients return valid updates;
+- fixed test sets are used only for final post-training inference and benchmark evaluation, unchanged by training.
 
 ## Phase 5 — Validate multi-process cluster deployment
 
@@ -118,8 +142,8 @@ Dependency: Phase 4 and cluster networking approval
 
 Tasks:
 
-- deploy a SuperLink/ServerApp in an approved controller allocation;
-- launch one client controller per silo;
+- deploy a SuperLink/ServerApp in an approved controller allocation on the same SLURM cluster;
+- launch one client controller per logical silo, with each client starting Nextflow directly and Nextflow submitting its workflow tasks through the SLURM executor; do not add a second submission layer around Nextflow tasks;
 - validate ports, DNS, authentication, job lifetimes, and reconnection behavior;
 - measure Nextflow/SLURM submission overhead per federated round;
 - test cancellation and controller restart.
