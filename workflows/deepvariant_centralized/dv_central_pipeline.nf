@@ -75,12 +75,14 @@ process ExtractTruth {
     path training_confident_bed
 
     output:
-    tuple val(samp_id), val(region), path("${rt}_truth.vcf.gz"), path("${rt}_truth.vcf.gz.tbi"), path("${rt}_confident.bed")
+    tuple val(samp_id), val(region), 
+        path("${samp_id}_${region.replace(':','_')}_truth.vcf.gz"), 
+        path("${samp_id}_${region.replace(':','_')}_truth.vcf.gz.tbi"), 
+        path("${samp_id}_${region.replace(':','_')}_confident.bed")
 
     script:
-    rt = "${samp_id}_${region.replace(':','_')}"
+    def rt = "${samp_id}_${region.replace(':','_')}"
     def chrom = region.split(':')[0]
-    def (start, end) = region.split(':')[1].split('-')
     if (samp_id ==~ /HG00[1-7]/) {
         def tdir = "${params.giab_truth_dir}/${samp_id}"
         """
@@ -92,9 +94,10 @@ process ExtractTruth {
         def cohort_url = "https://1000genomes-dragen-v4-4-7.s3.amazonaws.com/data/cohorts/gvcf-genotyper-dragen-4.4.7/hg38/3202-samples-cohort/biallelic-vcf/3202_samples_cohort_gg_${chrom}.biallelic.vcf.gz"
         """
         bcftools view -r ${region} -s ${samp_id} --trim-alt-alleles -Ou "${cohort_url}" \\
+            | bcftools view -i 'GT="alt"' -Ou \\
             | bcftools norm -m +any -Ou \\
-            | bcftools annotate -x INFO -Oz -o ${samp_id}_${region.replace(':','_')}_1000G_truth.vcf.gz
-        bcftools index -t ${samp_id}_${region.replace(':','_')}_1000G_truth.vcf.gz
+            | bcftools annotate -x INFO -Oz -o ${rt}_truth.vcf.gz
+        bcftools index -t ${rt}_truth.vcf.gz
         awk -v c="${chrom}" '\$1 == c' ${training_confident_bed} > ${rt}_confident.bed
         """
     }
@@ -138,6 +141,9 @@ process Pb_MakeExamples {
     --channel-insert-size
 
     cp ${example_info_template} example_info.json
+    
+    # makes sure no bad shards are saved silently
+    for s in *.tfrecord-*.gz; do gzip -t "\$s"; done
     """
 }
 
@@ -474,7 +480,13 @@ process ExtractSampleVCF {
 
     script:
     """
-    bcftools view -s ${samp_id} ${joint_bcf} -Oz -o ${samp_id}_from_joint_${model_tag}.vcf.gz
+    s=\$(bcftools query -l ${joint_bcf} | grep -E "^${samp_id}([-_.]|\$)" | head -1)
+    
+    [ -n "\$s" ] || { echo "no sample matching ${samp_id}" >&2; exit 1; }
+    echo "\$s ${samp_id}" > rename.txt
+    
+    bcftools view -s "\$s" ${joint_bcf} -Oz -o tmp.vcf.gz
+    bcftools reheader -s rename.txt -o ${samp_id}_from_joint_${model_tag}.vcf.gz tmp.vcf.gz
     bcftools index -t ${samp_id}_from_joint_${model_tag}.vcf.gz
     """
 }
@@ -564,17 +576,17 @@ process ROCplot {
     """
 }
 
+def giabTruth(s) {
+    def p = "${params.giab_truth_dir}/${s}/${s}_GRCh38_1_22_v4.2.1_benchmark"
+    return [ file("${p}.vcf.gz"), file("${p}.vcf.gz.tbi"), file("${p}.bed") ]
+}
+
 workflow {
     ref_ch = Channel.fromPath(params.ref_path)
     ref_fai_ch = Channel.fromPath(params.ref_fai_path)
     example_info_ch = Channel.fromPath("${projectDir}/src/example_info_template.json")
     pb_ref_ch = Channel.fromPath(params.pb_ref_path)
     pb_ref_fai_ch = Channel.fromPath(params.pb_ref_fai_path)
-
-    def giab_truth = { s ->
-        def p = "${params.giab_truth_dir}/${s}/${s}_GRCh38_1_22_v4.2.1_benchmark"
-        [ file ("${p}.vcf.gz"), file ("${p}.vcf.gz.tbi"), file ("${p}.bed") ]
-    }
 
     training_samples_ch = Channel
         .fromPath(params.training_samples)
@@ -600,8 +612,6 @@ workflow {
     cohort_regions_ch = training_samples_ch
         .map { s, split, region -> tuple(s, region) }
         .unique()
-
-    cohort_truth_out = ExtractCohortTruth(cohort_regions_ch)
 
     // --Training Branch: Join indexed BAMs back w split labels ---------------------------------------
     truth_out = ExtractTruth(cohort_regions_ch, training_confident_bed_ch.first())
@@ -682,14 +692,14 @@ workflow {
     eval_regions = samples_ch.filter { s, regions -> s ==~/HG00[1-7]/ }
     region_bed_ch = RegionBed(eval_regions)
     confident_ch = IntersectConfidentBed(
-        region_bed_ch.map { s, region, rbed -> tuple(s, region, rbed, giab_truth(s)[2]) }
+        region_bed_ch.map { s, region, rbed -> tuple(s, region, rbed, giabTruth(s)[2]) }
     )
     
     joined = extracted_out
         .combine(confident_ch)
         .filter { samp_id, region, model_tag, vcf, tbi, c_samp_id, c_region, bed -> samp_id == c_samp_id && region == c_region }
         .map { samp_id, region, model_tag, vcf, tbi, c_samp_id, c_region, bed -> 
-            def t = giab_truth(samp_id)
+            def t = giabTruth(samp_id)
             tuple(samp_id, region, model_tag, vcf, tbi, bed, t[0], t[1])
         }
     
