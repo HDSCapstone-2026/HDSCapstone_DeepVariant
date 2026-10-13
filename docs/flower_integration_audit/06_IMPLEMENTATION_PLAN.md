@@ -6,7 +6,8 @@
 - Require all five silos to return a valid update before committing a round.
 - Flower carries full shared model weights and FedAvg weights them by the actual DeepVariant training-example count. Optimizer state remains local and is reset for each round.
 - Keep the fixed test sets out of training, tuning, and model selection. Run final inference and benchmarking after federated training.
-- The candidate cohort is all 3,202 1000 Genomes samples across chromosomes 20–22. Use GIAB truth labels where available. Whether non-GIAB 1000 Genomes samples receive another training-label source or remain calling-only is still open; resolve this before building training manifests and verify that every silo has eligible training examples.
+- The candidate calling cohort is all 3,202 1000 Genomes samples across chromosomes 20–22. Only samples with GIAB truth labels are eligible for training or validation; non-GIAB samples remain calling-only and must be excluded before any training-mode example-generation, shuffle, tuning, or training step. Do not use the 1KGP DRAGEN cohort VCF as a training-label substitute.
+- Before committing to the five-client pilot, verify that every silo has at least one eligible GIAB training example after family-safe assignment and fixed train/validation/test splitting. If any silo has none, the five-client round cannot run under the all-five participation rule; stop and report the feasibility issue rather than silently reassigning samples or using non-GIAB labels.
 
 ## Phase 0 — Repair the baseline and freeze the training/model contract
 
@@ -18,7 +19,7 @@ Tasks:
 - repair `environment_setup.sh` and verify it with `bash -n`;
 - obtain the WGS checkpoint index and every associated data file, and checksum each file;
 - run a lightweight baseline preflight that checks all required paths before submitting GPU work;
-- materialize the family-safe silo assignments, using the documented population-mixing policy, into five validated site-ready train/validation/test manifests; verify required reads, labels, references, and regions exist and that related samples and fixed test assignments remain together;
+- materialize the family-safe silo assignments, using the documented population-mixing policy, into five validated site-ready train/validation/test manifests; only GIAB-truth samples may enter train or validation, while non-GIAB 1000 Genomes samples are calling-only; verify reads, independent GIAB truth VCFs and confident BEDs, references, and chr20–22 regions, keep related samples and fixed test assignments together, and fail preflight if any silo lacks eligible GIAB training examples;
 
 - pin the exact DeepVariant image digest and `dv_config.py` version;
 - identify all checkpoint variables, shapes, dtypes, EMA/optimizer behavior, and channel metadata;
@@ -44,7 +45,7 @@ Dependency: Phase 0
 Tasks:
 
 - add silo, round, manifest, checkpoint, and output parameters;
-- train one model per silo by grouping generated examples by silo and split, combining all eligible samples within that silo into its train and validation datasets; use the confirmed chromosome 20–22 pilot regions and only samples with an approved label source;
+- train one model per silo by grouping generated examples by silo and split, combining all eligible GIAB-truth samples within that silo into its train and validation datasets; keep non-GIAB 1000 Genomes samples out of every training-mode branch and use the confirmed chromosome 20–22 pilot regions;
 - separate train/validation/test manifests;
 - exclude test-role samples before entering the training-mode example-generation branch; do not generate test examples as part of training or validation preparation;
 - make the checkpoint input explicit rather than fixed to `checkpoints/wgs_pretrained`;
@@ -60,6 +61,8 @@ Acceptance criteria:
 - the existing centralized command, run without federated parameters, retains its current behavior and output locations;
 - a federated invocation requires explicit federated mode and writes only under its configured federated output root;
 - test-role samples never enter any training-mode example-generation, shuffle, tuning, or training branch; final test evaluation uses the post-training inference/benchmark path;
+- only GIAB-truth samples contribute training or validation examples; non-GIAB 1000 Genomes samples are excluded from those branches;
+- preflight confirms every required silo has eligible GIAB training examples, or stops before SLURM/GPU work with a clear infeasibility report;
 - rerunning the same completed round with `-resume` does not corrupt outputs;
 - a failed task produces a clear terminal status and nonzero workflow result.
 
