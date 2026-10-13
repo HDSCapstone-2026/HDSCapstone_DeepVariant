@@ -1,0 +1,23 @@
+experiment:
+  name: flower_synthetic_smoke
+  experiment_id: flower_synthetic_smoke
+  seed: 42
+federation:
+  silos: [AFR, AMR, EAS, EUR, SAS]
+  rounds: 3
+  minimum_participants: 5
+  aggregation: fedavg
+training:
+  local_epochs: 1
+  batch_size: 16
+  learning_rate: 0.01
+data:
+  mode: synthetic
+  samples_per_site: 1000
+  num_features: 20
+execution:
+  mode: synthetic
+  backend: simulation
+storage:
+  root: outputs/flower_synthetic_smoke
+

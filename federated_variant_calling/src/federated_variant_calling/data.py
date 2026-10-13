@@ -17,12 +17,12 @@ def site_path(site_id: int, data_root: str | Path | None = None) -> Path:
     return Path(data_root or _root() / "data") / f"site_{site_id}"
 
 
-def generate_synthetic_data(num_clients=3, samples_per_site=1000, num_features=20,
+def generate_synthetic_data(num_clients=5, samples_per_site=1000, num_features=20,
                             seed=42, data_root=None) -> None:
     root = Path(data_root or _root() / "data")
     for site in range(num_clients):
         rng = np.random.default_rng(seed + site)
-        balance = (0.5, 0.7, 0.3)[site % 3]
+        balance = (0.5, 0.7, 0.3, 0.6, 0.4)[site % 5]
         y = (rng.random(samples_per_site) >= balance).astype(np.float32)
         shift = (site - 1) * 0.35
         X = rng.normal(shift, 1.0, (samples_per_site, num_features)).astype(np.float32)

@@ -4,6 +4,7 @@ import numpy as np
 import torch
 from .adapters import ToyModelAdapter
 from .data import load_site_data
+from .checkpoint import validate_parameters
 from .metrics import CLIENT_FIELDS, append_csv, now
 
 def set_seed(seed):
@@ -19,12 +20,27 @@ def client_update(site_id, parameters, train_config, round_num, data_root=None, 
     if output_dir: append_csv(output_dir / "clients" / f"site_{site_id}_metrics.csv", result, CLIENT_FIELDS)
     approved = {k: float(v) for k, v in result.items() if k in {"train_loss", "validation_loss", "accuracy", "precision", "recall", "f1"}}
     approved["site_id"] = int(site_id)
+    approved["round"] = int(round_num)
+    approved["num-examples"] = len(data["train"][0])
     return adapter.get_parameters(), len(data["train"][0]), approved
 
-def weighted_fedavg(updates):
-    if not updates: raise ValueError("at least one update is required")
-    total = sum(int(n) for _, n, _ in updates)
-    return [sum(np.asarray(params[i]) * int(n) for params, n, _ in updates) / total for i in range(len(updates[0][0]))]
+def weighted_fedavg(updates, expected_schema=None):
+    if not updates:
+        raise ValueError("at least one update is required")
+    if any(int(n) <= 0 for _, n, _ in updates):
+        raise ValueError("every client update must contain positive num_examples")
+    normalized = []
+    for params, n, _ in updates:
+        try:
+            checked, _ = validate_parameters(params, expected_schema)
+        except Exception as exc:
+            raise ValueError(f"invalid client parameters: {exc}") from exc
+        normalized.append((checked, int(n)))
+    length = len(normalized[0][0])
+    if any(len(params) != length for params, _ in normalized):
+        raise ValueError("client updates have incompatible parameter counts")
+    total = sum(n for _, n in normalized)
+    return [sum(params[i] * n for params, n in normalized) / total for i in range(length)]
 
 def aggregate_metrics(updates):
     total = sum(int(n) for _, n, _ in updates)
