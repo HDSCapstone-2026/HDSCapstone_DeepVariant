@@ -41,3 +41,14 @@ passes a validated `CONFIG_FILE` environment variable. The current DeepVariant
 workflow is execution-only and fails closed with `unsupported_parameter` for
 per-round output/checkpoint arguments that it does not expose. Neither GATK
 VCFs nor DeepVariant workflow artifacts are sent to FedAvg.
+The current implementation's local runner provides the same FedAvg orchestration used by the tests. Flower's `NumPyClient` boundary is defined in `client_app.py`; a deployment can connect it to a Flower `ServerApp`/FedAvg strategy without changing the adapter or data isolation boundary.
+
+## Population-enriched siloing
+
+The family-safe, population-enriched assignment tool and its experimental controls are documented in [`POPULATION_SILOING_README.md`](POPULATION_SILOING_README.md). Run it from the repository root with:
+
+```bash
+python3 federated_variant_calling/scripts/build_population_silos.py --help
+```
+
+The tool produces deterministic silo assignments, train/validation/test splits, relatedness audits, and per-silo distribution summaries. It is an assignment and diagnostics tool; it does not itself train DeepVariant or create joint-called VCFs.

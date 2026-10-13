@@ -29,7 +29,7 @@ done < "$SAMPLE_MAP"
 (( sample_count > 0 )) || { echo "Sample map contains no samples" >&2; exit 1; }
 while IFS= read -r interval; do
   [[ -z "$interval" || "$interval" == \#* ]] && continue
-  grep -Fq -w "$interval" "$REFERENCE.fai" || { echo "Interval absent from reference: $interval" >&2; exit 1; }
+  grep -Fq -w "${interval%%:*}" "$REFERENCE.fai" || { echo "Contig absent from reference: ${interval%%:*}" >&2; exit 1; }
 done < "$INTERVALS"
 for resource in "$SNP_HAPMAP" "$SNP_OMNI" "$SNP_1000G" "$SNP_DBSNP" "$INDEL_MILLS" "$INDEL_AXIOM" "$INDEL_DBSNP"; do
   [[ -s "$resource" && -s "$resource.tbi" ]] || { echo "Missing VQSR resource/index: $resource" >&2; exit 1; }

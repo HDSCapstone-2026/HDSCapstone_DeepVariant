@@ -1,13 +1,26 @@
 #!/bin/bash
 set -euo pipefail
 
-mkdir -p ./refs ./containers ./certs ./giab_truth/HG001
+mkdir -p ./refs ./containers ./certs ./giab_truth/HG001 ./training_config ./checkpoints/wgs_pretrained
 
 # Pull containers
 echo "Pulling Docker containers..."
 singularity pull ./containers/samtools_latest.sif docker://quay.io/biocontainers/samtools:1.22.1--h96c455f_0
 singularity pull ./containers/deepvariant_latest-gpu.sif docker://google/deepvariant:1.10.0-gpu
 singularity pull ./containers/bedtools_v2.31.1.sif docker://quay.io/biocontainers/bedtools:2.31.1--h13024bc_3
+singularity pull ./containers/bcftools.sif docker://quay.io/biocontainers/bcftools:1.24--h118bc1c_2
+singularity pull ./containers/parabricks_4.7.1-1.sif docker://nvcr.io/nvidia/clara/clara-parabricks:4.7.1-1
+singularity pull ./containers/pb_train_4.3.2-1.sif docker://nvcr.io/nvidia/clara/deepvariant_train:4.3.2-1
+# TensorRT container: pick the NGC tag whose release notes list TensorRT 10.14.x (to match Parabricks 4.7.1)
+singularity pull ./containers/tensorrt_10.14.sif docker://nvcr.io/nvidia/tensorrt:26.01-py3
+
+# tf2onnx env; pin tensorflow to the version inside the DV container so the SavedModel loads cleanly
+DV_TF=$(singularity exec ./containers/deepvariant_latest-gpu.sif python3 -c "import tensorflow as tf; print(tf.__version__)")
+mamba create -y -n dv_onnx python=3.10
+conda activate dv_onnx
+pip install "tensorflow-cpu==${DV_TF}" "tf2onnx==1.16.1" "onnx==1.16.2"   # newer onnx needs ml_dtypes>=0.5, which TF pins lower
+conda deactivate
+
 
 # set up nextflow
 setup_nextflow() {
@@ -42,14 +55,21 @@ setup_certs
 
 # Set up conda env for hap.py/rtg-tools
 if ! conda info --envs | grep -q happy_eval; then
-    echo "Creating conda virtual environment..."
-    mamba create -n happy_eval -c bioconda -c conda-forge hap.py rtg-tools -y
+    echo "Creating conda virtual environment for hap.py..."
+    mamba create -n happy_eval -c bioconda -c conda-forge hap.py=0.3.14 rtg-tools matplotlib -y
 fi
 
 RTG_CFG=$(find ~/.conda/envs/happy_eval -name "rtg.cfg" 2>/dev/null | head -1)
     if [[ -n "$RTG_CFG" ]] && ! grep -q "^RTG_MEM=" "$RTG_CFG"; then
         echo "RTG_MEM=20G" >> "$RTG_CFG"
     fi
+
+# Set up conda env for dv_shuffle
+if ! conda info --envs | grep -q dv_shuffle; then
+    echo "Creating dv_shuffle conda environment..."
+    mamba create -n dv_shuffle -c conda-forge python=3.10 tensorflow-cpu apache-beam -y
+    /n/sw/Miniforge3-26.1.0-0/bin/pip install --python "$(find ~/.conda/envs/dv_shuffle -name python3.10 | head -1)" "apache-beam[tfrecord]"
+fi
 
 # Download reference genome
 if [[ ! -f ./refs/GRCh38_full.fa ]]; then
@@ -60,7 +80,6 @@ if [[ ! -f ./refs/GRCh38_full.fa ]]; then
 else
     echo "Reference genome files already exist - skipping download."
 fi
-
 
 # NOTE: must call rtg directly (not via `conda run`) - conda run triggers errors
 # the Java path for this environment. See README troubleshooting section.
@@ -99,5 +118,66 @@ BASE_URL="https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/release/NA128
 )
 
 echo "GIAB files saved to ./giab_truth/HG001 directory."
+
+# --- DeepVariant training config artifacts ---
+# These are sourced directly from the DeepVariant GitHub repo, since they aren't
+# bundled in the Docker/Singularity image itself. Needed for the `train` binary
+# (fine-tuning step) — see README's training section for context.
+
+DV_CONFIG_URL="https://raw.githubusercontent.com/google/deepvariant/refs/heads/r1.10/deepvariant/dv_config.py"
+DV_PROTO_URL="https://raw.githubusercontent.com/google/deepvariant/refs/heads/r1.10/deepvariant/protos/deepvariant.proto"
+SHUFFLE_URL="https://raw.githubusercontent.com/google/deepvariant/refs/heads/r1.10/tools/shuffle_tfrecords_beam.py"
+WGS_CKPT_IDX = "https://storage.googleapis.com/download/storage/v1/b/deepvariant/o/models%2FDeepVariant%2F1.10.0%2Fcheckpoints%2Fwgs%2Fdeepvariant.wgs.ckpt.index?generation=1770670458842646&alt=media"
+EXAMPLE_INFO = "https://storage.googleapis.com/download/storage/v1/b/deepvariant/o/models%2FDeepVariant%2F1.10.0%2Fcheckpoints%2Fwgs%2Fmodel.example_info.json?generation=1770670458828807&alt=media"
+
+
+if [[ ! -f training_config/dv_config.py ]]; then
+    curl -L -o training_config/dv_config.py "$DV_CONFIG_URL"
+else
+    echo "dv_config.py already present — skipping."
+fi
+
+if [[ ! -f training_config/deepvariant.proto ]]; then
+    curl -L -o training_config/deepvariant.proto "$DV_PROTO_URL"
+else
+    echo "deepvariant.proto already present — skipping."
+fi
+
+cat > src/example_info_template.json << 'EOF'
+{
+  "version": "1.10.0",
+  "shape": [100, 221, 7],
+  "channels": [1, 2, 3, 4, 5, 6, 19]
+}
+EOF
+
+if [[ ! -f src/shuffle_tfrecords_beam.py ]]; then
+    curl -L -o src/shuffle_tfrecords_beam.py "$SHUFFLE_URL"
+else
+    echo "shuffle_tf_records_beam.py already present — skipping."
+fi
+
+if [[ ! -f training_config/wgs_calling_regions.hg38.bed ]]; then
+    curl -L -o training_config/wgs_calling_regions.hg38.interval_list \
+    "https://storage.googleapis.com/gcp-public-data--broad-references/hg38/v0/wgs_calling_regions.hg38.interval_list"
+    grep -v "^@" training_config/wgs_calling_regions.hg38.interval_list | \
+    awk -F'\t' 'BEGIN{OFS="\t"} {print $1, $2-1, $3}' > training_config/wgs_calling_regions.hg38.bed
+else 
+    echo "wgs_calling_regions.hg38.bed already present - skipping."
+fi
+
+echo "Training config artifacts ready in ./training_config/"
+
+if [[ ! -f checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.index ]]; then
+    curl -L -o checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.index "$WGS_CKPT_IDX"
+else
+    echo "pretrained WGS checkpoint already present - skipping."
+
+if [[ ! -f checkpoints/wgs_pretrained/model.example_info.json ]]; then
+    curl -L -o checkpoints/wgs_pretrained/model.example_info.json "$EXAMPLE_INFO"
+else
+    echo "model.example_info.json already present - skipping."
+
+echo "Pretrained model (WGS) checkpoints loaded."
 
 echo "Setup complete!"

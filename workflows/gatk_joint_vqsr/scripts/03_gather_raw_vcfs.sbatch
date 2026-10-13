@@ -5,8 +5,8 @@
 #SBATCH --output=logs/gather-%j.out
 #SBATCH --error=logs/gather-%j.err
 set -euo pipefail
-source "$(cd "$(dirname "$0")" && pwd)/lib.sh"
-for v in REFERENCE INTERVALS RESULTS_ROOT; do require_var "$v"; done
+source "${SLURM_SUBMIT_DIR:-$PWD}/scripts/lib.sh"
+for v in REFERENCE INTERVALS RESULTS_ROOT TABIX_BIN; do require_var "$v"; done
 args=()
 while IFS= read -r interval; do
   [[ -z "$interval" || "$interval" == \#* ]] && continue
@@ -15,5 +15,6 @@ while IFS= read -r interval; do
 done < "$INTERVALS"
 mkdir -p "$RESULTS_ROOT/raw" "$RESULTS_ROOT/status"
 run_gatk GatherVcfs "${args[@]}" --OUTPUT "$RESULTS_ROOT/raw/cohort.raw.vcf.gz"
+"$TABIX_BIN" -f -p vcf "$RESULTS_ROOT/raw/cohort.raw.vcf.gz"
 [[ -s "$RESULTS_ROOT/raw/cohort.raw.vcf.gz" && -s "$RESULTS_ROOT/raw/cohort.raw.vcf.gz.tbi" ]] || exit 1
 touch "$RESULTS_ROOT/status/gather.complete"
