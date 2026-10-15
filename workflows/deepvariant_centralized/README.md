@@ -59,6 +59,15 @@ bash get_giab_truth.sh          # NIST v4.2.1 truth for HG002–HG007 (HG001 com
 ```
 
 `environment_setup.sh` pulls the Singularity containers (samtools, bcftools, bedtools, GLnexus, DeepVariant GPU 1.10.0, Parabricks 4.7.1, Parabricks `deepvariant_train` 4.3.2, TensorRT 10.14), creates the conda environments (`happy_eval` with hap.py pinned to 0.3.14, `dv_shuffle`, `dv_onnx`), downloads and indexes GRCh38 (plus a header-trimmed copy for Parabricks), builds the vcfeval SDF, fetches the pretrained checkpoint, and installs Nextflow.
+
+To provision only the DeepVariant container, config files, and complete pretrained WGS checkpoint needed for checkpoint inspection (without pulling the other containers or creating the unrelated environments), run from this directory:
+```bash
+CHECKPOINT_ASSETS_ONLY=1 bash environment_setup.sh
+```
+The focused path verifies all required files are nonempty and writes
+`checkpoints/wgs_pretrained/provenance_sha256.txt`. It downloads both the
+checkpoint `.index` and `.data-00000-of-00001` files; `deepvariant.wgs.ckpt`
+itself is the prefix passed to the checkpoint bridge.
  
 For HG002, NIST ships only `HG002_GRCh38_1_22_v4.2.1_benchmark_noinconsistent.bed`. Link it to the standard name so every sample follows the same pattern:
 ```bash
