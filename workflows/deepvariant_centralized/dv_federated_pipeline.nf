@@ -71,7 +71,7 @@ process ExtractTruth {
     tag { "${samp_id}_${region}" }
     
     input:
-    tuple val(samp_id), val(region)
+    tuple val(samp_id), val(region), val(label_policy)
     path training_confident_bed
 
     output:
@@ -83,7 +83,10 @@ process ExtractTruth {
     script:
     def rt = "${samp_id}_${region.replace(':','_')}"
     def chrom = region.split(':')[0]
-    if (samp_id ==~ /HG00[1-7]/) {
+    if (!(label_policy in ['cohort_vcf_pseudolabel', 'giab_for_available'])) {
+        throw new IllegalArgumentException("unsupported training_label_policy: ${label_policy}")
+    }
+    if (label_policy == 'giab_for_available' && samp_id ==~ /HG00[1-7]/) {
         def tdir = "${params.giab_truth_dir}/${samp_id}"
         """
         bcftools view -r ${region} ${tdir}/${samp_id}_GRCh38_1_22_v4.2.1_benchmark.vcf.gz -Oz -o ${rt}_truth.vcf.gz
@@ -258,8 +261,8 @@ process Train {
         --config.init_checkpoint=\$(pwd)/round_init/deepvariant.ckpt \\
         --config.train_dataset_pbtxt=train_local.pbtxt \\
         --config.tune_dataset_pbtxt=tune_local.pbtxt \\
-        --config.learning_rate=0.0001 \\
-        --config.batch_size=1024 \\
+        --config.learning_rate=${params.learning_rate ?: 0.0001} \\
+        --config.batch_size=${params.batch_size ?: 1024} \\
         --experiment_dir=\$(pwd)
 
     if [ -f checkpoints/ema/checkpoint ]; then
@@ -693,9 +696,11 @@ workflow {
 
     training_confident_bed_ch = Channel.fromPath(params.training_confident_bed)
 
+    training_label_policy = params.training_label_policy ?: 'cohort_vcf_pseudolabel'
     cohort_regions_ch = training_samples_ch
         .map { s, silo, split, region -> tuple(s, region) }
         .unique()
+        .map { s, region -> tuple(s, region, training_label_policy) }
 
     // --Training Branch: Join indexed BAMs back w split labels ---------------------------------------
     truth_out = ExtractTruth(cohort_regions_ch, training_confident_bed_ch.first())

@@ -54,6 +54,102 @@ train/validation manifest for each silo. Set
 `DEEPVARIANT_FEDERATED_CONFIG` to that YAML for the Flower server and client
 processes.
 
+## Build per-silo train/validation manifests
+
+The Cannon configuration is
+`federated_variant_calling/configs/deepvariant_federated.cannon.yaml`. First
+rebuild assignments from the curated 3,202-sample manifest with
+`--override-data-role train_validation_test`; the override promotes every row
+in its input, so do not point it at the broader EDA manifest. The command below
+uses the established seed, 20% cross-population mixing, 10% validation, and 20%
+held-out test split. It then expands every train and validation sample in each
+silo across one 1 Mb interval inside the configured confident BED on each of
+chr20–22. Test rows go to separate files and are never given to Flower. This
+full manifest has no group cap. For a temporary smaller connectivity smoke,
+add `--max-groups-per-silo-split N` to the helper invocation; that selects
+complete family groups deterministically.
+
+```bash
+cd "$HOME/HDSCapstone_DeepVariant"
+SOURCE_MANIFEST="$PWD/eda/data/processed/sample_manifest_3202.tsv"
+ASSIGNMENTS="$PWD/federated_variant_calling/outputs/cannon_3202_silo_assignments.tsv"
+SUMMARY="$PWD/federated_variant_calling/outputs/cannon_3202_silo_summary.tsv"
+DIAGNOSTICS="$PWD/federated_variant_calling/outputs/cannon_3202_silo_diagnostics.json"
+REGIONS="$PWD/federated_variant_calling/outputs/cannon_chr20_22_smoke_regions.txt"
+OUT="$PWD/federated_variant_calling/outputs/cannon_3202_silo_manifests"
+BED="$PWD/workflows/deepvariant_centralized/training_config/wgs_calling_regions.hg38.bed"
+test "$(wc -l < "$SOURCE_MANIFEST")" -eq 3203
+test -s "$BED"
+mkdir -p "$OUT"
+
+"$CONDA" run -n silo_builder python \
+  federated_variant_calling/scripts/build_population_silos.py \
+  --manifest "$SOURCE_MANIFEST" \
+  --output "$ASSIGNMENTS" \
+  --summary-output "$SUMMARY" \
+  --diagnostics-output "$DIAGNOSTICS" \
+  --seed 20261007 \
+  --cross-population-fraction 0.20 \
+  --validation-fraction 0.10 \
+  --test-fraction 0.20 \
+  --override-data-role train_validation_test
+
+"$CONDA" run -n silo_builder python - "$BED" "$REGIONS" <<'PY'
+import sys
+from pathlib import Path
+
+bed_path, regions_path = map(Path, sys.argv[1:3])
+wanted = {"chr20", "chr21", "chr22"}
+intervals = {chrom: [] for chrom in wanted}
+with bed_path.open() as handle:
+    for line in handle:
+        if not line.strip() or line.startswith("#"):
+            continue
+        fields = line.split()
+        chrom, start, end = fields[0], int(fields[1]), int(fields[2])
+        if chrom in intervals:
+            intervals[chrom].append((start, end))
+
+regions = []
+for chrom in ("chr20", "chr21", "chr22"):
+    merged = []
+    for start, end in sorted(intervals[chrom]):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    candidates = [(start, end) for start, end in merged if end - start >= 1_000_000]
+    if not candidates:
+        raise SystemExit(f"No 1 Mb confident interval for {chrom}; inspect BED contig names/coverage")
+    start, end = max(candidates, key=lambda pair: (pair[1] - pair[0], -pair[0]))
+    window_start = start + (end - start - 1_000_000) // 2
+    regions.append(f"{chrom}:{window_start + 1}-{window_start + 1_000_000}")
+
+regions_path.parent.mkdir(parents=True, exist_ok=True)
+regions_path.write_text("".join(region + "\n" for region in regions))
+print("Selected confident smoke regions:")
+print("\n".join(regions))
+PY
+
+for SILO in silo_AFR silo_AMR silo_EAS silo_EUR silo_SAS; do
+  "$CONDA" run -n silo_builder python \
+    federated_variant_calling/scripts/prepare_silo_training_manifest.py \
+    --assignments "$ASSIGNMENTS" \
+    --regions "$REGIONS" \
+    --silo-id "$SILO" \
+    --output "$OUT/${SILO}_train_validation.csv" \
+    --test-output "$OUT/${SILO}_test.csv"
+done
+```
+
+The Cannon YAML points at these five train/validation manifests. Each contains
+all assigned train and validation members, across the listed intervals, from
+exactly one silo. For a temporary bounded connectivity smoke, the helper also
+supports `--max-groups-per-silo-split N`; it selects whole family assignment
+groups deterministically. Do not use that option for the run intended to train
+on every assigned member. Keep the separate test CSVs out of Flower and all
+training-mode workflow inputs.
+
 The Flower application is registered in `federated_variant_calling/pyproject.toml`.
 With Flower 1.21–1.22 installed in the Cannon Python 3.10 environment, run the
 local simulation inside a SLURM allocation with five supernodes:
@@ -61,7 +157,7 @@ local simulation inside a SLURM allocation with five supernodes:
 ```bash
 cd federated_variant_calling
 python -m pip install -e .
-export DEEPVARIANT_FEDERATED_CONFIG="$PWD/configs/deepvariant_federated.yaml"
+export DEEPVARIANT_FEDERATED_CONFIG="$PWD/configs/deepvariant_federated.cannon.yaml"
 flwr run . --run-config "mode=deepvariant num-server-rounds=2" --stream
 ```
 

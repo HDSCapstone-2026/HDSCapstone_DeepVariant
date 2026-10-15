@@ -95,6 +95,12 @@ class ConfiguredNextflowDeepVariantRuntime(DeepVariantRoundRuntime):
             "giab_truth_dir": request_config["giab_truth_dir"],
             "cram_base": request_config["cram_base"],
             "giab_cram_base": request_config["giab_cram_base"],
+            "training_label_policy": request_config.get(
+                "training_label_policy",
+                request_config.get("training", {}).get("label_policy", "cohort_vcf_pseudolabel"),
+            ),
+            "learning_rate": request_config.get("training", {}).get("learning_rate", 0.0001),
+            "batch_size": request_config.get("training", {}).get("batch_size", 1024),
             "tensor_policy_sha256": request_config.get("tensor_policy_sha256", "configured"),
         }
         nf_config = dict(request_config.get("nextflow_params", {}))
