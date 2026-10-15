@@ -1,0 +1,17 @@
+{
+  "shared_tensors": [
+    {
+      "name": "REPLACE_WITH_STABLE_FLOWER_NAME",
+      "initial_checkpoint_name": "REPLACE_WITH_ROUND_ZERO_VARIABLE_NAME",
+      "local_checkpoint_name": "REPLACE_WITH_LOCAL_OR_EMA_CHECKPOINT_VARIABLE_NAME",
+      "template_checkpoint_name": "REPLACE_WITH_VARIABLE_NAME_RESTORED_BY_DEEPVARIANT_TRAIN"
+    }
+  ],
+  "architecture_hash": "REPLACE_WITH_HASH_OF_PINNED_DV_CONFIG_AND_MODEL",
+  "deepvariant_version": "REPLACE_WITH_CONTAINER_VERSION",
+  "dv_config_sha256": "REPLACE_WITH_DV_CONFIG_PY_SHA256",
+  "example_info_sha256": "REPLACE_WITH_EXAMPLE_INFO_JSON_SHA256",
+  "ema_policy": "not_present_or_not_shared",
+  "optimizer_state_policy": "reset_from_round_zero",
+  "non_shared_checkpoint_policy": "round_zero_template"
+}

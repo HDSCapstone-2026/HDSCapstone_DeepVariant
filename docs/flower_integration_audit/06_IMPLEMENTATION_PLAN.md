@@ -6,8 +6,8 @@
 - Require all five silos to return a valid update before committing a round.
 - Flower carries full shared model weights and FedAvg weights them by the actual DeepVariant training-example count. Optimizer state remains local and is reset for each round.
 - Keep the fixed test sets out of training, tuning, and model selection. Run final inference and benchmarking after federated training.
-- The candidate calling cohort is all 3,202 1000 Genomes samples across chromosomes 20–22. Only samples with GIAB truth labels are eligible for training or validation; non-GIAB samples remain calling-only and must be excluded before any training-mode example-generation, shuffle, tuning, or training step. Do not use the 1KGP DRAGEN cohort VCF as a training-label substitute.
-- Before committing to the five-client pilot, verify that every silo has at least one eligible GIAB training example after family-safe assignment and fixed train/validation/test splitting. If any silo has none, the five-client round cannot run under the all-five participation rule; stop and report the feasibility issue rather than silently reassigning samples or using non-GIAB labels.
+- The candidate training cohort is the 3,202 1000 Genomes samples across the selected chr20–22 regions. For this pilot, per-sample genotypes from the matching 1KGP/DRAGEN cohort VCF are pseudo-labels for training and validation; this measures fit to that callset, not independent variant-calling accuracy. Use GIAB benchmark truth only for final post-training evaluation where sample truth is available.
+- Keep the family-safe train/validation/test assignments fixed. Test-role samples do not enter training-mode read/example generation, shuffling, tuning, or training. Each silo trains one local model on the combined examples from all its train samples and uses its combined validation examples for tuning. A silo needs nonempty train and validation partitions before training.
 
 ## Phase 0 — Repair the baseline and freeze the training/model contract
 
@@ -19,7 +19,7 @@ Tasks:
 - repair `environment_setup.sh` and verify it with `bash -n`;
 - obtain the WGS checkpoint index and every associated data file, and checksum each file;
 - run a lightweight baseline preflight that checks all required paths before submitting GPU work;
-- materialize the family-safe silo assignments, using the documented population-mixing policy, into five validated site-ready train/validation/test manifests; only GIAB-truth samples may enter train or validation, while non-GIAB 1000 Genomes samples are calling-only; verify reads, independent GIAB truth VCFs and confident BEDs, references, and chr20–22 regions, keep related samples and fixed test assignments together, and fail preflight if any silo lacks eligible GIAB training examples;
+- materialize the family-safe assignments using the documented population-mixing policy, explicitly promote the 3,202 cohort rows from `eda_only` to `train_validation_test`, and expand the assignments into per-sample/per-region training rows with `sample_id`, `silo_id`, `split`, and `region`; retain test assignments but exclude them before the training-mode branch; verify cohort pseudo-label availability, remote reads, references, and selected chr20–22 regions, and fail preflight if any silo lacks train or validation examples;
 
 - pin the exact DeepVariant image digest and `dv_config.py` version;
 - identify all checkpoint variables, shapes, dtypes, EMA/optimizer behavior, and channel metadata;
@@ -44,8 +44,8 @@ Dependency: Phase 0
 
 Tasks:
 
-- add silo, round, manifest, checkpoint, and output parameters;
-- train one model per silo by grouping generated examples by silo and split, combining all eligible GIAB-truth samples within that silo into its train and validation datasets; keep non-GIAB 1000 Genomes samples out of every training-mode branch and use the confirmed chromosome 20–22 pilot regions;
+- add silo, round, manifest, checkpoint, and output parameters to a separate federated workflow entrypoint; leave `dv_central_pipeline.nf` and its default config unchanged;
+- train one model per silo by grouping generated examples by `silo_id` and split, combining all train samples into one local train dataset and all validation samples into one tuning dataset; use the per-sample 1KGP cohort VCF pseudo-labels and selected chromosome 20–22 regions;
 - separate train/validation/test manifests;
 - exclude test-role samples before entering the training-mode example-generation branch; do not generate test examples as part of training or validation preparation;
 - make the checkpoint input explicit rather than fixed to `checkpoints/wgs_pretrained`;
@@ -61,8 +61,8 @@ Acceptance criteria:
 - the existing centralized command, run without federated parameters, retains its current behavior and output locations;
 - a federated invocation requires explicit federated mode and writes only under its configured federated output root;
 - test-role samples never enter any training-mode example-generation, shuffle, tuning, or training branch; final test evaluation uses the post-training inference/benchmark path;
-- only GIAB-truth samples contribute training or validation examples; non-GIAB 1000 Genomes samples are excluded from those branches;
-- preflight confirms every required silo has eligible GIAB training examples, or stops before SLURM/GPU work with a clear infeasibility report;
+- only train/validation rows from the 3,202 cohort enter training; test-role rows never enter training-mode example generation, shuffle, tuning, or training;
+- preflight confirms every required silo has nonempty train and validation examples, or stops before GPU work with a clear infeasibility report;
 - rerunning the same completed round with `-resume` does not corrupt outputs;
 - a failed task produces a clear terminal status and nonzero workflow result.
 
@@ -191,4 +191,4 @@ Acceptance criteria:
 
 ## Recommended file-level changes
 
-Reuse and parameterize `workflows/deepvariant_centralized/dv_central_pipeline.nf` and `nextflow.config`; do not fork the training logic initially. Add the adapter/runner/checkpoint/schema modules listed in `04_ADAPTER_DESIGN.md`, plus tests and a federated config. Add a thin site-client SLURM wrapper only if cluster policy requires the ClientApp to run inside an allocation.
+Keep `workflows/deepvariant_centralized/dv_central_pipeline.nf` and `nextflow.config` as the centralized baseline. Use a separate `dv_federated_pipeline.nf` and `nextflow.federated.config` for Flower experiments so federated parameters, outputs, and behavior cannot affect centralized runs. Add the adapter/runner/checkpoint/schema modules listed in `04_ADAPTER_DESIGN.md`, plus tests. Add a thin site-client SLURM wrapper only if cluster policy requires the ClientApp to run inside an allocation.

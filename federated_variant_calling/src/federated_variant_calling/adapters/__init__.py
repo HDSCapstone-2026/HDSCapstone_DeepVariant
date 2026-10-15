@@ -1,6 +1,6 @@
 from .base import FederatedModelAdapter, WorkflowAdapter
 
-__all__ = ["FederatedModelAdapter", "WorkflowAdapter", "ToyModelAdapter", "GatkVqsrAdapter", "DeepVariantAdapter"]
+__all__ = ["FederatedModelAdapter", "WorkflowAdapter", "ToyModelAdapter", "GatkVqsrAdapter", "DeepVariantAdapter", "DeepVariantFederatedAdapter"]
 
 
 def __getattr__(name):
@@ -15,4 +15,7 @@ def __getattr__(name):
     if name == "DeepVariantAdapter":
         from .deepvariant import DeepVariantAdapter
         return DeepVariantAdapter
+    if name == "DeepVariantFederatedAdapter":
+        from .deepvariant_federated import DeepVariantFederatedAdapter
+        return DeepVariantFederatedAdapter
     raise AttributeError(name)

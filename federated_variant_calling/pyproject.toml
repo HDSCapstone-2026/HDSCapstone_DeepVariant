@@ -7,7 +7,7 @@ name = "federated-variant-calling-harness"
 version = "0.1.0"
 requires-python = ">=3.10"
 dependencies = [
-  "flwr[simulation]>=1.21,<2",
+  "flwr[simulation]>=1.21,<1.23",
   "torch>=2.0",
   "numpy>=1.24",
   "pandas>=2.0",
@@ -24,3 +24,17 @@ where = ["src"]
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
+
+[tool.flwr.app]
+publisher = "HDSCapstone_DeepVariant"
+
+[tool.flwr.app.components]
+serverapp = "federated_variant_calling.server_app:app"
+clientapp = "federated_variant_calling.client_app:app"
+
+[tool.flwr.app.config]
+mode = "synthetic"
+num-server-rounds = 3
+
+[tool.flwr.federations.local-simulation]
+options.num-supernodes = 5

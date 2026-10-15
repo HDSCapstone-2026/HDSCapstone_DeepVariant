@@ -1,4 +1,4 @@
-"""Flower client boundary for synthetic updates and typed workflow requests."""
+"""Flower client boundary for synthetic and federated DeepVariant updates."""
 
 from __future__ import annotations
 
@@ -58,20 +58,45 @@ try:  # pragma: no cover - requires the installed Flower runtime
         node_config = getattr(context, "node_config", {}) or {}
         run_config = getattr(context, "run_config", {}) or {}
         config_record = msg.content.get("config", ConfigRecord({}))
+        round_config = {**dict(run_config), **dict(config_record)}
         mode = str(config_record.get("mode", run_config.get("mode", "synthetic")))
-        round_id = int(config_record.get("server-round", config_record.get("round", run_config.get("round", 0))))
+        server_round = int(config_record.get("server-round", config_record.get("round", run_config.get("round", 0))))
+        round_id = server_round + int(config_record.get("round-offset", run_config.get("round-offset", 0)))
         data_root = Path(node_config.get("data-root", run_config.get("data-root", "data"))).resolve()
         output_root = Path(node_config.get("output-root", run_config.get("output-root", "outputs"))).resolve()
-        if mode != "synthetic":
-            raise ContractError("workflow mode must be dispatched through the standalone adapter interface")
         arrays = msg.content["arrays"].to_numpy_ndarrays()
-        updated, num_examples, metrics = client_update(
-            site_id, arrays, dict(run_config), round_id, data_root, output_root,
-            int(run_config.get("seed", 42)),
-        )
-        metric_record = MetricRecord({"num-examples": int(num_examples),
-                                      **{key: float(value) for key, value in metrics.items()
-                                         if key in {"train_loss", "validation_loss", "accuracy", "precision", "recall", "f1"}}})
-        return Message(content=RecordDict({"arrays": ArrayRecord(updated), "metrics": metric_record}), reply_to=msg)
+        if mode == "synthetic":
+            # Keep the existing toy-model contract and runtime unchanged.
+            updated, num_examples, metrics = client_update(
+                site_id, arrays, dict(run_config), round_id, data_root, output_root,
+                int(run_config.get("seed", 42)),
+            )
+        elif mode == "deepvariant":
+            from .client_runtime import train_deepvariant_client
+
+            updated, num_examples, metrics = train_deepvariant_client(
+                site_id=site_id,
+                parameters=arrays,
+                round_id=round_id,
+                node_config=dict(node_config),
+                run_config=round_config,
+            )
+        else:
+            raise ContractError(f"unsupported Flower client mode: {mode}")
+        metric_record = MetricRecord({
+            "num-examples": int(num_examples),
+            **{key: float(value) for key, value in metrics.items()
+               if key in {"train_loss", "validation_loss", "accuracy", "precision", "recall", "f1"}},
+        })
+        content = {"arrays": ArrayRecord(updated), "metrics": metric_record}
+        if mode == "deepvariant":
+            from flwr.app import ConfigRecord
+
+            content["client-metadata"] = ConfigRecord({
+                "silo-id": str(metrics["silo_id"]),
+                "round-id": int(metrics["round_id"]),
+                "parent-checkpoint-id": str(metrics["parent_checkpoint_id"]),
+            })
+        return Message(content=RecordDict(content), reply_to=msg)
 except ImportError:
     app = None

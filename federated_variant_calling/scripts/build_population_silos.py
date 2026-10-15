@@ -133,6 +133,12 @@ def main():
         help="fraction of assignment groups mixed into another population silo (default: 0.20)",
     )
     ap.add_argument("--default-data-role", choices=sorted(ROLES), default=None)
+    ap.add_argument(
+        "--override-data-role",
+        choices=sorted(ROLES),
+        default=None,
+        help="explicitly replace every manifest data_role (for example, promote an EDA-only cohort)",
+    )
     ap.add_argument("--allow-mixed-families", action="store_true")
     args = ap.parse_args()
     if args.validation_fraction <= 0 or args.test_fraction <= 0 or args.validation_fraction + args.test_fraction >= 1:
@@ -162,7 +168,7 @@ def main():
         pop = value(row, "superpopulation")
         if pop not in SUPERPOPS:
             raise ValueError(f"sample {row['sample_id']} has unknown superpopulation: {pop}")
-        role = value(row, "data_role", default=args.default_data_role or NA)
+        role = args.override_data_role or value(row, "data_role", default=args.default_data_role or NA)
         if role == NA:
             raise ValueError("manifest requires data_role; pass --default-data-role for a documented legacy manifest")
         if role not in ROLES:
@@ -296,7 +302,7 @@ def main():
     write_tsv(args.relatedness_audit_output, audit, ["sample_id_1", "sample_id_2", "relationship", "silo_1", "silo_2", "split_1", "split_2", "status"])
     write_tsv(args.summary_output, summary, list(summary[0]) if summary else ["silo_id", "superpopulation", "effective_split"])
     violations = [row for row in audit if row["status"] == "VIOLATION"]
-    diagnostics = {"status": "FAIL" if violations else "PASS", "manifest": str(args.manifest), "sample_count": len(rows), "assignment_group_count": len(groups), "silo_count": len({row["silo_id"] for row in assignments}), "seed": args.seed, "validation_fraction": args.validation_fraction, "test_fraction": args.test_fraction, "cross_population_fraction": args.cross_population_fraction, "role_inferred": role_inferred, "mixed_group_count": len(mixed_groups), "mixed_group_examples": dict(list(mixed_groups.items())[:10]), "unmatched_metric_rows": unmatched_metrics, "relatedness_edge_count": len(related_edges), "relatedness_violation_count": len(violations), "criteria": {"population_enriched": "each group stays in its primary superpopulation silo with deterministic cross-population mixing", "family_integrity": "assignment groups remain within one silo and one effective split", "hash": "population-split-v1 and population-silo-v1 SHA-256 exact rational thresholds", "role_overrides": "benchmark_test_only=test, eda_only=eda_only, validation_test_only=train hash is unused_reserved_train", "metrics": "per-sample metrics are diagnostics and do not move samples between silos"}}
+    diagnostics = {"status": "FAIL" if violations else "PASS", "manifest": str(args.manifest), "sample_count": len(rows), "assignment_group_count": len(groups), "silo_count": len({row["silo_id"] for row in assignments}), "seed": args.seed, "validation_fraction": args.validation_fraction, "test_fraction": args.test_fraction, "cross_population_fraction": args.cross_population_fraction, "role_inferred": role_inferred, "data_role_override": args.override_data_role, "mixed_group_count": len(mixed_groups), "mixed_group_examples": dict(list(mixed_groups.items())[:10]), "unmatched_metric_rows": unmatched_metrics, "relatedness_edge_count": len(related_edges), "relatedness_violation_count": len(violations), "criteria": {"population_enriched": "each group stays in its primary superpopulation silo with deterministic cross-population mixing", "family_integrity": "assignment groups remain within one silo and one effective split", "hash": "population-split-v1 and population-silo-v1 SHA-256 exact rational thresholds", "role_overrides": "benchmark_test_only=test, eda_only=eda_only, validation_test_only=train hash is unused_reserved_train; --override-data-role intentionally replaces input roles", "metrics": "per-sample metrics are diagnostics and do not move samples between silos"}}
     args.diagnostics_output.parent.mkdir(parents=True, exist_ok=True)
     args.diagnostics_output.write_text(json.dumps(diagnostics, indent=2) + "\n")
     if violations:

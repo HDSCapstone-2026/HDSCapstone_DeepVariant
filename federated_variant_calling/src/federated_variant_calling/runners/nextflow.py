@@ -46,12 +46,29 @@ class NextflowRunner:
         if not entrypoint or entrypoint.startswith("-"):
             raise ContractError("entrypoint must be an explicit Nextflow path")
         argv = [self.executable, "run", entrypoint]
-        if request.profile:
-            argv.extend(["-profile", request.profile])
+        # ``WorkflowRequest.profile`` describes the execution backend (for
+        # example, SLURM versus local). It is not necessarily a Nextflow
+        # configuration profile. Only pass -profile when the caller names an
+        # actual profile explicitly; the federated config selects its executor
+        # directly and does not define a profile named ``slurm``.
+        nextflow_profile = params.get("_nextflow_profile")
+        if nextflow_profile is not None:
+            if (
+                not isinstance(nextflow_profile, str)
+                or not nextflow_profile
+                or any(char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for char in nextflow_profile)
+            ):
+                raise ContractError("_nextflow_profile must be a simple Nextflow profile name")
+            argv.extend(["-profile", nextflow_profile])
+        config_file = params.get("_config_file")
+        if config_file:
+            argv.extend(["-c", str(Path(config_file).resolve())])
         argv.extend(["-work-dir", str(Path(work_dir).resolve())])
         if request.params.get("resume", True):
             argv.append("-resume")
         for key, value in params.items():
+            if key in {"_config_file", "_nextflow_profile"}:
+                continue
             if not isinstance(key, str) or not key or key.startswith("-"):
                 raise ContractError("Nextflow parameter names must be explicit identifiers")
             if isinstance(value, (dict, list, tuple, set)):

@@ -177,7 +177,7 @@ def run_federated(config, data_root=None, output_dir=None):
 # installed.  The strict offline function above supplies the deterministic
 # acceptance path used in CI and on login nodes.
 try:  # pragma: no cover - exercised only with a compatible Flower install
-    from flwr.app import ArrayRecord, ConfigRecord, Context
+    from flwr.app import ArrayRecord, ConfigRecord, Context, MetricRecord
     from flwr.serverapp import Grid, ServerApp
     from flwr.serverapp.strategy import FedAvg
 
@@ -217,12 +217,180 @@ try:  # pragma: no cover - exercised only with a compatible Flower install
                                            checkpoint_sha256=metadata["checkpoint_sha256"])
             return result
 
+    class DeepVariantStrictFedAvg(FedAvg):
+        """All-five FedAvg with named-checkpoint commits and lineage checks."""
+
+        def __init__(self, *, tensor_names, architecture_hash, expected_silos,
+                     expected_schema, output_root, round_offset, parent_checkpoint_id, event_logger, run_id, **kwargs):
+            super().__init__(weighted_by_key="num-examples", **kwargs)
+            self.tensor_names = tuple(tensor_names)
+            self.architecture_hash = architecture_hash
+            self.expected_schema = expected_schema
+            self.expected_silos = tuple(expected_silos)
+            self.output_root = Path(output_root)
+            self.round_offset = int(round_offset)
+            self.parent_checkpoint_id = str(parent_checkpoint_id)
+            self.event_logger = event_logger
+            self.run_id = run_id
+
+        def aggregate_train(self, server_round, replies):
+            from .deepvariant_checkpoint import commit_global_bundle
+
+            replies = list(replies)
+            if len(replies) != len(self.expected_silos):
+                raise RuntimeError(
+                    f"DeepVariant round requires {len(self.expected_silos)} updates; received {len(replies)}"
+                )
+            actual_round = int(server_round) + self.round_offset
+            seen = set()
+            example_counts = {}
+            for reply in replies:
+                metrics = reply.content.get("metrics", {})
+                identity = reply.content.get("client-metadata", {})
+                silo_id = str(identity.get("silo-id", ""))
+                if silo_id not in self.expected_silos:
+                    raise RuntimeError(f"unregistered silo identity in update: {silo_id!r}")
+                if silo_id in seen:
+                    raise RuntimeError(f"duplicate DeepVariant update from silo {silo_id}")
+                if int(identity.get("round-id", -1)) != actual_round:
+                    raise RuntimeError(f"stale or misbound update from silo {silo_id}")
+                if str(identity.get("parent-checkpoint-id", "")) != self.parent_checkpoint_id:
+                    raise RuntimeError(f"stale parent checkpoint update from silo {silo_id}")
+                count = int(metrics.get("num-examples", 0))
+                if count <= 0:
+                    raise RuntimeError(f"invalid training-example count from silo {silo_id}")
+                seen.add(silo_id)
+                example_counts[silo_id] = count
+            if seen != set(self.expected_silos):
+                raise RuntimeError("DeepVariant round did not receive exactly the configured five silos")
+
+            result = super().aggregate_train(server_round, replies)
+            if result is None or result[0] is None:
+                raise RuntimeError("Flower returned no DeepVariant aggregate")
+            arrays_record, aggregate_metrics = result
+            arrays = arrays_record.to_numpy_ndarrays()
+            checked, schema = validate_parameters(
+                arrays, expected_schema=self.expected_schema, names=self.tensor_names
+            )
+            checkpoint_id = f"global_round_{actual_round:04d}"
+            metadata = commit_global_bundle(
+                self.output_root,
+                actual_round,
+                self.tensor_names,
+                checked,
+                parent_checkpoint_id=self.parent_checkpoint_id,
+                participant_ids=self.expected_silos,
+                example_counts=example_counts,
+                metadata={
+                    "run_id": self.run_id,
+                    "architecture_hash": self.architecture_hash,
+                    "tensor_schema_hash": schema["hash"],
+                    "aggregation": "fedavg_by_training_example_count",
+                },
+            )
+            if self.event_logger:
+                self.event_logger.emit(
+                    "deepvariant_global_checkpoint_committed",
+                    round_id=actual_round,
+                    checkpoint_id=checkpoint_id,
+                    parent_checkpoint_id=self.parent_checkpoint_id,
+                    participants=list(self.expected_silos),
+                    example_counts=example_counts,
+                    checkpoint_sha256=metadata["parameters_sha256"],
+                )
+            self.parent_checkpoint_id = checkpoint_id
+            return result
+
     app = ServerApp()
 
     @app.main()
     def main(grid: Grid, context: Context):
+        run_config = dict(context.run_config)
+        deployment_config_path = __import__("os").environ.get("DEEPVARIANT_FEDERATED_CONFIG")
+        if deployment_config_path:
+            import yaml
+
+            deployment_config = yaml.safe_load(Path(deployment_config_path).read_text()) or {}
+            run_config = {**deployment_config, **run_config}
+        if str(run_config.get("mode", "synthetic")) == "deepvariant":
+            from .deepvariant_checkpoint import (
+                commit_global_bundle,
+                load_latest_global_bundle,
+                load_tensor_policy,
+                ordered_tensor_names,
+                read_parameter_bundle,
+            )
+
+            experiment_id = str(run_config.get("experiment_id", "deepvariant_federated"))
+            output_root = Path(run_config.get("storage_root", "outputs/deepvariant_federated"))
+            policy = load_tensor_policy(run_config["tensor_policy"])
+            tensor_names = ordered_tensor_names(policy)
+            initial_arrays, initial_metadata = read_parameter_bundle(
+                run_config["initial_bundle"],
+                expected_tensor_names=tensor_names,
+                expected_architecture_hash=policy["architecture_hash"],
+            )
+            latest = load_latest_global_bundle(
+                output_root,
+                tensor_names=tensor_names,
+                architecture_hash=policy["architecture_hash"],
+            )
+            if latest is None:
+                initial_round = int(initial_metadata.get("round_id", 0))
+                initial_committed = commit_global_bundle(
+                    output_root,
+                    initial_round,
+                    tensor_names,
+                    initial_arrays,
+                    parent_checkpoint_id="round_zero_pretrained",
+                    participant_ids=[],
+                    example_counts={},
+                    metadata={
+                        **{key: value for key, value in policy.items() if key != "shared_tensors"},
+                        "initial": True,
+                        "run_id": experiment_id,
+                    },
+                )
+                parent_id = str(initial_committed["checkpoint_id"])
+                round_offset = initial_round
+                starting_arrays = initial_arrays
+            else:
+                starting_arrays, latest_metadata = latest
+                parent_id = str(latest_metadata["checkpoint_id"])
+                round_offset = int(latest_metadata["round_id"])
+            logger = EventLogger(output_root / "server" / "rounds.jsonl", experiment_id, experiment_id)
+            silos = list(run_config.get("silos", []))
+            if len(silos) != 5 or len(set(silos)) != 5:
+                raise ValueError("DeepVariant E2E pilot requires five unique configured silo IDs")
+            strategy = DeepVariantStrictFedAvg(
+                tensor_names=tensor_names,
+                architecture_hash=policy["architecture_hash"],
+                expected_schema=validate_parameters(
+                    starting_arrays, names=tensor_names
+                )[1],
+                expected_silos=silos,
+                output_root=output_root,
+                round_offset=round_offset,
+                parent_checkpoint_id=parent_id,
+                event_logger=logger,
+                run_id=experiment_id,
+                fraction_train=1.0,
+                fraction_evaluate=0.0,
+                min_train_nodes=5,
+                min_evaluate_nodes=0,
+                min_available_nodes=5,
+            )
+            return strategy.start(
+                grid=grid,
+                initial_arrays=ArrayRecord(starting_arrays),
+                num_rounds=int(run_config.get("num-server-rounds", run_config.get("rounds", 1))),
+                train_config=ConfigRecord({
+                    "mode": "deepvariant",
+                    "round-offset": round_offset,
+                }),
+            )
+
         from .synthetic.model import initial_parameters
-        run_config = context.run_config
         experiment_id = str(run_config.get("experiment_id", "flower_message_api"))
         store = CheckpointStore(run_config.get("storage_root", "outputs/flower_message_api"), experiment_id)
         initial = initial_parameters()

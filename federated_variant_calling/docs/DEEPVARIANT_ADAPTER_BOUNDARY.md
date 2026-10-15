@@ -8,7 +8,7 @@ Flower-facing client/server orchestration depends on
 The planned replacement is:
 
 ```text
-Flower Client -> DeepVariantAdapter -> local BAM/truth/reference files
+Flower ClientApp (DeepVariant mode) -> DeepVariantFederatedAdapter -> local Nextflow round
 ```
 
 `DeepVariantAdapter` will restore a local checkpoint, fine-tune against the
