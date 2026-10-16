@@ -90,8 +90,6 @@ try:  # pragma: no cover - requires the installed Flower runtime
         })
         content = {"arrays": ArrayRecord(updated), "metrics": metric_record}
         if mode == "deepvariant":
-            from flwr.app import ConfigRecord
-
             content["client-metadata"] = ConfigRecord({
                 "silo-id": str(metrics["silo_id"]),
                 "round-id": int(metrics["round_id"]),

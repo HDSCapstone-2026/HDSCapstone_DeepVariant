@@ -245,6 +245,11 @@ try:  # pragma: no cover - exercised only with a compatible Flower install
             seen = set()
             example_counts = {}
             for reply in replies:
+                if not reply.has_content():
+                    raise RuntimeError(
+                        "DeepVariant client reply has no content; refusing to aggregate or commit the round "
+                        f"(node_id={reply.metadata.src_node_id})"
+                    )
                 metrics = reply.content.get("metrics", {})
                 identity = reply.content.get("client-metadata", {})
                 silo_id = str(identity.get("silo-id", ""))
