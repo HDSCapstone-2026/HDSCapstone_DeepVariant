@@ -214,7 +214,7 @@ process Train {
     path dv_config
     path checkpoint_index
     path checkpoint_data
-    path global_parameter_bundle, type: 'dir'
+    path global_parameter_bundle
     path tensor_policy
     path checkpoint_codec_script
 
