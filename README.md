@@ -21,30 +21,39 @@
 - **Software:** DeepVariant [latest-gpu], GATK, GLnexus [v1.4.3], hap.py, Nextflow
 - **Environment:** FASRC (Slurm); storage limited to 100 GB
 
-## Action Items (02-Oct)
-1. Adapt NVIDIA proposal for this project and submit request for more compute (Adriana, Alex, & Santiago)
-2. Switch to NVIDIA Parabricks container for variant calling to speed up inference (Adriana)
-3. EDA and Modeling Plan (for HDSC325 course) (Adriana & Alex)
-4. Set up Flower skeleton and explore partitioning logic (Alex)
+## Action Items (09-Oct)
+1. Adapt NVIDIA proposal for this project and submit request for more compute (Adriana, Alex, & Santiago) --> **IN PROGRESS**
+2. Create WES fine-tuning and evaluation pipeline; begin centralized fine-tuning (Adriana) --> **COMPLETED**
+3. Evaluate Federated aggregation strategies (FedAvg v. FedProx) (Adriana & Alex) --> **COMPLETED**
+5. Silo builder logic (Alex)
+    - Update silo builder logic in line with previous discussions --> **COMPLETED**
+    - Connect with Xun for further discussion and alignment --> **Planned for next week**
+4. Validate Flower app implementation on small subset of 1KGP Cohort (Alex) --> **IN PROGRESS**
 
-## Updates (09-Oct-2026)
+## Updates (16-Oct-2026)
 - **DeepVariant Pipeline:** 
-    - Added a fine-tuning step using 1000Genomes data using, joint genotyping step using GLnexus, and hap.py evaluation 
-    - Switched from Google to NVIDIA Parabricks container for DeepVariant `make_examples` and `call_variants` steps, set up fine-tuning with GPU-acceleration
-- **EDA**
-    - Explored ancestry of 1KGP cohort, and established preliminary plan for silo stratification
-    - Created `build_population_silos.py` to stratify based on variant distribution across populations (see [Population Siloing Overview](./federated_variant_calling/POPULATION_SILOING_README.md))
-- **Federated Learning** 
-    - Added [Flower skeleton](./federated_variant_calling/README.md) as a proof of concept for federated learning on HPC, training a small PyTorch classifier on a non-genomic test dataset.
-- **Outlined priority and stretch goals for the project** (see below)
+    - Converted the DeepVariant pipeline for compatibility with WES data
+    - Sourced WES data for 1KGP cohort and GIAB
+    - Currently running fine-tuning step on 1KGP using Parabricks with WES configuration, joint genotyping step using GLnexus, and hap.py evaluation 
+- **FedAvg vs. FedProx**
+    - ⁠Conducted a first-pass comparison of FedAvg and FedProx
+    - ⁠Preliminary findings suggest that *FedProx may be better suited* to our population-enriched, non-IID silo setup due to its ability to mitigate client drift under data heterogeneity.
+- **Flower Orchestration Pipeline**
+    - ⁠Refined the Flower pipeline structure to incorporate asset preparation and preprocessing steps.
+    - ⁠Adapted the pipeline to integrate centralized DeepVariant (DV) execution, silo building, and data distribution.
+    - ⁠The updated architecture is conceptually complete, but end-to-end execution has not yet been validated.
 
 ## In Progress
 - Assess compute requirements/availability for full-scale fine-tuning run on centralized pipeline
 - Working with Santiago Romero Brufau to submit application for additional compute
+- Fine-tune DeepVariant on whole cohort and individual silos as a baseline
 
 ## Planned
-- Fine-tune DeepVariant on whole cohort and individual silos as a baseline
-- Test implementation of DeepVariant across simulated sites using Flower skeleton
+- Test implementation of DeepVariant across simulated sites using Flower skeleton.
+- ⁠Connect with Xun to review updated silo-building implementation.
+- Finalize the FedAvg vs. FedProx assessment on real data
+- Complete a successful end-to-end (E2E) test of Flower app by early next week.
+
 
 ## Project Outline
 ### Scaling and Validation Strategy

@@ -1,0 +1,8 @@
+sample,region,split
+HG002,chr1,train
+HG002,chr2,train
+HG002,chr3,train
+HG002,chr4,train
+HG002,chr5,train
+HG002,chr21,tune
+HG002,chr22,tune

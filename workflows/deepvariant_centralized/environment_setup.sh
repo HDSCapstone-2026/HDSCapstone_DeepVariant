@@ -1,142 +1,39 @@
 #!/bin/bash
 set -euo pipefail
 
-mkdir -p ./refs ./containers ./certs ./giab_truth/HG001 ./training_config ./checkpoints/wgs_pretrained ./src
+# ===== Fill in for your account =====
+SCRATCH_DIR=""                                                  # e.g. /n/netscratch/<lab>/Lab/<user>/dv_central (large outputs; home is capped at 100 GB)
+CONDA_SH="/n/sw/Miniforge3-26.1.0-0/etc/profile.d/conda.sh"     # FASRC default; change on another cluster
+# ====================================
+[[ -n "$SCRATCH_DIR" ]] || { echo "Set SCRATCH_DIR at the top of environment_setup.sh" >&2; exit 1; }
+mkdir -p "$SCRATCH_DIR"
 
-# Cannon currently provides SingularityCE as `singularity`; some environments
-# provide Apptainer instead. Keep the runtime choice consistent throughout.
-if command -v singularity >/dev/null 2>&1; then
-    CONTAINER_RUNTIME=singularity
-elif command -v apptainer >/dev/null 2>&1; then
-    CONTAINER_RUNTIME=apptainer
-else
-    echo "ERROR: neither singularity nor apptainer is available." >&2
-    exit 1
-fi
+source "$CONDA_SH"
 
-download_if_missing() {
-    local url="$1"
-    local destination="$2"
-    local partial="${destination}.part"
-    if [[ -s "$destination" ]]; then
-        echo "Already present: $destination"
-        return
-    fi
-    rm -f "$partial"
-    if ! curl -fL --retry 3 --retry-delay 2 -o "$partial" "$url"; then
-        echo "ERROR: download failed: $url" >&2
-        rm -f "$partial"
-        return 1
-    fi
-    if [[ ! -s "$partial" ]]; then
-        echo "ERROR: download was empty: $url" >&2
-        rm -f "$partial"
-        return 1
-    fi
-    mv "$partial" "$destination"
-}
+mkdir -p ./refs ./containers ./certs ./bin ./src/wes ./training_config ./giab_truth ./checkpoints/wgs_pretrained ./checkpoints/wes_pretrained
 
-pull_container_if_missing() {
-    local destination="$1"
-    local uri="$2"
-    local partial="${destination%.sif}.part.sif"
-    if [[ -s "$destination" ]]; then
-        echo "Container already present: $destination"
-        return
-    fi
-    rm -f "$partial"
-    if ! "$CONTAINER_RUNTIME" pull "$partial" "$uri"; then
-        echo "ERROR: container pull failed: $uri" >&2
-        rm -f "$partial"
-        return 1
-    fi
-    if [[ ! -s "$partial" ]]; then
-        echo "ERROR: container pull did not create $partial" >&2
-        rm -f "$partial"
-        return 1
-    fi
-    mv "$partial" "$destination"
-}
+# Pull containers
+pull() { [[ -f ./containers/$1 ]] && echo "$1 present - skipping." || singularity pull ./containers/$1 $2; }
 
-# Checkpoint and matching source/config assets used by the inventory bridge.
-DV_CONFIG_URL="https://raw.githubusercontent.com/google/deepvariant/r1.10/deepvariant/dv_config.py"
-DV_PROTO_URL="https://raw.githubusercontent.com/google/deepvariant/r1.10/deepvariant/protos/deepvariant.proto"
-SHUFFLE_URL="https://raw.githubusercontent.com/google/deepvariant/r1.10/tools/shuffle_tfrecords_beam.py"
-WGS_CKPT_BASE="https://storage.googleapis.com/deepvariant/models/DeepVariant/1.10.0/checkpoints/wgs"
-WGS_CKPT_IDX="${WGS_CKPT_BASE}/deepvariant.wgs.ckpt.index"
-WGS_CKPT_DATA="${WGS_CKPT_BASE}/deepvariant.wgs.ckpt.data-00000-of-00001"
-EXAMPLE_INFO="${WGS_CKPT_BASE}/model.example_info.json"
-
-prepare_deepvariant_checkpoint_assets() {
-    # This is also exposed as a fast path so checkpoint inventory does not
-    # require provisioning unrelated Parabricks/RTG/reference environments.
-    pull_container_if_missing ./containers/deepvariant_latest-gpu.sif docker://google/deepvariant:1.10.0-gpu
-    download_if_missing "$DV_CONFIG_URL" ./training_config/dv_config.py
-    download_if_missing "$DV_PROTO_URL" ./training_config/deepvariant.proto
-    download_if_missing "$SHUFFLE_URL" ./src/shuffle_tfrecords_beam.py
-    download_if_missing "$WGS_CKPT_IDX" ./checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.index
-    download_if_missing "$WGS_CKPT_DATA" ./checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.data-00000-of-00001
-    download_if_missing "$EXAMPLE_INFO" ./checkpoints/wgs_pretrained/model.example_info.json
-
-    if [[ ! -s ./src/example_info_template.json ]]; then
-        cat > ./src/example_info_template.json <<'EOF'
-{
-  "version": "1.10.0",
-  "shape": [100, 221, 7],
-  "channels": [1, 2, 3, 4, 5, 6, 19]
-}
-EOF
-    fi
-
-    for required in \
-        ./containers/deepvariant_latest-gpu.sif \
-        ./training_config/dv_config.py \
-        ./src/example_info_template.json \
-        ./checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.index \
-        ./checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.data-00000-of-00001 \
-        ./checkpoints/wgs_pretrained/model.example_info.json; do
-        if [[ ! -s "$required" ]]; then
-            echo "ERROR: required DeepVariant asset is missing or empty: $required" >&2
-            return 1
-        fi
-    done
-
-    echo "Recording DeepVariant checkpoint inspection provenance..."
-    sha256sum \
-        ./containers/deepvariant_latest-gpu.sif \
-        ./training_config/dv_config.py \
-        ./src/example_info_template.json \
-        ./checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.index \
-        ./checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.data-00000-of-00001 \
-        ./checkpoints/wgs_pretrained/model.example_info.json \
-        > ./checkpoints/wgs_pretrained/provenance_sha256.txt
-}
-
-if [[ "${CHECKPOINT_ASSETS_ONLY:-0}" == "1" ]]; then
-    prepare_deepvariant_checkpoint_assets
-    echo "DeepVariant checkpoint assets ready; full environment setup was skipped."
-    exit 0
-fi
-
-# Pull containers only when absent; this avoids replacing a previously pinned
-# image when rerunning environment setup.
 echo "Pulling Docker containers..."
-pull_container_if_missing ./containers/samtools_latest.sif docker://quay.io/biocontainers/samtools:1.22.1--h96c455f_0
-prepare_deepvariant_checkpoint_assets
-pull_container_if_missing ./containers/bedtools_v2.31.1.sif docker://quay.io/biocontainers/bedtools:2.31.1--h13024bc_3
-pull_container_if_missing ./containers/bcftools.sif docker://quay.io/biocontainers/bcftools:1.24--h118bc1c_2
-pull_container_if_missing ./containers/parabricks_4.7.1-1.sif docker://nvcr.io/nvidia/clara/clara-parabricks:4.7.1-1
-pull_container_if_missing ./containers/pb_train_4.3.2-1.sif docker://nvcr.io/nvidia/clara/deepvariant_train:4.3.2-1
-# TensorRT container: pick the NGC tag whose release notes list TensorRT 10.14.x (to match Parabricks 4.7.1)
-pull_container_if_missing ./containers/tensorrt_10.14.sif docker://nvcr.io/nvidia/tensorrt:26.01-py3
+
+pull samtools_latest.sif       docker://quay.io/biocontainers/samtools:1.22.1--h96c455f_0
+pull deepvariant_latest-gpu.sif docker://google/deepvariant:1.10.0-gpu
+pull bedtools_v2.31.1.sif      docker://quay.io/biocontainers/bedtools:2.31.1--h13024bc_3
+pull bcftools.sif              docker://quay.io/biocontainers/bcftools:1.24--h118bc1c_2
+pull parabricks_4.7.1-1.sif    docker://nvcr.io/nvidia/clara/clara-parabricks:4.7.1-1
+pull pb_train_4.3.2-1.sif      docker://nvcr.io/nvidia/clara/deepvariant_train:4.3.2-1
+pull tensorrt_10.14.sif        docker://nvcr.io/nvidia/tensorrt:26.01-py3     # must report TensorRT 10.14.x (BuildPbEngine checks)
+pull glnexus_v1.4.3.sif        docker://ghcr.io/dnanexus-rnd/glnexus:v1.4.3
 
 # tf2onnx env; pin tensorflow to the version inside the DV container so the SavedModel loads cleanly
-DV_TF=$("$CONTAINER_RUNTIME" exec ./containers/deepvariant_latest-gpu.sif python3 -c "import tensorflow as tf; print(tf.__version__)")
-mamba create -y -n dv_onnx python=3.10
-conda activate dv_onnx
-pip install "tensorflow-cpu==${DV_TF}" "tf2onnx==1.16.1" "onnx==1.16.2"   # newer onnx needs ml_dtypes>=0.5, which TF pins lower
-conda deactivate
-
+if ! conda info --envs | grep -q dv_onnx; then
+    DV_TF=$(singularity exec ./containers/deepvariant_latest-gpu.sif python3 -c "import tensorflow as tf; print(tf.__version__)")
+    mamba create -y -n dv_onnx python=3.10
+    conda activate dv_onnx
+    pip install "tensorflow-cpu==${DV_TF}" "tf2onnx==1.16.1" "onnx==1.16.2"   # newer onnx needs ml_dtypes>=0.5, which TF pins lower
+    conda deactivate
+fi
 
 # set up nextflow
 setup_nextflow() {
@@ -191,12 +88,15 @@ fi
 if [[ ! -f ./refs/GRCh38_full.fa ]]; then
     echo "Downloading reference genome..."
     echo "NOTE: fasta (.fa) and index (.fai ) files will be stored locally to prevent repeated pulls."
-    download_if_missing "https://1000genomes.s3.amazonaws.com/technical/reference/GRCh38_reference_genome/GRCh38_full_analysis_set_plus_decoy_hla.fa" ./refs/GRCh38_full.fa
+    curl -L -o ./refs/GRCh38_full.fa "https://1000genomes.s3.amazonaws.com/technical/reference/GRCh38_reference_genome/GRCh38_full_analysis_set_plus_decoy_hla.fa"
+    singularity exec ./containers/samtools_latest.sif samtools faidx ./refs/GRCh38_full.fa
 else
     echo "Reference genome files already exist - skipping download."
 fi
-if [[ ! -s ./refs/GRCh38_full.fa.fai ]]; then
-    "$CONTAINER_RUNTIME" exec ./containers/samtools_latest.sif samtools faidx ./refs/GRCh38_full.fa
+
+if [[ ! -f ./refs/GRCh38_pb.fa ]]; then
+    sed 's/^\(>[^[:space:]]*\).*/\1/' ./refs/GRCh38_full.fa > ./refs/GRCh38_pb.fa     # Parabricks rejects ">chr1  AC:... LN:..."
+    singularity exec ./containers/samtools_latest.sif samtools faidx ./refs/GRCh38_pb.fa
 fi
 
 # NOTE: must call rtg directly (not via `conda run`) - conda run triggers errors
@@ -215,24 +115,93 @@ build_sdf
 
 echo "Reference genome files saved to ./refs directory."
 
-# fetch GIAB truth files
-echo "Saving GIAB truth VCF, gVCF, and high-confidence BED..."
-BASE_URL="https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/release/NA12878_HG001/NISTv4.2.1/GRCh38"
-download_if_missing "${BASE_URL}/HG001_GRCh38_1_22_v4.2.1_benchmark.vcf.gz" ./giab_truth/HG001/HG001_GRCh38_1_22_v4.2.1_benchmark.vcf.gz
-download_if_missing "${BASE_URL}/HG001_GRCh38_1_22_v4.2.1_benchmark.vcf.gz.tbi" ./giab_truth/HG001/HG001_GRCh38_1_22_v4.2.1_benchmark.vcf.gz.tbi
-download_if_missing "${BASE_URL}/HG001_GRCh38_1_22_v4.2.1_benchmark.bed" ./giab_truth/HG001/HG001_GRCh38_1_22_v4.2.1_benchmark.bed
+echo "Fetching GIAB v4.2.1 truth (HG001-HG007)..."
+GIAB=https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/release
+declare -A GIAB_DIR=(
+  [HG001]=NA12878_HG001
+  [HG002]=AshkenazimTrio/HG002_NA24385_son
+  [HG003]=AshkenazimTrio/HG003_NA24149_father
+  [HG004]=AshkenazimTrio/HG004_NA24143_mother
+  [HG005]=ChineseTrio/HG005_NA24631_son
+  [HG006]=ChineseTrio/HG006_NA24694_father
+  [HG007]=ChineseTrio/HG007_NA24695_mother
+)
+for s in "${!GIAB_DIR[@]}"; do
+    mkdir -p ./giab_truth/$s
+    for suf in .vcf.gz .vcf.gz.tbi .bed _noinconsistent.bed; do
+        f=./giab_truth/$s/${s}_GRCh38_1_22_v4.2.1_benchmark${suf}
+        [[ -s $f ]] || curl -fsSL -o $f "$GIAB/${GIAB_DIR[$s]}/NISTv4.2.1/GRCh38/$(basename $f)" || rm -f $f   # not every sample has every BED
+    done
+    ls ./giab_truth/$s/*.vcf.gz >/dev/null 2>&1 || echo "WARNING: no truth VCF for $s" >&2
+done
 
-echo "GIAB files saved to ./giab_truth/HG001 directory."
+#  WES: Agilent capture targets (GIAB samples)
+[[ -f training_config/agilent.targets.grch38.bed ]] || curl -fsSL -o training_config/agilent.targets.grch38.bed \
+  https://storage.googleapis.com/brain-genomics-public/research/sequencing/grch38/bed/agilent.targets.grch38.bed
+
+# WES: 1000 Genomes exome targets (1000G samples), lifted to GRCh38; keep 3 columns, sort, merge
+if [[ ! -f training_config/1kg_exome_targets.grch38.bed ]]; then
+    curl -fsSL https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000_genomes_project/working/20190125_coords_exon_target/output_1000G_Exome.v1.bed \
+      | cut -f1-3 | sort -k1,1 -k2,2n \
+      | singularity exec ./containers/bedtools_v2.31.1.sif bedtools merge > training_config/1kg_exome_targets.grch38.bed
+fi
+
+# sample -> exome CRAM URL (Part E)
+if [[ ! -s src/wes/1kg_exome_crams.tsv ]]; then
+    curl -fsSL https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000_genomes_project/1000genomes.exome.GRCh38DH.alignment.index \
+      | grep -v '^#' | cut -f1 | grep '\.cram$' | awk '
+        { u=$1; sub(/^ftp:\/+/, "https://", u)
+          if (u ~ /^data\//) u = "data_collections/1000_genomes_project/" u
+          if (u !~ /^https?:/) u = "https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/" u
+          n = split(u, a, "/"); split(a[n], b, "."); print b[1] "\t" u }' > src/wes/1kg_exome_crams.tsv
+fi
+
+# 1000G label VCFs on scratch (Part G). ~1 GB per large chromosome: opt in with DOWNLOAD_1KG_LABELS=1
+KG_LABELS=$SCRATCH_DIR/1kg_labels      # must match kg_label_base
+if [[ "${DOWNLOAD_1KG_LABELS:-0}" == 1 ]]; then
+    mkdir -p $KG_LABELS
+    R=https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000_genomes_project/release/20190312_biallelic_SNV_and_INDEL
+    for c in $(seq 1 22); do
+        [[ $c == 20 ]] && continue                     # chr20 is the test chromosome, never trained on
+        f=ALL.chr$c.shapeit2_integrated_snvindels_v2a_27022019.GRCh38.phased.vcf.gz
+        wget -q -c -P $KG_LABELS $R/$f $R/$f.tbi
+    done
+fi
 
 # --- DeepVariant training config artifacts ---
 # These are sourced directly from the DeepVariant GitHub repo, since they aren't
 # bundled in the Docker/Singularity image itself. Needed for the `train` binary
 # (fine-tuning step) — see README's training section for context.
 
+DV_CONFIG_URL="https://raw.githubusercontent.com/google/deepvariant/refs/heads/r1.10/deepvariant/dv_config.py"
+SHUFFLE_URL="https://raw.githubusercontent.com/google/deepvariant/refs/heads/r1.10/tools/shuffle_tfrecords_beam.py"
+WGS_CKPT_IDX="https://storage.googleapis.com/download/storage/v1/b/deepvariant/o/models%2FDeepVariant%2F1.10.0%2Fcheckpoints%2Fwgs%2Fdeepvariant.wgs.ckpt.index?generation=1770670458842646&alt=media"
+EXAMPLE_INFO="https://storage.googleapis.com/download/storage/v1/b/deepvariant/o/models%2FDeepVariant%2F1.10.0%2Fcheckpoints%2Fwgs%2Fmodel.example_info.json?generation=1770670458828807&alt=media"
+
+
+if [[ ! -f training_config/dv_config.py ]]; then
+    curl -L -o training_config/dv_config.py "$DV_CONFIG_URL"
+else
+    echo "dv_config.py already present — skipping."
+fi
+
+cat > src/example_info_template.json << 'EOF'
+{
+  "version": "1.10.0",
+  "shape": [100, 221, 7],
+  "channels": [1, 2, 3, 4, 5, 6, 19]
+}
+EOF
+
+if [[ ! -f src/shuffle_tfrecords_beam.py ]]; then
+    curl -L -o src/shuffle_tfrecords_beam.py "$SHUFFLE_URL"
+else
+    echo "shuffle_tf_records_beam.py already present — skipping."
+fi
+
 if [[ ! -f training_config/wgs_calling_regions.hg38.bed ]]; then
-    download_if_missing \
-      "https://storage.googleapis.com/gcp-public-data--broad-references/hg38/v0/wgs_calling_regions.hg38.interval_list" \
-      training_config/wgs_calling_regions.hg38.interval_list
+    curl -L -o training_config/wgs_calling_regions.hg38.interval_list \
+    "https://storage.googleapis.com/gcp-public-data--broad-references/hg38/v0/wgs_calling_regions.hg38.interval_list"
     grep -v "^@" training_config/wgs_calling_regions.hg38.interval_list | \
     awk -F'\t' 'BEGIN{OFS="\t"} {print $1, $2-1, $3}' > training_config/wgs_calling_regions.hg38.bed
 else 
@@ -241,6 +210,16 @@ fi
 
 echo "Training config artifacts ready in ./training_config/"
 
-echo "Pretrained model (WGS) checkpoints loaded."
+fetch_ckpt() {   # $1 = wgs or wes, $2 = destination folder
+    local api="https://storage.googleapis.com/storage/v1/b/deepvariant/o?prefix=models/DeepVariant/1.10.0/checkpoints/$1/"
+    for n in $(curl -fsSL "$api" | grep -o '"name": *"[^"]*"' | cut -d'"' -f4); do
+        [[ -s $2/$(basename $n) ]] || curl -fsSL -o $2/$(basename $n) "https://storage.googleapis.com/deepvariant/$n"
+    done
+    ls $2/*.index >/dev/null || { echo "ERROR: no checkpoint downloaded for $1" >&2; exit 1; }
+}
+fetch_ckpt wgs ./checkpoints/wgs_pretrained
+fetch_ckpt wes ./checkpoints/wes_pretrained
+
+echo "Pretrained WGS and WES checkpoints ready."
 
 echo "Setup complete!"
