@@ -73,7 +73,11 @@ class NextflowRunner:
                 raise ContractError("Nextflow parameter names must be explicit identifiers")
             if isinstance(value, (dict, list, tuple, set)):
                 raise ContractError(f"complex Nextflow parameter is not allowed: {key}")
-            argv.extend([f"--{key}", str(value)])
+            # Nextflow's CLI expects lowercase boolean literals. Python's
+            # ``str(True)`` produces ``True``, which can be parsed as a string
+            # and fail strict boolean checks in the workflow.
+            rendered_value = str(value).lower() if isinstance(value, bool) else str(value)
+            argv.extend([f"--{key}", rendered_value])
         return NextflowCommand(
             argv=tuple(argv),
             work_dir=str(Path(work_dir).resolve()),

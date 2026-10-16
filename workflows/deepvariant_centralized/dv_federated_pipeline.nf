@@ -652,7 +652,12 @@ def giabTruth(s) {
 }
 
 workflow {
-    if (params.training_only != true) {
+    // Nextflow CLI parameter overrides can arrive as strings (for example,
+    // ``--training_only True``). Normalize the value before enforcing this
+    // workflow's training-only contract.
+    def trainingOnly = params.training_only == true ||
+        params.training_only?.toString()?.equalsIgnoreCase('true')
+    if (!trainingOnly) {
         throw new IllegalArgumentException('dv_federated_pipeline.nf only supports training_only=true')
     }
     ref_ch = Channel.fromPath(params.ref_path)
