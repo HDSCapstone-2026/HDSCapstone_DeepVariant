@@ -1,0 +1,21 @@
+pipeline: deepvariant
+entrypoint: workflows/deepvariant_centralized/dv_central_pipeline.nf
+profile: slurm
+exposed_parameters:
+  - ref_path
+  - ref_fai_path
+  - training_samples
+  - eval_samples
+  - samples
+  - truth_vcf
+  - truth_vcf_tbi
+  - training_confident_bed
+  - confident_bed
+  - cram_base
+  - cert_path
+  - resume
+notes:
+  - This milestone supports execution discovery only.
+  - The current workflow does not expose a per-round output root or global checkpoint parameter.
+  - TensorFlow checkpoint averaging remains unsupported until a validated checkpoint contract exists.
+

@@ -1,0 +1,63 @@
+# Cannon-specific configuration. Checkpoint policy/bundle and external input
+# paths must pass the preflight checks before launching Flower.
+mode: deepvariant
+experiment_id: dv_1kgp_chr20_22_smoke
+rounds: 2
+input_root: /n/home12/hwang1/HDSCapstone_DeepVariant
+storage_root: /n/netscratch/sromerobrufau_lab/Lab/amanjon/dv_federated/experiments/dv_1kgp_chr20_22_smoke
+initial_bundle: /n/netscratch/sromerobrufau_lab/Lab/amanjon/dv_federated/experiments/dv_1kgp_chr20_22_smoke/round_zero_parameter_bundle
+tensor_policy: /n/home12/hwang1/HDSCapstone_DeepVariant/federated_variant_calling/configs/deepvariant_tensor_policy.json
+
+federation:
+  silos: [silo_AFR, silo_AMR, silo_EAS, silo_EUR, silo_SAS]
+
+silos: [silo_AFR, silo_AMR, silo_EAS, silo_EUR, silo_SAS]
+
+entrypoint: /n/home12/hwang1/HDSCapstone_DeepVariant/workflows/deepvariant_centralized/dv_federated_pipeline.nf
+nextflow_config: /n/home12/hwang1/HDSCapstone_DeepVariant/workflows/deepvariant_centralized/nextflow.federated.config
+nextflow_executable: /n/home12/hwang1/HDSCapstone_DeepVariant/workflows/deepvariant_centralized/bin/nextflow
+# Backend label only; the included Nextflow config selects the SLURM executor.
+profile: slurm
+timeout_seconds: 172800
+
+checkpoint_index: /n/home12/hwang1/HDSCapstone_DeepVariant/workflows/deepvariant_centralized/checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.index
+checkpoint_data: /n/home12/hwang1/HDSCapstone_DeepVariant/workflows/deepvariant_centralized/checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.data-00000-of-00001
+checkpoint_codec_script: /n/home12/hwang1/HDSCapstone_DeepVariant/workflows/deepvariant_centralized/src/deepvariant_checkpoint_bridge.py
+ref_path: /n/home12/hwang1/HDSCapstone_DeepVariant/workflows/deepvariant_centralized/refs/GRCh38_full.fa
+ref_fai_path: /n/home12/hwang1/HDSCapstone_DeepVariant/workflows/deepvariant_centralized/refs/GRCh38_full.fa.fai
+pb_ref_path: /n/home12/hwang1/HDSCapstone_DeepVariant/workflows/deepvariant_centralized/refs/GRCh38_pb.fa
+pb_ref_fai_path: /n/home12/hwang1/HDSCapstone_DeepVariant/workflows/deepvariant_centralized/refs/GRCh38_pb.fa.fai
+training_confident_bed: /n/home12/hwang1/HDSCapstone_DeepVariant/workflows/deepvariant_centralized/training_config/wgs_calling_regions.hg38.bed
+giab_truth_dir: /n/home12/hwang1/HDSCapstone_DeepVariant/workflows/deepvariant_centralized/giab_truth
+cram_base: https://1000genomes-dragen-v4-4-7.s3.amazonaws.com/data/individuals/hg38-alt_masked.cnv.graph.hla.methyl_cg.rna-11-r5.0-2
+giab_cram_base: https://1000genomes-dragen-v4-4-7.s3.amazonaws.com/giab/individuals/hg38-alt_masked.cnv.graph.hla.methyl_cg.rna-11-r5.0-2
+training_label_policy: cohort_vcf_pseudolabel
+
+training:
+  learning_rate: 0.0001
+  batch_size: 1024
+  label_policy: cohort_vcf_pseudolabel
+
+# Manifests are created by prepare_silo_training_manifest.py after the
+# family-safe assignments have been rebuilt with the confirmed role override.
+silo_sites:
+  - site_id: 0
+    silo_id: silo_AFR
+    training_manifest: /n/home12/hwang1/HDSCapstone_DeepVariant/federated_variant_calling/outputs/cannon_3202_silo_manifests/silo_AFR_train_validation.csv
+    output_root: /n/netscratch/sromerobrufau_lab/Lab/amanjon/dv_federated/experiments/dv_1kgp_chr20_22_smoke
+  - site_id: 1
+    silo_id: silo_AMR
+    training_manifest: /n/home12/hwang1/HDSCapstone_DeepVariant/federated_variant_calling/outputs/cannon_3202_silo_manifests/silo_AMR_train_validation.csv
+    output_root: /n/netscratch/sromerobrufau_lab/Lab/amanjon/dv_federated/experiments/dv_1kgp_chr20_22_smoke
+  - site_id: 2
+    silo_id: silo_EAS
+    training_manifest: /n/home12/hwang1/HDSCapstone_DeepVariant/federated_variant_calling/outputs/cannon_3202_silo_manifests/silo_EAS_train_validation.csv
+    output_root: /n/netscratch/sromerobrufau_lab/Lab/amanjon/dv_federated/experiments/dv_1kgp_chr20_22_smoke
+  - site_id: 3
+    silo_id: silo_EUR
+    training_manifest: /n/home12/hwang1/HDSCapstone_DeepVariant/federated_variant_calling/outputs/cannon_3202_silo_manifests/silo_EUR_train_validation.csv
+    output_root: /n/netscratch/sromerobrufau_lab/Lab/amanjon/dv_federated/experiments/dv_1kgp_chr20_22_smoke
+  - site_id: 4
+    silo_id: silo_SAS
+    training_manifest: /n/home12/hwang1/HDSCapstone_DeepVariant/federated_variant_calling/outputs/cannon_3202_silo_manifests/silo_SAS_train_validation.csv
+    output_root: /n/netscratch/sromerobrufau_lab/Lab/amanjon/dv_federated/experiments/dv_1kgp_chr20_22_smoke

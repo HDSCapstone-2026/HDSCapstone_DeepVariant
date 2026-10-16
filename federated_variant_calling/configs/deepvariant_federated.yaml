@@ -1,0 +1,61 @@
+# Deployment template for the Cannon five-silo DeepVariant Flower pilot.
+# Replace every /REPLACE/... path before launching either Flower process.
+mode: deepvariant
+experiment_id: dv_1kgp_chr20_22_smoke
+rounds: 2
+storage_root: /REPLACE/experiment/flower
+initial_bundle: /REPLACE/experiment/round_zero_parameter_bundle
+tensor_policy: /REPLACE/config/deepvariant_tensor_policy.json
+
+federation:
+  silos: [silo_AFR, silo_AMR, silo_EAS, silo_EUR, silo_SAS]
+
+# Exactly these five IDs are required before the server commits a round.
+silos: [silo_AFR, silo_AMR, silo_EAS, silo_EUR, silo_SAS]
+
+# ClientApp-local Nextflow launch contract. Nextflow submits the compute tasks.
+entrypoint: /REPLACE/HDSCapstone_DeepVariant/workflows/deepvariant_centralized/dv_federated_pipeline.nf
+nextflow_config: /REPLACE/HDSCapstone_DeepVariant/workflows/deepvariant_centralized/nextflow.federated.config
+nextflow_executable: nextflow
+# Client execution backend label. This is not passed as Nextflow's -profile;
+# nextflow.federated.config includes nextflow.config, which sets executor=slurm.
+profile: slurm
+timeout_seconds: 172800
+checkpoint_index: /REPLACE/HDSCapstone_DeepVariant/workflows/deepvariant_centralized/checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.index
+checkpoint_data: /REPLACE/HDSCapstone_DeepVariant/workflows/deepvariant_centralized/checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.data-00000-of-00001
+checkpoint_codec_script: /REPLACE/HDSCapstone_DeepVariant/workflows/deepvariant_centralized/src/deepvariant_checkpoint_bridge.py
+ref_path: /REPLACE/HDSCapstone_DeepVariant/workflows/deepvariant_centralized/refs/GRCh38_full.fa
+ref_fai_path: /REPLACE/HDSCapstone_DeepVariant/workflows/deepvariant_centralized/refs/GRCh38_full.fa.fai
+training_confident_bed: /REPLACE/HDSCapstone_DeepVariant/workflows/deepvariant_centralized/training_config/wgs_calling_regions.hg38.bed
+giab_truth_dir: /REPLACE/HDSCapstone_DeepVariant/workflows/deepvariant_centralized/giab_truth
+cram_base: https://1000genomes-dragen-v4-4-7.s3.amazonaws.com/data/individuals/hg38-alt_masked.cnv.graph.hla.methyl_cg.rna-11-r5.0-2
+giab_cram_base: https://1000genomes-dragen-v4-4-7.s3.amazonaws.com/giab/individuals/hg38-alt_masked.cnv.graph.hla.methyl_cg.rna-11-r5.0-2
+
+training:
+  learning_rate: 0.0001
+  batch_size: 1024
+
+# Site identity comes from Flower's local node_config site-id and resolves to
+# exactly one site here. Each manifest contains train and validation rows for
+# that silo; test rows must not be present in this training-only file.
+silo_sites:
+  - site_id: 0
+    silo_id: silo_AFR
+    training_manifest: /REPLACE/experiment/manifests/silo_AFR_train_validation.csv
+    output_root: /REPLACE/experiment/flower
+  - site_id: 1
+    silo_id: silo_AMR
+    training_manifest: /REPLACE/experiment/manifests/silo_AMR_train_validation.csv
+    output_root: /REPLACE/experiment/flower
+  - site_id: 2
+    silo_id: silo_EAS
+    training_manifest: /REPLACE/experiment/manifests/silo_EAS_train_validation.csv
+    output_root: /REPLACE/experiment/flower
+  - site_id: 3
+    silo_id: silo_EUR
+    training_manifest: /REPLACE/experiment/manifests/silo_EUR_train_validation.csv
+    output_root: /REPLACE/experiment/flower
+  - site_id: 4
+    silo_id: silo_SAS
+    training_manifest: /REPLACE/experiment/manifests/silo_SAS_train_validation.csv
+    output_root: /REPLACE/experiment/flower

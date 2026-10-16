@@ -1,0 +1,24 @@
+silos:
+  AFR:
+    site_id: 0
+    data_root: data/site_0
+    output_root: outputs/silos/AFR
+  AMR:
+    site_id: 1
+    data_root: data/site_1
+    output_root: outputs/silos/AMR
+  EAS:
+    site_id: 2
+    data_root: data/site_2
+    output_root: outputs/silos/EAS
+  EUR:
+    site_id: 3
+    data_root: data/site_3
+    output_root: outputs/silos/EUR
+  SAS:
+    site_id: 4
+    data_root: data/site_4
+    output_root: outputs/silos/SAS
+identity_policy: local_config_only
+raw_data_exchange: forbidden
+

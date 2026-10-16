@@ -63,7 +63,6 @@ See [WORKFLOW.md](./WORKFLOW.md) for inputs, outputs and the reasoning behind ea
 git clone https://github.com/HDSCapstone-2026/HDSCapstone_DeepVariant.git
 cd HDSCapstone_DeepVariant/workflows/deepvariant_centralized
 ```
-
 Fill in your scratch folder in **two** places before running anything:
 - `environment_setup.sh`: `SCRATCH_DIR=""` at the top
 - `nextflow.config`: `params.scratch = "/path/to/your/scratch/dv_central"` on line 1
@@ -73,7 +72,6 @@ bash -n environment_setup.sh && bash environment_setup.sh
 # WES only: the 1000 Genomes label VCFs (~20 GB, chr1–22 except chr20) as a batch job
 sbatch -p serial_requeue -t 12:00:00 --mem 4G --wrap "DOWNLOAD_1KG_LABELS=1 bash environment_setup.sh"
 ```
-
 `environment_setup.sh` is safe to rerun: it skips anything already present. It:
 - pulls the Singularity containers (samtools, bcftools, bedtools, GLnexus 1.4.3, DeepVariant GPU 1.10.0, Parabricks 4.7.1, Parabricks `deepvariant_train` 4.3.2, TensorRT 10.14);
 - creates the conda environments (`happy_eval` with hap.py 0.3.14, `dv_shuffle`, `dv_onnx`);
@@ -89,9 +87,6 @@ ln -s HG002_GRCh38_1_22_v4.2.1_benchmark_noinconsistent.bed giab_truth/HG002/HG0
 ```
 
 ## Running
-```bash
-sbatch dv_central_nextflow.sbatch
-```
 
 ```bash
 sbatch dv_central_nextflow.sbatch                                           # WGS
@@ -125,7 +120,6 @@ Use **GIAB IDs** (`HG001`, not `NA12878`) in both manifests. Only names matching
 
 ### Checkpoint --> Parabricks Engine
 Parabricks only loads TensorRT engines, so `src/export_savedmodel.py` rebuilds DeepVariant's InceptionV3, loads the checkpoint with `model.load_weights`, and saves a SavedModel. tf2onnx then renames the tensors to NVIDIA's names (`input_1`, `classification`) and fixes the batch at 128. `trtexec` (TensorRT 10.14, matching Parabricks 4.7.1) builds the engine on the same GPU type that calls with it (H200). See [WORKFLOW.md](./WORKFLOW.md) for why each of these is required.
-
 
 - Output: checkpoints under `<experiment_dir>/checkpoints/`, split into `pre_ema/` (raw checkpoint) and `ema/` (Exponential Moving Average weights — the one used for inference — plus a full exported `saved_model/` and its own `example_info.json`). The "current"/best checkpoint is recorded in `ema/checkpoint`'s `model_checkpoint_path` field — read this rather than sorting filenames.
 
@@ -224,3 +218,4 @@ The held-out test set is chr20 (`manifest.csv`), run only through the inference 
 - [1000 Genomes GRCh38 phased callset (20190312)](https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000_genomes_project/release/20190312_biallelic_SNV_and_INDEL/)
 - [1000 Genomes exome targets (GRCh38)](https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000_genomes_project/working/20190125_coords_exon_target/)
 - [Google GIAB sequencing data (WES BAMs)](https://console.cloud.google.com/storage/browser/brain-genomics-public/research/sequencing/grch38)
+

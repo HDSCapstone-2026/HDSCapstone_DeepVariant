@@ -1,17 +1,21 @@
 experiment:
   name: flower_smoke_test
+  experiment_id: flower_smoke_test
   seed: 42
 federation:
-  num_clients: 3
+  silos: [AFR, AMR, EAS, EUR, SAS]
+  num_clients: 5
   num_rounds: 3
+  rounds: 3
   fraction_fit: 1.0
   fraction_evaluate: 1.0
-  min_available_clients: 3
+  min_available_clients: 5
+  minimum_participants: 5
   strategy: fedavg
 training:
-  local_epochs: 2
-  batch_size: 32
-  learning_rate: 0.001
+  local_epochs: 1
+  batch_size: 16
+  learning_rate: 0.01
 data:
   mode: synthetic
   samples_per_site: 1000
