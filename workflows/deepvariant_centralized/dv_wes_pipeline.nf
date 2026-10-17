@@ -266,12 +266,14 @@ process ExportSavedModel {
 
     script:
     """
-    # Fine-tuned run: newest EMA checkpoint
+    # Fine-tuned run: BEST!! EMA checkpoint
     # Pre-trained: The single *.ckpt in the dir
 
-    if [ -f ${ckpt_dir}/ema/checkpoint ]; then
-        NAME=\$(grep '^model_checkpoint_path:' ${ckpt_dir}/ema/checkpoint | cut -d'"' -f2)
-        PREFIX=${ckpt_dir}/ema/\${NAME}
+    if ls ${ckpt_dir}/ema/checkpoint-*.index >/dev/null 2>&1; then
+        # best tune/f1_weighted: name is checkpoint-<step>-<metric>-1
+        PREFIX=\$(ls ${ckpt_dir}/ema/checkpoint-*.index | sed 's/\\.index\$//' \\
+                 | awk -F- '{print \$(NF-1) "\\t" \$0}' | sort -k1,1gr | head -1 | cut -f2)
+        echo "Exporting \$PREFIX" >&2
     elif [ -f ${ckpt_dir}/checkpoint ]; then
         NAME=\$(grep '^model_checkpoint_path:' ${ckpt_dir}/checkpoint | cut -d'"' -f2)
         PREFIX=${ckpt_dir}/\${NAME}
@@ -664,8 +666,9 @@ workflow {
     )
 
     grouped_examples = examples_out
+        .map { s, split, tf, info -> tuple('cohort', split, tf, info) } // pool all samples per split: one train set, one tune set
         .groupTuple(by: [0,1])      // group by (samp_id, split)
-        .map { s, split, tf_lists, info_list -> tuple(s, split, tf_lists.flatten(), info_list[0]) }
+        .map { s, split, tf_lists, info_list -> tuple(s, split, tf_lists.flatten().sort { it.name }, info_list[0]) }
 
     shuffled_out = ShuffleExamples(grouped_examples)
 
