@@ -18,7 +18,7 @@
 1. **The fine-tuned model has lower recall than stock on every test sample**
 
 *Figure 1*
-![./pilot_summary.png]
+![./pilot_summary.png](./pilot_summary.png)
 
 *Table 1: Stock v. Finetuned Recall*
 |               | SNP Recall  | INDEL Recall |
@@ -35,7 +35,7 @@
 2. **Training begins to drop from the first epoch**
 
 *Figure 2*
-![./tune_per_class_recall.png]
+![./tune_per_class_recall.png](./tune_per_class_recall.png)
 
 - The weighted F1 on validation data is highest at the first evaluation (0.981, step 128). 
 - Weighted F1 decreased to about 0.94 by step ~700 and plateaus.
