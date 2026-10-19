@@ -165,8 +165,16 @@ process ShuffleExamples {
     def nonempty = (tfrecords instanceof List ? tfrecords : [tfrecords]).findAll {it.size() > 1000}
     def input_list = nonempty.join(',')
     """
+    # Flower's Python environment is inherited by SLURM tasks. Keep its
+    # Python 3.10 search paths from contaminating Miniforge's base Python.
+    unset PYTHONHOME PYTHONPATH
     source /n/sw/Miniforge3-26.1.0-0/etc/profile.d/conda.sh
+    conda env list | awk '\$1 == "dv_shuffle" { found=1 } END { exit !found }' || {
+        echo "Required conda environment dv_shuffle is missing; create it before running ShuffleExamples." >&2
+        exit 1
+    }
     conda activate dv_shuffle
+    python3 -c 'import sys; assert sys.version_info[:2] == (3, 10), sys.version; print(sys.executable)'
 
     python3 ${projectDir}/src/shuffle_tfrecords_beam.py \\
         --input_pattern_list="${input_list}" \\
