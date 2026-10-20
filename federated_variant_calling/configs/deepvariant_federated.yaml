@@ -17,6 +17,9 @@ silos: [silo_AFR, silo_AMR, silo_EAS, silo_EUR, silo_SAS]
 entrypoint: /REPLACE/HDSCapstone_DeepVariant/workflows/deepvariant_centralized/dv_federated_pipeline.nf
 nextflow_config: /REPLACE/HDSCapstone_DeepVariant/workflows/deepvariant_centralized/nextflow.federated.config
 nextflow_executable: nextflow
+# Keep one resumable Nextflow task cache per silo across rounds/attempts. Bump
+# this version to force a fresh preparation cache after changing inputs in place.
+preparation_cache_version: v1
 # Client execution backend label. This is not passed as Nextflow's -profile;
 # nextflow.federated.config includes nextflow.config, which sets executor=slurm.
 profile: slurm

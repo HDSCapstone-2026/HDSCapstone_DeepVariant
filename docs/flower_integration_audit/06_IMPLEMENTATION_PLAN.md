@@ -50,6 +50,7 @@ Tasks:
 - exclude test-role samples before entering the training-mode example-generation branch; do not generate test examples as part of training or validation preparation;
 - make the checkpoint input explicit rather than fixed to `checkpoints/wgs_pretrained`;
 - scope `publishDir` and work directories by site and round;
+- keep a versioned Nextflow task cache per silo across rounds and attempts, use `-resume` so unchanged preparation tasks are reused, and retain attempt-scoped logs/checkpoints/results; serialize Nextflow runs that share a silo cache;
 - emit `status.json`, `metrics.json`, and a validated local checkpoint bundle;
 - preserve the centralized baseline invocation and outputs. Federated behavior must be opt-in through explicit parameters or a separate Nextflow profile; do not change the defaults used by the current centralized invocation, its pretrained checkpoint selection, or its publish/work paths;
 - keep federated round outputs under a separate experiment/site/round/attempt root so they cannot overwrite centralized outputs.
@@ -64,6 +65,7 @@ Acceptance criteria:
 - only train/validation rows from the 3,202 cohort enter training; test-role rows never enter training-mode example generation, shuffle, tuning, or training;
 - preflight confirms every required silo has nonempty train and validation examples, or stops before GPU work with a clear infeasibility report;
 - rerunning the same completed round with `-resume` does not corrupt outputs;
+- a later round reuses completed preparation tasks when their input and task hashes are unchanged, while changed/failed tasks rerun and model outputs remain attempt-scoped;
 - a failed task produces a clear terminal status and nonzero workflow result.
 
 Risk: running the full example-generation/shuffle graph for every federated round may dominate total runtime and storage.
@@ -182,7 +184,7 @@ Acceptance criteria:
 | Risk | Impact | Mitigation |
 |---|---|---|
 | TensorFlow/DeepVariant checkpoint state is not safely averageable | Invalid global model or silent degradation | Freeze variable contract; begin with restricted trainable variables; validate local reload and inference before Flower. |
-| Full Nextflow graph repeats expensive preprocessing every round | Federated training becomes impractically slow | Benchmark once; persist/reuse site-local examples where scientifically valid. |
+| Full Nextflow graph repeats expensive preprocessing every round | Federated training becomes impractically slow | Keep a versioned, silo-local Nextflow cache and use `-resume`; task hashes reuse unchanged preparation outputs, while changed inputs or scripts trigger recomputation. |
 | Cluster blocks client-to-SuperLink networking | Multi-process deployment cannot start | Use single-allocation simulation first; obtain approved controller/port design. |
 | Shared filesystem allows cross-silo reads | Privacy/data-isolation failure | Per-site roots, allowlists, permissions, container mount checks, and tests. |
 | SLURM timeout or preemption leaves partial checkpoints | Corrupted aggregation | Attempt-scoped directories, checksums, atomic publish, and no partial-update return. |

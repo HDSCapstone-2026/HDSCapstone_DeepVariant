@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -64,6 +65,9 @@ class NextflowRunner:
         if config_file:
             argv.extend(["-c", str(Path(config_file).resolve())])
         argv.extend(["-work-dir", str(Path(work_dir).resolve())])
+        log_path = request.params.get("nextflow_log_path")
+        if log_path:
+            argv.extend(["-log", str(Path(log_path).expanduser().resolve())])
         if request.params.get("resume", True):
             argv.append("-resume")
         for key, value in params.items():
@@ -94,16 +98,76 @@ class NextflowRunner:
         event_logger: EventLogger | None = None,
         expected_outputs: Sequence[str | Path] = (),
     ) -> WorkflowResult:
+        if not request.params.get("reuse_workdir_cache", False):
+            return self._run_once(
+                request,
+                command,
+                event_logger=event_logger,
+                expected_outputs=expected_outputs,
+            )
+
+        # Nextflow's resume database and task work directories are shared for
+        # this silo/cache version. Do not let two Flower attempts mutate the
+        # same cache concurrently.
+        work_dir = Path(command.work_dir)
+        work_dir.mkdir(parents=True, exist_ok=True)
+        lock_path = work_dir / ".federated-nextflow-cache.lock"
+        with lock_path.open("a+", encoding="utf-8") as lock_handle:
+            try:
+                fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise ContractError(
+                    f"another Nextflow attempt is using silo cache {work_dir}"
+                ) from exc
+            try:
+                return self._run_once(
+                    request,
+                    command,
+                    event_logger=event_logger,
+                    expected_outputs=expected_outputs,
+                )
+            finally:
+                fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
+
+    def _run_once(
+        self,
+        request: WorkflowRequest,
+        command: NextflowCommand,
+        *,
+        event_logger: EventLogger | None = None,
+        expected_outputs: Sequence[str | Path] = (),
+    ) -> WorkflowResult:
         work_dir = Path(command.work_dir)
         stdout_path, stderr_path = Path(command.stdout_path), Path(command.stderr_path)
         attempt_id = str(request.params.get("attempt_id", "attempt_001"))
-        command_record = work_dir / "command.json"
+        reuse_cache = bool(request.params.get("reuse_workdir_cache", False))
+        command_record = (
+            stdout_path.parent / "nextflow_command.json"
+            if reuse_cache
+            else work_dir / "command.json"
+        )
         if command_record.exists() and not request.params.get("resume_attempt", False):
-            raise ContractError(f"immutable workflow attempt already exists: {work_dir}")
+            location = command_record.parent if reuse_cache else work_dir
+            raise ContractError(f"immutable workflow attempt already exists: {location}")
         work_dir.mkdir(parents=True, exist_ok=True)
         stdout_path.parent.mkdir(parents=True, exist_ok=True)
         stderr_path.parent.mkdir(parents=True, exist_ok=True)
-        command_record.write_text(json.dumps({"argv": list(command.argv), "attempt_id": attempt_id}, indent=2) + "\n")
+        command_record.write_text(
+            json.dumps(
+                {
+                    "argv": list(command.argv),
+                    "attempt_id": attempt_id,
+                    "work_dir": str(work_dir),
+                    "resume": bool(request.params.get("resume", True)),
+                    "reuse_workdir_cache": reuse_cache,
+                    "preparation_cache_version": request.params.get(
+                        "preparation_cache_version"
+                    ),
+                },
+                indent=2,
+            )
+            + "\n"
+        )
         if request.dry_run:
             if event_logger:
                 event_logger.emit("workflow_submitted", silo_id=request.silo_id, round_id=request.round_id,
@@ -112,7 +176,7 @@ class NextflowRunner:
             return WorkflowResult(
                 run_id=request.run_id, pipeline=request.pipeline, silo_id=request.silo_id,
                 round_id=request.round_id, status="completed",
-                output_paths={"command": str(work_dir / "command.json")},
+                output_paths={"command": str(command_record)},
                 metrics={"dry_run": 1.0},
             )
 

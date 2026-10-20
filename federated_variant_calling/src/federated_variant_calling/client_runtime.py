@@ -22,6 +22,7 @@ from .deepvariant_checkpoint import (
     write_parameter_bundle,
 )
 from .monitoring.events import utc_now
+from .nextflow_cache import persistent_nextflow_work_dir
 from .runners.nextflow import NextflowRunner
 from .schemas import ContractError, WorkflowRequest
 
@@ -107,7 +108,12 @@ class ConfiguredNextflowDeepVariantRuntime(DeepVariantRoundRuntime):
         nf_config_path = request_config.get("nextflow_config", "")
         if nf_config_path:
             nf_config["_config_file"] = nf_config_path
-        work_dir = attempt_root / "nextflow_work"
+        cache_version = str(request_config.get("preparation_cache_version", "v1"))
+        work_dir = persistent_nextflow_work_dir(
+            output_root,
+            data.silo_id,
+            cache_version=cache_version,
+        )
         stdout_path = attempt_root / "nextflow.stdout.log"
         stderr_path = attempt_root / "nextflow.stderr.log"
         expected_bundle = attempt_root / "update_bundle"
@@ -121,7 +127,13 @@ class ConfiguredNextflowDeepVariantRuntime(DeepVariantRoundRuntime):
             reference_path=data.reference_path,
             output_root=str(output_root),
             initial_checkpoint_path=request_config["checkpoint_index"],
-            params={"attempt_id": data.attempt_id, "resume": False},
+            params={
+                "attempt_id": data.attempt_id,
+                "resume": True,
+                "reuse_workdir_cache": True,
+                "preparation_cache_version": cache_version,
+                "nextflow_log_path": str(attempt_root / "nextflow.internal.log"),
+            },
             input_root=request_config.get("input_root"),
             output_allowlist_root=str(output_root),
             profile=str(request_config.get("profile", "slurm")),
