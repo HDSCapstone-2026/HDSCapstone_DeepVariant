@@ -60,6 +60,7 @@ process ExtractCohortTruth {
     def chrom = region.split(':')[0]
     def cohort_url = "https://1000genomes-dragen-v4-4-7.s3.amazonaws.com/data/cohorts/gvcf-genotyper-dragen-4.4.7/hg38/3202-samples-cohort/biallelic-vcf/3202_samples_cohort_gg_${chrom}.biallelic.vcf.gz"
     """
+    set -o pipefail
     bcftools view -r ${region} -s ${samp_id} --trim-alt-alleles -Ou "${cohort_url}" \\
         | bcftools norm -m +any -Ou \\
         | bcftools annotate -x INFO -Oz -o ${samp_id}_${region.replace(':','_')}_1000G_truth.vcf.gz
@@ -69,6 +70,8 @@ process ExtractCohortTruth {
 
 process ExtractTruth {
     tag { "${samp_id}_${region}" }
+    errorStrategy 'retry'
+    maxRetries 2
     
     input:
     tuple val(samp_id), val(region), val(label_policy)
@@ -89,6 +92,7 @@ process ExtractTruth {
     if (label_policy == 'giab_for_available' && samp_id ==~ /HG00[1-7]/) {
         def tdir = "${params.giab_truth_dir}/${samp_id}"
         """
+        set -o pipefail
         bcftools view -r ${region} ${tdir}/${samp_id}_GRCh38_1_22_v4.2.1_benchmark.vcf.gz -Oz -o ${rt}_truth.vcf.gz
         bcftools index -t ${rt}_truth.vcf.gz
         awk -v c="${chrom}" '\$1 == c' ${training_confident_bed} > ${rt}_confident.bed   # callable regions for training, as for 1000G samples
@@ -96,6 +100,7 @@ process ExtractTruth {
     } else {
         def cohort_url = "https://1000genomes-dragen-v4-4-7.s3.amazonaws.com/data/cohorts/gvcf-genotyper-dragen-4.4.7/hg38/3202-samples-cohort/biallelic-vcf/3202_samples_cohort_gg_${chrom}.biallelic.vcf.gz"
         """
+        set -o pipefail
         bcftools view -r ${region} -s ${samp_id} --trim-alt-alleles -Ou "${cohort_url}" \\
             | bcftools view -i 'GT="alt"' -Ou \\
             | bcftools norm -m +any -Ou \\
