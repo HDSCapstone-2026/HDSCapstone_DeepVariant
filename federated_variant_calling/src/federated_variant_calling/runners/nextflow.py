@@ -65,9 +65,6 @@ class NextflowRunner:
         if config_file:
             argv.extend(["-c", str(Path(config_file).resolve())])
         argv.extend(["-work-dir", str(Path(work_dir).resolve())])
-        log_path = request.params.get("nextflow_log_path")
-        if log_path:
-            argv.extend(["-log", str(Path(log_path).expanduser().resolve())])
         if request.params.get("resume", True):
             argv.append("-resume")
         for key, value in params.items():

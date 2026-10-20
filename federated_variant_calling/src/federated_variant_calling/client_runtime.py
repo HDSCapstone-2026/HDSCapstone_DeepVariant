@@ -132,7 +132,6 @@ class ConfiguredNextflowDeepVariantRuntime(DeepVariantRoundRuntime):
                 "resume": True,
                 "reuse_workdir_cache": True,
                 "preparation_cache_version": cache_version,
-                "nextflow_log_path": str(attempt_root / "nextflow.internal.log"),
             },
             input_root=request_config.get("input_root"),
             output_allowlist_root=str(output_root),
