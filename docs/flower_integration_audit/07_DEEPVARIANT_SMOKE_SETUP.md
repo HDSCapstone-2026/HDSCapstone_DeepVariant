@@ -201,3 +201,14 @@ before the five-silo Flower round.
 These are required inputs for a scientifically valid round-zero bundle. The
 source code now validates them and rejects absent names, shape/dtype changes,
 non-floating shared tensors, stale parent IDs, and incomplete client rounds.
+
+## Four-silo FedAvg smoke
+
+The normal DeepVariant server path requires all five configured silos. For a
+bounded adapter/FedAvg smoke only, `pyproject.toml` exposes the separate
+`four-site-smoke` local federation (four Flower supernodes). The server accepts
+four silos only when the temporary deployment YAML explicitly sets
+`allow_reduced_federation_smoke: true` and lists exactly four unique silo IDs.
+Keep its `storage_root` separate from the five-silo experiment so a four-site
+aggregate cannot be mistaken for a committed pilot round. The default
+`local-simulation` and five-silo server requirement remain unchanged.

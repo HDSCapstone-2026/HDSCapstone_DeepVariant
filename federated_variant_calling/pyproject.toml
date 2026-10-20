@@ -38,3 +38,9 @@ num-server-rounds = 3
 
 [tool.flwr.federations.local-simulation]
 options.num-supernodes = 5
+
+# Explicitly separate a four-site data-path/FedAvg smoke from the five-silo
+# pilot federation. The DeepVariant server also requires the matching
+# allow_reduced_federation_smoke=true config flag before accepting four silos.
+[tool.flwr.federations.four-site-smoke]
+options.num-supernodes = 4

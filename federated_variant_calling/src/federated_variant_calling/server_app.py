@@ -218,7 +218,7 @@ try:  # pragma: no cover - exercised only with a compatible Flower install
             return result
 
     class DeepVariantStrictFedAvg(FedAvg):
-        """All-five FedAvg with named-checkpoint commits and lineage checks."""
+        """All-configured-silo FedAvg with checkpoint and lineage checks."""
 
         def __init__(self, *, tensor_names, architecture_hash, expected_silos,
                      expected_schema, output_root, round_offset, parent_checkpoint_id, event_logger, run_id, **kwargs):
@@ -267,7 +267,7 @@ try:  # pragma: no cover - exercised only with a compatible Flower install
                 seen.add(silo_id)
                 example_counts[silo_id] = count
             if seen != set(self.expected_silos):
-                raise RuntimeError("DeepVariant round did not receive exactly the configured five silos")
+                raise RuntimeError("DeepVariant round did not receive exactly the configured silos")
 
             result = super().aggregate_train(server_round, replies)
             if result is None or result[0] is None:
@@ -365,8 +365,17 @@ try:  # pragma: no cover - exercised only with a compatible Flower install
                 round_offset = int(latest_metadata["round_id"])
             logger = EventLogger(output_root / "server" / "rounds.jsonl", experiment_id, experiment_id)
             silos = list(run_config.get("silos", []))
-            if len(silos) != 5 or len(set(silos)) != 5:
+            reduced_smoke = run_config.get("allow_reduced_federation_smoke", False)
+            if isinstance(reduced_smoke, str):
+                reduced_smoke = reduced_smoke.strip().lower() == "true"
+            required_silo_count = 4 if reduced_smoke else 5
+            if len(silos) != required_silo_count or len(set(silos)) != required_silo_count:
+                if reduced_smoke:
+                    raise ValueError(
+                        "reduced-federation smoke mode requires exactly four unique configured silo IDs"
+                    )
                 raise ValueError("DeepVariant E2E pilot requires five unique configured silo IDs")
+            minimum_nodes = len(silos) if reduced_smoke else 5
             strategy = DeepVariantStrictFedAvg(
                 tensor_names=tensor_names,
                 architecture_hash=policy["architecture_hash"],
@@ -381,9 +390,9 @@ try:  # pragma: no cover - exercised only with a compatible Flower install
                 run_id=experiment_id,
                 fraction_train=1.0,
                 fraction_evaluate=0.0,
-                min_train_nodes=5,
+                min_train_nodes=minimum_nodes,
                 min_evaluate_nodes=0,
-                min_available_nodes=5,
+                min_available_nodes=minimum_nodes,
             )
             return strategy.start(
                 grid=grid,
