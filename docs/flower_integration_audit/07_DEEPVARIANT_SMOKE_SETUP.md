@@ -215,16 +215,26 @@ aggregate cannot be mistaken for a committed pilot round. The default
 
 For recovery after a client produced a complete local update but Flower did
 not receive its reply, a temporary smoke YAML can explicitly replay that
-client's prior attempt instead of training it again:
+clients' prior attempts instead of training them again. Set
+`flower_reply_timeout_seconds: null` for this recovery smoke: Flower waits
+until replies arrive from all selected clients, with no reply-wait deadline.
+The default remains 3600 seconds when the setting is omitted. This is
+independent of the per-client Nextflow `timeout_seconds`.
 
 ```yaml
+flower_reply_timeout_seconds: null
 reuse_completed_update_attempts:
+  silo_AFR: attempt_53cc22f40ca1
+  silo_AMR: attempt_36685b0a10a0
   silo_EUR: attempt_19144f921d64
+  silo_SAS: attempt_1f7cb047e6f9
 ```
 
 The runtime validates the attempt's round, silo, parent checkpoint, tensor
 schema, payload checksum, training-example count, and the exact parent tensors
-before returning it as that client's Flower update. The option defaults to an
-empty mapping and is intended only when the retry uses the same round inputs
-and training configuration. Other silos continue through the normal
-Nextflow-resume path.
+before returning it as that client's Flower update. Replace these attempt IDs
+with the completed attempts for the run being recovered. The replay option
+defaults to an empty mapping and is intended only when the retry uses the same
+round inputs and training configuration. Keep each silo's `output_root`
+pointing to the experiment root containing its attempt directory; the new
+four-silo aggregation run should use a separate `storage_root`.

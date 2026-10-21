@@ -394,10 +394,19 @@ try:  # pragma: no cover - exercised only with a compatible Flower install
                 min_evaluate_nodes=0,
                 min_available_nodes=minimum_nodes,
             )
+            # Keep Flower's reply-wait timeout separate from the client-side
+            # Nextflow timeout. A deployment can set this to null for a
+            # recovery smoke that must wait for every selected silo reply.
+            reply_timeout = run_config.get("flower_reply_timeout_seconds", 3600)
+            if reply_timeout is not None:
+                reply_timeout = float(reply_timeout)
+                if reply_timeout <= 0:
+                    raise ValueError("flower_reply_timeout_seconds must be positive or null")
             return strategy.start(
                 grid=grid,
                 initial_arrays=ArrayRecord(starting_arrays),
                 num_rounds=int(run_config.get("num-server-rounds", run_config.get("rounds", 1))),
+                timeout=reply_timeout,
                 train_config=ConfigRecord({
                     "mode": "deepvariant",
                     "round-offset": round_offset,
