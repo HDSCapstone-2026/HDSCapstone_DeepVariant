@@ -1,0 +1,556 @@
+%PDF-1.4
+%ASCII
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [6 0 R 8 0 R 10 0 R] /Count 3 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 7 0 R >>
+endobj
+7 0 obj
+<< /Length 5472 >>
+stream
+0.000 0.480 0.500 rg
+BT /F2 8.5 Tf 42.00 729.50 Td (END-TO-END CHECK  /  STATUS REPORT) Tj ET
+0.070 0.130 0.230 rg
+BT /F2 27.0 Tf 42.00 690.00 Td (Four-silo Flower) Tj ET
+0.070 0.130 0.230 rg
+BT /F2 22.0 Tf 42.00 663.00 Td (DeepVariant aggregation smoke) Tj ET
+0.360 0.410 0.470 rg
+BT /F1 10.0 Tf 42.00 639.00 Td (Cannon run summary | One federated round using one shared chr22 interval and completed local) Tj ET
+0.360 0.410 0.470 rg
+BT /F1 10.0 Tf 42.00 625.00 Td (update artifacts.) Tj ET
+0.910 0.960 0.920 rg
+0.700 0.840 0.750 RG
+0.70 w 42.00 536.00 528.00 72.00 re B
+0.120 0.420 0.310 rg
+BT /F2 12.0 Tf 58.00 584.00 Td (ROUND 1 SUCCESSFULLY COMMITTED) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 9.5 Tf 58.00 564.50 Td (Flower received 4 client updates with 0 failures; the aggregate manifest records all four silos.) Tj ET
+0.360 0.410 0.470 rg
+BT /F1 9.2 Tf 58.00 547.80 Td (SLURM job 54386115 completed with exit code 0.) Tj ET
+0.960 0.970 0.980 rg
+0.930 0.960 0.970 RG
+0.70 w 42.00 449.00 123.00 70.00 re B
+0.120 0.270 0.430 rg
+BT /F2 17.0 Tf 53.00 489.00 Td (4 / 4) Tj ET
+0.360 0.410 0.470 rg
+BT /F1 8.5 Tf 53.00 467.50 Td (silos replied) Tj ET
+0.960 0.970 0.980 rg
+0.930 0.960 0.970 RG
+0.70 w 177.00 449.00 123.00 70.00 re B
+0.120 0.270 0.430 rg
+BT /F2 17.0 Tf 188.00 489.00 Td (8) Tj ET
+0.360 0.410 0.470 rg
+BT /F1 8.5 Tf 188.00 467.50 Td (sample rows) Tj ET
+0.960 0.970 0.980 rg
+0.930 0.960 0.970 RG
+0.70 w 312.00 449.00 123.00 70.00 re B
+0.120 0.270 0.430 rg
+BT /F2 17.0 Tf 323.00 489.00 Td (12,101) Tj ET
+0.360 0.410 0.470 rg
+BT /F1 8.5 Tf 323.00 467.50 Td (training examples) Tj ET
+0.960 0.970 0.980 rg
+0.930 0.960 0.970 RG
+0.70 w 447.00 449.00 123.00 70.00 re B
+0.120 0.270 0.430 rg
+BT /F2 14.0 Tf 458.00 492.00 Td (45.73 sec) Tj ET
+0.360 0.410 0.470 rg
+BT /F1 8.5 Tf 458.00 467.50 Td (strategy runtime) Tj ET
+0.070 0.130 0.230 rg
+BT /F2 14.0 Tf 42.00 413.00 Td (Executive summary) Tj ET
+0.930 0.960 0.970 RG
+0.70 w 42.00 406.00 m 570.00 406.00 l S
+0.100 0.130 0.170 rg
+BT /F1 9.4 Tf 42.00 391.60 Td (The reduced test verified that the Flower ServerApp can select four DeepVariant clients,) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 9.4 Tf 42.00 378.60 Td (receive their local updates, run strict FedAvg, and commit a new global checkpoint bundle. The) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 9.4 Tf 42.00 365.60 Td (committed round is global_round_0001, with global_round_0000 as its parent. The aggregate) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 9.4 Tf 42.00 352.60 Td (includes silo_AFR, silo_AMR, silo_EUR, and silo_SAS.) Tj ET
+0.070 0.130 0.230 rg
+BT /F2 14.0 Tf 42.00 330.00 Td (Evidence snapshot) Tj ET
+0.930 0.960 0.970 RG
+0.70 w 42.00 323.00 m 570.00 323.00 l S
+0.070 0.130 0.230 rg
+42.00 293.00 528.00 24.00 re f
+1.000 1.000 1.000 rg
+BT /F2 8.2 Tf 48.00 301.80 Td (Check) Tj ET
+1.000 1.000 1.000 rg
+BT /F2 8.2 Tf 203.00 301.80 Td (Result) Tj ET
+1.000 1.000 1.000 rg
+BT /F2 8.2 Tf 318.00 301.80 Td (Evidence) Tj ET
+1.000 1.000 1.000 rg
+0.930 0.960 0.970 RG
+0.70 w 42.00 270.00 528.00 23.00 re B
+0.100 0.130 0.170 rg
+BT /F1 8.1 Tf 48.00 278.90 Td (Flower replies) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.1 Tf 203.00 278.90 Td (4 received; 0 failed) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.1 Tf 318.00 278.90 Td (Server log: aggregate_train received all four results.) Tj ET
+0.960 0.970 0.980 rg
+0.930 0.960 0.970 RG
+0.70 w 42.00 247.00 528.00 23.00 re B
+0.100 0.130 0.170 rg
+BT /F1 8.1 Tf 48.00 255.90 Td (Round bundle) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.1 Tf 203.00 255.90 Td (Committed) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.1 Tf 318.00 255.90 Td (Manifest: round_id 1; parent global_round_0000.) Tj ET
+1.000 1.000 1.000 rg
+0.930 0.960 0.970 RG
+0.70 w 42.00 214.80 528.00 32.20 re B
+0.100 0.130 0.170 rg
+BT /F1 8.1 Tf 48.00 232.90 Td (Participation) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.1 Tf 203.00 232.90 Td (AFR, AMR, EUR, SAS) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.1 Tf 318.00 232.90 Td (Manifest participant_ids lists all configured smoke) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.1 Tf 318.00 222.80 Td (silos.) Tj ET
+0.960 0.970 0.980 rg
+0.930 0.960 0.970 RG
+0.70 w 42.00 191.80 528.00 23.00 re B
+0.100 0.130 0.170 rg
+BT /F1 8.1 Tf 48.00 200.70 Td (FedAvg weight) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.1 Tf 203.00 200.70 Td (12,101 examples) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.1 Tf 318.00 200.70 Td (Per-silo example counts sum to 12,101.) Tj ET
+1.000 0.960 0.870 rg
+42.00 53.00 528.00 43.00 re f
+0.570 0.350 0.070 rg
+BT /F2 8.0 Tf 54.00 80.00 Td (SCOPE) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.5 Tf 105.00 81.50 Td (This verifies one reduced aggregation round, not a full five-silo run or model) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.5 Tf 105.00 71.00 Td (accuracy. Inference and benchmark evaluation remain to be done.) Tj ET
+0.000 0.480 0.500 rg
+BT /F2 7.4 Tf 42.00 764.60 Td (HDSCAPSTONE  /  FEDERATED DEEPVARIANT) Tj ET
+0.930 0.960 0.970 RG
+0.70 w 42.00 758.00 m 570.00 758.00 l S
+0.930 0.960 0.970 RG
+0.70 w 42.00 36.00 m 570.00 36.00 l S
+0.360 0.410 0.470 rg
+BT /F1 7.5 Tf 42.00 19.50 Td (Cannon E2E smoke report  |  21 October 2026) Tj ET
+0.360 0.410 0.470 rg
+BT /F2 7.5 Tf 526.00 19.50 Td (1 / 3) Tj ET
+0.000 0.480 0.500 rg
+BT /F2 7.4 Tf 42.00 764.60 Td (HDSCAPSTONE  /  FEDERATED DEEPVARIANT) Tj ET
+0.930 0.960 0.970 RG
+0.70 w 42.00 758.00 m 570.00 758.00 l S
+0.930 0.960 0.970 RG
+0.70 w 42.00 36.00 m 570.00 36.00 l S
+0.360 0.410 0.470 rg
+BT /F1 7.5 Tf 42.00 19.50 Td (Cannon E2E smoke report  |  21 October 2026) Tj ET
+0.360 0.410 0.470 rg
+BT /F2 7.5 Tf 526.00 19.50 Td (1 / 3) Tj ET
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 9 0 R >>
+endobj
+9 0 obj
+<< /Length 7083 >>
+stream
+0.000 0.480 0.500 rg
+BT /F2 8.2 Tf 42.00 734.80 Td (01  /  DATA AND TRAINING DESIGN) Tj ET
+0.070 0.130 0.230 rg
+BT /F2 16.0 Tf 42.00 706.00 Td (Cohort, silos, and sampling) Tj ET
+0.930 0.960 0.970 RG
+0.70 w 42.00 699.00 m 570.00 699.00 l S
+0.100 0.130 0.170 rg
+BT /F1 9.1 Tf 42.00 679.90 Td (The full pilot design starts from a curated 3,202-sample 1000 Genomes cohort. It defines) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 9.1 Tf 42.00 667.70 Td (five logical silos by superpopulation. The source document gives the following approximate) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 9.1 Tf 42.00 655.50 Td (population sizes before deterministic cross-population mixing; these are sanity-check) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 9.1 Tf 42.00 643.30 Td (expectations, not exact final silo membership.) Tj ET
+0.070 0.130 0.230 rg
+42.00 607.00 528.00 24.00 re f
+1.000 1.000 1.000 rg
+BT /F2 8.2 Tf 48.00 615.80 Td (Logical silo) Tj ET
+1.000 1.000 1.000 rg
+BT /F2 8.2 Tf 228.00 615.80 Td (Primary ancestry) Tj ET
+1.000 1.000 1.000 rg
+BT /F2 8.2 Tf 368.00 615.80 Td (Source cohort size) Tj ET
+1.000 1.000 1.000 rg
+0.930 0.960 0.970 RG
+0.70 w 42.00 584.00 528.00 23.00 re B
+0.100 0.130 0.170 rg
+BT /F1 8.5 Tf 48.00 592.50 Td (silo_AFR) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.5 Tf 228.00 592.50 Td (AFR) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.5 Tf 368.00 592.50 Td (about 893) Tj ET
+0.960 0.970 0.980 rg
+0.930 0.960 0.970 RG
+0.70 w 42.00 561.00 528.00 23.00 re B
+0.100 0.130 0.170 rg
+BT /F1 8.5 Tf 48.00 569.50 Td (silo_AMR) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.5 Tf 228.00 569.50 Td (AMR) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.5 Tf 368.00 569.50 Td (about 490) Tj ET
+1.000 1.000 1.000 rg
+0.930 0.960 0.970 RG
+0.70 w 42.00 538.00 528.00 23.00 re B
+0.100 0.130 0.170 rg
+BT /F1 8.5 Tf 48.00 546.50 Td (silo_EAS) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.5 Tf 228.00 546.50 Td (EAS) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.5 Tf 368.00 546.50 Td (about 601) Tj ET
+0.960 0.970 0.980 rg
+0.930 0.960 0.970 RG
+0.70 w 42.00 515.00 528.00 23.00 re B
+0.100 0.130 0.170 rg
+BT /F1 8.5 Tf 48.00 523.50 Td (silo_EUR) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.5 Tf 228.00 523.50 Td (EUR) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.5 Tf 368.00 523.50 Td (about 633) Tj ET
+1.000 1.000 1.000 rg
+0.930 0.960 0.970 RG
+0.70 w 42.00 492.00 528.00 23.00 re B
+0.100 0.130 0.170 rg
+BT /F1 8.5 Tf 48.00 500.50 Td (silo_SAS) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.5 Tf 228.00 500.50 Td (SAS) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.5 Tf 368.00 500.50 Td (about 585) Tj ET
+0.960 0.970 0.980 rg
+0.930 0.960 0.970 RG
+0.70 w 42.00 469.00 528.00 23.00 re B
+0.100 0.130 0.170 rg
+BT /F1 8.5 Tf 48.00 477.50 Td (Total) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.5 Tf 228.00 477.50 Td () Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.5 Tf 368.00 477.50 Td (about 3,202) Tj ET
+0.360 0.410 0.470 rg
+BT /F1 8.5 Tf 42.00 453.50 Td (Exact post-mixing membership and train/validation counts are stored in the Cannon-generated) Tj ET
+0.360 0.410 0.470 rg
+BT /F1 8.5 Tf 42.00 442.30 Td (assignment and manifest files. Those generated files were not available in this local) Tj ET
+0.360 0.410 0.470 rg
+BT /F1 8.5 Tf 42.00 431.10 Td (checkout, so this report does not present guessed full-run silo counts.) Tj ET
+0.070 0.130 0.230 rg
+BT /F2 14.0 Tf 42.00 406.00 Td (How assignments and splits are made) Tj ET
+0.930 0.960 0.970 RG
+0.70 w 42.00 399.00 m 570.00 399.00 l S
+0.000 0.480 0.500 rg
+49.00 385.00 3.0 3.0 re f
+0.100 0.130 0.170 rg
+BT /F1 8.6 Tf 59.00 382.40 Td (Assignment unit: connected family groups, parent-child links, and qualifying relatedness) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.6 Tf 59.00 371.10 Td (groups stay together; group members are not split across silos or train/validation/test.) Tj ET
+0.000 0.480 0.500 rg
+49.00 359.40 3.0 3.0 re f
+0.100 0.130 0.170 rg
+BT /F1 8.6 Tf 59.00 356.80 Td (Population enrichment: 80% of groups remain in the primary ancestry silo; 20% are) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.6 Tf 59.00 345.50 Td (deterministically mixed across the other four silos. Group sizes mean observed) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.6 Tf 59.00 334.20 Td (percentages need not be exactly 80/20.) Tj ET
+0.000 0.480 0.500 rg
+49.00 322.50 3.0 3.0 re f
+0.100 0.130 0.170 rg
+BT /F1 8.6 Tf 59.00 319.90 Td (Split: a recorded SHA-256 seed \(20261007\) assigns groups to target fractions of 70%) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.6 Tf 59.00 308.60 Td (train, 10% validation, and 20% held-out test. Test rows are excluded from Flower training) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.6 Tf 59.00 297.30 Td (inputs.) Tj ET
+0.000 0.480 0.500 rg
+49.00 285.60 3.0 3.0 re f
+0.100 0.130 0.170 rg
+BT /F1 8.6 Tf 59.00 283.00 Td (Scale: the full train/validation manifests contained 2,561 unique samples overall. Each) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.6 Tf 59.00 271.70 Td (was expanded across three regions, producing 7,683 sample-region preparation rows.) Tj ET
+0.070 0.130 0.230 rg
+BT /F2 14.0 Tf 42.00 250.00 Td (How training labels are generated) Tj ET
+0.930 0.960 0.970 RG
+0.70 w 42.00 243.00 m 570.00 243.00 l S
+0.100 0.130 0.170 rg
+BT /F1 8.7 Tf 42.00 227.30 Td (For 1000 Genomes samples, ExtractTruth queries the sample and region from the DRAGEN 4.4.7) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.7 Tf 42.00 216.00 Td (cohort VCF on S3, keeps alternate-genotype records \(GT="alt"\), normalizes multiallelic) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.7 Tf 42.00 204.70 Td (sites, removes INFO fields, indexes the VCF, and subsets the confident-region BED to the) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.7 Tf 42.00 193.40 Td (target contig. Parabricks make_examples then combines the BAM, reference, truth VCF, and) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.7 Tf 42.00 182.10 Td (confident BED into labeled TFRecord examples; examples are shuffled by silo and split) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.7 Tf 42.00 170.80 Td (before local training.) Tj ET
+1.000 0.960 0.870 rg
+42.00 118.00 528.00 42.00 re f
+0.570 0.350 0.070 rg
+BT /F2 7.8 Tf 54.00 145.20 Td (LABEL CAVEAT) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.2 Tf 130.00 145.80 Td (These DRAGEN cohort calls are training pseudo-labels, not an independent) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.2 Tf 130.00 135.60 Td (benchmark truth set. A performance claim needs held-out truth and a) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.2 Tf 130.00 125.40 Td (separate inference plus hap.py evaluation.) Tj ET
+0.000 0.480 0.500 rg
+BT /F2 7.4 Tf 42.00 764.60 Td (HDSCAPSTONE  /  FEDERATED DEEPVARIANT) Tj ET
+0.930 0.960 0.970 RG
+0.70 w 42.00 758.00 m 570.00 758.00 l S
+0.930 0.960 0.970 RG
+0.70 w 42.00 36.00 m 570.00 36.00 l S
+0.360 0.410 0.470 rg
+BT /F1 7.5 Tf 42.00 19.50 Td (Cannon E2E smoke report  |  21 October 2026) Tj ET
+0.360 0.410 0.470 rg
+BT /F2 7.5 Tf 526.00 19.50 Td (2 / 3) Tj ET
+0.000 0.480 0.500 rg
+BT /F2 7.4 Tf 42.00 764.60 Td (HDSCAPSTONE  /  FEDERATED DEEPVARIANT) Tj ET
+0.930 0.960 0.970 RG
+0.70 w 42.00 758.00 m 570.00 758.00 l S
+0.930 0.960 0.970 RG
+0.70 w 42.00 36.00 m 570.00 36.00 l S
+0.360 0.410 0.470 rg
+BT /F1 7.5 Tf 42.00 19.50 Td (Cannon E2E smoke report  |  21 October 2026) Tj ET
+0.360 0.410 0.470 rg
+BT /F2 7.5 Tf 526.00 19.50 Td (2 / 3) Tj ET
+endstream
+endobj
+10 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 11 0 R >>
+endobj
+11 0 obj
+<< /Length 8302 >>
+stream
+0.000 0.480 0.500 rg
+BT /F2 8.2 Tf 42.00 734.80 Td (02  /  REDUCED TEST AND ORCHESTRATOR) Tj ET
+0.070 0.130 0.230 rg
+BT /F2 16.0 Tf 42.00 706.00 Td (What changed for the four-silo smoke) Tj ET
+0.930 0.960 0.970 RG
+0.70 w 42.00 699.00 m 570.00 699.00 l S
+0.100 0.130 0.170 rg
+BT /F1 9.1 Tf 42.00 679.90 Td (This was deliberately reduced to exercise client orchestration and aggregation quickly while) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 9.1 Tf 42.00 667.70 Td (retaining the real DeepVariant update bundles.) Tj ET
+0.070 0.130 0.230 rg
+42.00 622.00 528.00 24.00 re f
+1.000 1.000 1.000 rg
+BT /F2 8.2 Tf 47.00 630.80 Td (Silo) Tj ET
+1.000 1.000 1.000 rg
+BT /F2 8.2 Tf 130.00 630.80 Td (Train sample) Tj ET
+1.000 1.000 1.000 rg
+BT /F2 8.2 Tf 246.00 630.80 Td (Validation / tune) Tj ET
+1.000 1.000 1.000 rg
+BT /F2 8.2 Tf 362.00 630.80 Td (Samples) Tj ET
+1.000 1.000 1.000 rg
+BT /F2 8.2 Tf 436.00 630.80 Td (Train examples) Tj ET
+1.000 1.000 1.000 rg
+0.930 0.960 0.970 RG
+0.70 w 42.00 599.00 528.00 23.00 re B
+0.100 0.130 0.170 rg
+BT /F1 7.9 Tf 47.00 609.10 Td (AFR) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 7.9 Tf 130.00 609.10 Td (HG04225) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 7.9 Tf 246.00 609.10 Td (NA19819) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 7.9 Tf 362.00 609.10 Td (2) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 7.9 Tf 436.00 609.10 Td (2,940) Tj ET
+0.960 0.970 0.980 rg
+0.930 0.960 0.970 RG
+0.70 w 42.00 576.00 528.00 23.00 re B
+0.100 0.130 0.170 rg
+BT /F1 7.9 Tf 47.00 586.10 Td (AMR) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 7.9 Tf 130.00 586.10 Td (HG01439) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 7.9 Tf 246.00 586.10 Td (NA19652) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 7.9 Tf 362.00 586.10 Td (2) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 7.9 Tf 436.00 586.10 Td (3,264) Tj ET
+1.000 1.000 1.000 rg
+0.930 0.960 0.970 RG
+0.70 w 42.00 553.00 528.00 23.00 re B
+0.100 0.130 0.170 rg
+BT /F1 7.9 Tf 47.00 563.10 Td (EUR) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 7.9 Tf 130.00 563.10 Td (NA11933) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 7.9 Tf 246.00 563.10 Td (NA20539) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 7.9 Tf 362.00 563.10 Td (2) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 7.9 Tf 436.00 563.10 Td (2,810) Tj ET
+0.960 0.970 0.980 rg
+0.930 0.960 0.970 RG
+0.70 w 42.00 530.00 528.00 23.00 re B
+0.100 0.130 0.170 rg
+BT /F1 7.9 Tf 47.00 540.10 Td (SAS) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 7.9 Tf 130.00 540.10 Td (HG02274) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 7.9 Tf 246.00 540.10 Td (HG03738) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 7.9 Tf 362.00 540.10 Td (2) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 7.9 Tf 436.00 540.10 Td (3,087) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.6 Tf 42.00 510.40 Td (All eight rows used chr22:33841715-34841714. EAS was omitted from this bounded smoke; this) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.6 Tf 42.00 499.20 Td (does not change the five-silo design. The run used one server round and a separate) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.6 Tf 42.00 488.00 Td (aggregate storage root. Completed local update artifacts were explicitly replayed, so) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.6 Tf 42.00 476.80 Td (successful orchestration did not require rerunning Nextflow training. Flower reply timeout) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.6 Tf 42.00 465.60 Td (was set to null for this recovery run.) Tj ET
+0.070 0.130 0.230 rg
+BT /F2 14.0 Tf 42.00 444.00 Td (Orchestrator progress) Tj ET
+0.930 0.960 0.970 RG
+0.70 w 42.00 437.00 m 570.00 437.00 l S
+0.070 0.130 0.230 rg
+42.00 406.00 528.00 24.00 re f
+1.000 1.000 1.000 rg
+BT /F2 8.2 Tf 47.00 414.80 Td (Stage) Tj ET
+1.000 1.000 1.000 rg
+BT /F2 8.2 Tf 156.00 414.80 Td (Status) Tj ET
+1.000 1.000 1.000 rg
+BT /F2 8.2 Tf 260.00 414.80 Td (What happened) Tj ET
+1.000 1.000 1.000 rg
+0.930 0.960 0.970 RG
+0.70 w 42.00 367.50 528.00 38.50 re B
+0.100 0.130 0.170 rg
+BT /F1 7.7 Tf 47.00 393.35 Td (Input preparation) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 7.7 Tf 156.00 393.35 Td (Earlier issue fixed) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 7.7 Tf 260.00 393.35 Td (A stale/empty truth VCF led to make_examples failures. Extraction now uses) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 7.7 Tf 260.00 383.85 Td (pipefail and retries; a regenerated HG00694 truth VCF produced four valid) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 7.7 Tf 260.00 374.35 Td (Parabricks TFRecord shards in a smoke check.) Tj ET
+0.960 0.970 0.980 rg
+0.930 0.960 0.970 RG
+0.70 w 42.00 329.00 528.00 38.50 re B
+0.100 0.130 0.170 rg
+BT /F1 7.7 Tf 47.00 354.85 Td (Full-scale run) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 7.7 Tf 156.00 354.85 Td (Not complete) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 7.7 Tf 260.00 354.85 Td (The five-silo, multi-region run did not reach an aggregate round; the long) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 7.7 Tf 260.00 345.35 Td (preparation attempt was canceled. Its root retained only the initial) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 7.7 Tf 260.00 335.85 Td (global_round_0000 bundle.) Tj ET
+1.000 1.000 1.000 rg
+0.930 0.960 0.970 RG
+0.70 w 42.00 300.00 528.00 29.00 re B
+0.100 0.130 0.170 rg
+BT /F1 7.7 Tf 47.00 316.35 Td (First 4-silo try) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 7.7 Tf 156.00 316.35 Td (Failed to aggregate) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 7.7 Tf 260.00 316.35 Td (Flower received only one update while other local Train jobs were pending.) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 7.7 Tf 260.00 306.85 Td (Completed artifacts were then collected for replay.) Tj ET
+0.960 0.970 0.980 rg
+0.930 0.960 0.970 RG
+0.70 w 42.00 271.00 528.00 29.00 re B
+0.100 0.130 0.170 rg
+BT /F1 7.7 Tf 47.00 287.35 Td (Recovery job 54386115) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 7.7 Tf 156.00 287.35 Td (Succeeded) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 7.7 Tf 260.00 287.35 Td (Flower received 4 updates, 0 failures; strategy finished in 45.73 seconds;) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 7.7 Tf 260.00 277.85 Td (SLURM exit 0.) Tj ET
+1.000 1.000 1.000 rg
+0.930 0.960 0.970 RG
+0.70 w 42.00 242.00 528.00 29.00 re B
+0.100 0.130 0.170 rg
+BT /F1 7.7 Tf 47.00 258.35 Td (Round 1 artifact) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 7.7 Tf 156.00 258.35 Td (Committed) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 7.7 Tf 260.00 258.35 Td (global_round_0001 lists AFR, AMR, EUR, SAS; 12,101 examples; parent) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 7.7 Tf 260.00 248.85 Td (global_round_0000.) Tj ET
+0.910 0.960 0.920 rg
+42.00 185.00 528.00 52.00 re f
+0.120 0.420 0.310 rg
+BT /F2 7.8 Tf 54.00 222.20 Td (CURRENT STATE) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.2 Tf 137.00 223.80 Td (The reduced orchestrator and FedAvg aggregation path is verified. The) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.2 Tf 137.00 213.30 Td (five-silo scale run and downstream model evaluation are still) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.2 Tf 137.00 202.80 Td (outstanding. Flower evaluation was disabled \(fraction_evaluate=0.0\);) Tj ET
+0.100 0.130 0.170 rg
+BT /F1 8.2 Tf 137.00 192.30 Td (the successful round contains no accuracy metrics.) Tj ET
+0.360 0.410 0.470 rg
+BT /F2 8.0 Tf 42.00 165.00 Td (Aggregate root on Cannon:) Tj ET
+0.120 0.270 0.430 rg
+BT /F3 6.4 Tf 42.00 153.60 Td (/n/netscratch/sromerobrufau_lab/Lab/hwang1/dv_federated/experiments/dv_1kgp_chr20_22_four_silo_20261020T184007Z/global/global_round_0001/) Tj ET
+0.070 0.130 0.230 rg
+BT /F2 8.5 Tf 42.00 125.50 Td (Evidence sources) Tj ET
+0.360 0.410 0.470 rg
+BT /F1 7.0 Tf 42.00 113.00 Td (Repository: docs/flower_integration_audit/07_DEEPVARIANT_SMOKE_SETUP.md;) Tj ET
+0.360 0.410 0.470 rg
+BT /F1 7.0 Tf 42.00 104.00 Td (federated_variant_calling/POPULATION_SILOING_README.md;) Tj ET
+0.360 0.410 0.470 rg
+BT /F1 7.0 Tf 42.00 95.00 Td (workflows/deepvariant_centralized/dv_federated_pipeline.nf;) Tj ET
+0.360 0.410 0.470 rg
+BT /F1 7.0 Tf 42.00 86.00 Td (federated_variant_calling/src/federated_variant_calling/server_app.py. Runtime evidence: Cannon) Tj ET
+0.360 0.410 0.470 rg
+BT /F1 7.0 Tf 42.00 77.00 Td (outputs pasted in this conversation, including job 54386115 logs and the committed) Tj ET
+0.360 0.410 0.470 rg
+BT /F1 7.0 Tf 42.00 68.00 Td (global_round_0001 manifest \(21 Oct 2026\).) Tj ET
+0.000 0.480 0.500 rg
+BT /F2 7.4 Tf 42.00 764.60 Td (HDSCAPSTONE  /  FEDERATED DEEPVARIANT) Tj ET
+0.930 0.960 0.970 RG
+0.70 w 42.00 758.00 m 570.00 758.00 l S
+0.930 0.960 0.970 RG
+0.70 w 42.00 36.00 m 570.00 36.00 l S
+0.360 0.410 0.470 rg
+BT /F1 7.5 Tf 42.00 19.50 Td (Cannon E2E smoke report  |  21 October 2026) Tj ET
+0.360 0.410 0.470 rg
+BT /F2 7.5 Tf 526.00 19.50 Td (3 / 3) Tj ET
+endstream
+endobj
+12 0 obj
+<< /Title (Federated DeepVariant E2E Check - Status Report) /Author (HDSCapstone DeepVariant) /Subject (Cannon four-silo Flower aggregation smoke, 21 October 2026) >>
+endobj
+xref
+0 13
+0000000000 65535 f 
+0000000016 00000 n 
+0000000065 00000 n 
+0000000135 00000 n 
+0000000232 00000 n 
+0000000334 00000 n 
+0000000429 00000 n 
+0000000575 00000 n 
+0000006099 00000 n 
+0000006245 00000 n 
+0000013380 00000 n 
+0000013528 00000 n 
+0000021883 00000 n 
+trailer
+<< /Size 13 /Root 1 0 R /Info 12 0 R >>
+startxref
+22066
+%%EOF
