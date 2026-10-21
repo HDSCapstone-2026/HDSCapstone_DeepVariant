@@ -6,8 +6,11 @@ import json
 import os
 from pathlib import Path
 import csv
+import re
 from typing import Any, Callable, Mapping, Sequence
 import uuid
+
+import numpy as np
 
 from .adapters.deepvariant_federated import (
     DeepVariantFederatedAdapter,
@@ -60,6 +63,20 @@ class ConfiguredNextflowDeepVariantRuntime(DeepVariantRoundRuntime):
             raise ContractError("training manifest contains a test or unsupported split")
         output_root = Path(data.output_root).expanduser().resolve()
         attempt_root = output_root / "sites" / data.silo_id / "rounds" / str(data.round_id) / data.attempt_id
+        reuse_attempts = self.config.get("reuse_completed_update_attempts", {})
+        if not isinstance(reuse_attempts, Mapping):
+            raise ContractError("reuse_completed_update_attempts must map silo IDs to attempt IDs")
+        configured_reuse_attempt = reuse_attempts.get(data.silo_id)
+        if configured_reuse_attempt is not None:
+            if str(configured_reuse_attempt) != data.attempt_id:
+                raise ContractError("configured completed-update attempt differs from the requested attempt")
+            return self._load_completed_update(
+                data=data,
+                attempt_root=attempt_root,
+                parameters=parameters,
+                tensor_names=tensor_names,
+                policy=policy,
+            )
         if attempt_root.exists() and any(attempt_root.iterdir()):
             raise ContractError(f"round attempt output already exists: {attempt_root}")
         attempt_root.mkdir(parents=True, exist_ok=True)
@@ -207,6 +224,104 @@ class ConfiguredNextflowDeepVariantRuntime(DeepVariantRoundRuntime):
             silo_id=data.silo_id,
         )
 
+    def _load_completed_update(
+        self,
+        *,
+        data,
+        attempt_root: Path,
+        parameters: Sequence[Any],
+        tensor_names: Sequence[str],
+        policy: Mapping[str, Any],
+    ) -> DeepVariantLocalUpdate:
+        """Replay an explicitly selected, validated local update without retraining."""
+        required = (
+            attempt_root / "input_global_bundle" / "manifest.json",
+            attempt_root / "input_global_bundle" / "parameters.npz",
+            attempt_root / "result.json",
+            attempt_root / "status.json",
+            attempt_root / "metrics.json",
+            attempt_root / "update_bundle" / "manifest.json",
+            attempt_root / "update_bundle" / "parameters.npz",
+        )
+        missing = [str(path) for path in required if not path.is_file()]
+        if missing:
+            raise ContractError(
+                "configured completed update is incomplete; missing: " + ", ".join(missing)
+            )
+
+        try:
+            result = json.loads((attempt_root / "result.json").read_text(encoding="utf-8"))
+            status = json.loads((attempt_root / "status.json").read_text(encoding="utf-8"))
+            metrics_record = json.loads((attempt_root / "metrics.json").read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ContractError(f"configured completed update has invalid JSON: {exc}") from exc
+        if not all(isinstance(record, Mapping) for record in (result, status, metrics_record)):
+            raise ContractError("configured completed update JSON records must be mappings")
+
+        expected = {
+            "silo_id": data.silo_id,
+            "round_id": data.round_id,
+            "attempt_id": data.attempt_id,
+            "parent_checkpoint_id": data.parent_checkpoint_id,
+            "status": "completed",
+        }
+        for label, record in (("result", result), ("status", status)):
+            for key, value in expected.items():
+                if record.get(key) != value:
+                    raise ContractError(
+                        f"reused {label} {key} mismatch: expected {value!r}, got {record.get(key)!r}"
+                    )
+        if metrics_record.get("silo_id") != data.silo_id or int(metrics_record.get("round_id", -1)) != data.round_id:
+            raise ContractError("reused metrics identity does not match the requested silo and round")
+        num_examples = int(result.get("num_train_examples", 0))
+        if num_examples <= 0 or int(metrics_record.get("num_train_examples", 0)) != num_examples:
+            raise ContractError("reused update has an invalid or inconsistent training-example count")
+
+        parent_arrays, parent_manifest = read_parameter_bundle(
+            attempt_root / "input_global_bundle",
+            expected_tensor_names=tensor_names,
+            expected_architecture_hash=policy["architecture_hash"],
+        )
+        if parent_manifest.get("checkpoint_id") != data.parent_checkpoint_id:
+            raise ContractError("reused update was initialized from a different parent checkpoint")
+        if len(parent_arrays) != len(parameters) or any(
+            left.dtype != np.asarray(right).dtype or not np.array_equal(left, right)
+            for left, right in zip(parent_arrays, parameters)
+        ):
+            raise ContractError("reused update parent tensors differ from the current Flower parameters")
+
+        bundle_dir = attempt_root / "update_bundle"
+        arrays, bundle_manifest = read_parameter_bundle(
+            bundle_dir,
+            expected_tensor_names=tensor_names,
+            expected_architecture_hash=policy["architecture_hash"],
+        )
+        for key, value in expected.items():
+            if bundle_manifest.get(key) != value:
+                raise ContractError(f"reused update bundle {key} does not match the requested round")
+        if int(bundle_manifest.get("num_train_examples", 0)) != num_examples:
+            raise ContractError("reused update bundle has a different training-example count")
+        if result.get("bundle_schema_hash") != bundle_manifest.get("schema_hash"):
+            raise ContractError("reused update result schema hash does not match its bundle")
+        if result.get("bundle_sha256") != bundle_manifest.get("parameters_sha256"):
+            raise ContractError("reused update result checksum does not match its bundle")
+        metrics = {
+            str(key): float(value)
+            for key, value in result.get("metrics", {}).items()
+            if key in {"train_loss", "validation_loss", "accuracy", "precision", "recall", "f1"}
+        }
+        return DeepVariantLocalUpdate(
+            parameters=arrays,
+            tensor_names=tensor_names,
+            num_examples=num_examples,
+            metrics=metrics,
+            result_path=str(attempt_root / "result.json"),
+            checkpoint_bundle=str(bundle_dir),
+            parent_checkpoint_id=data.parent_checkpoint_id,
+            round_id=data.round_id,
+            silo_id=data.silo_id,
+        )
+
 
 def _load_config() -> dict[str, Any]:
     config_path = os.environ.get("DEEPVARIANT_FEDERATED_CONFIG")
@@ -243,7 +358,22 @@ def configured_deepvariant_session_factory(*, site_id, round_id, node_config, ru
     )
     manifest = str(site["training_manifest"])
     output_root = str(site["output_root"])
-    attempt_id = f"attempt_{uuid.uuid4().hex[:12]}"
+    reuse_attempts = config.get("reuse_completed_update_attempts", {})
+    if not isinstance(reuse_attempts, Mapping):
+        raise ContractError("reuse_completed_update_attempts must map silo IDs to attempt IDs")
+    unknown_reuse_silos = set(reuse_attempts) - set(site_by_id[sid][0] for sid in site_by_id)
+    if unknown_reuse_silos:
+        raise ContractError(
+            "reuse_completed_update_attempts contains unconfigured silos: "
+            + ", ".join(sorted(str(value) for value in unknown_reuse_silos))
+        )
+    reused_attempt = reuse_attempts.get(silo_id)
+    if reused_attempt is not None:
+        if not isinstance(reused_attempt, str) or not re.fullmatch(r"attempt_[0-9a-f]{12}", reused_attempt):
+            raise ContractError(f"invalid reused attempt ID for {silo_id}: {reused_attempt!r}")
+        attempt_id = reused_attempt
+    else:
+        attempt_id = f"attempt_{uuid.uuid4().hex[:12]}"
     policy = load_tensor_policy(config["tensor_policy"])
     runtime = ConfiguredNextflowDeepVariantRuntime(config, site)
     adapter = DeepVariantFederatedAdapter(runtime, ordered_tensor_names(policy))

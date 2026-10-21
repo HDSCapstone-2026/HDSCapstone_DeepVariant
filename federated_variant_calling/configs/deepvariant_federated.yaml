@@ -20,6 +20,10 @@ nextflow_executable: nextflow
 # Keep one resumable Nextflow task cache per silo across rounds/attempts. Bump
 # this version to force a fresh preparation cache after changing inputs in place.
 preparation_cache_version: v1
+# Optional, explicit replay of completed local updates for the same round.
+# Leave empty for normal runs; for a recovery smoke, map a silo to the exact
+# existing attempt ID, e.g. silo_EUR: attempt_012345abcdef.
+reuse_completed_update_attempts: {}
 # Client execution backend label. This is not passed as Nextflow's -profile;
 # nextflow.federated.config includes nextflow.config, which sets executor=slurm.
 profile: slurm

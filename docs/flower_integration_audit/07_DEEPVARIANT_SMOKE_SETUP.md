@@ -212,3 +212,19 @@ four silos only when the temporary deployment YAML explicitly sets
 Keep its `storage_root` separate from the five-silo experiment so a four-site
 aggregate cannot be mistaken for a committed pilot round. The default
 `local-simulation` and five-silo server requirement remain unchanged.
+
+For recovery after a client produced a complete local update but Flower did
+not receive its reply, a temporary smoke YAML can explicitly replay that
+client's prior attempt instead of training it again:
+
+```yaml
+reuse_completed_update_attempts:
+  silo_EUR: attempt_19144f921d64
+```
+
+The runtime validates the attempt's round, silo, parent checkpoint, tensor
+schema, payload checksum, training-example count, and the exact parent tensors
+before returning it as that client's Flower update. The option defaults to an
+empty mapping and is intended only when the retry uses the same round inputs
+and training configuration. Other silos continue through the normal
+Nextflow-resume path.
