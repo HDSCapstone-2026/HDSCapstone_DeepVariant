@@ -91,13 +91,16 @@ process ExtractTruth {
         awk -v c="${chrom}" '\$1 == c' ${t[2]} > ${rt}_confident.bed   # GIAB high-confidence regions for tuning/validation
         """
     } else {
-        def vcf  = "${params.kg_label_base}/ALL.${chrom}.shapeit2_integrated_snvindels_v2a_27022019.GRCh38.phased.vcf.gz"
-        def bare = chrom.replaceFirst(/^chr/, '')          // this VCF names contigs "20", not "chr20"
+        def vcf  = params.kg_label_pattern.replace('{chrom}', chrom)
+        def bare = chrom.replaceFirst(/^chr/, '')
         """
-        awk -v c="${chrom}" '\$1 == c' ${params.kg_exome_bed} > ${rt}_confident.bed          # VCFs stand in for confident bed
-        sed 's/^chr//' ${rt}_confident.bed > query_nochr.bed
-        echo "${bare} ${chrom}" > chrmap.txt
-        bcftools view -s ${samp_id} -R query_nochr.bed -f PASS,. ${vcf} -Ou \\
+        awk -v c="${chrom}" '\$1 == c' ${params.kg_exome_bed} > ${rt}_confident.bed
+        if bcftools view -h ${vcf} | grep -q '^##contig=<ID=chr'; then
+            cp ${rt}_confident.bed query.bed;               echo "${chrom} ${chrom}" > chrmap.txt
+        else
+            sed 's/^chr//' ${rt}_confident.bed > query.bed; echo "${bare} ${chrom}"  > chrmap.txt
+        fi
+        bcftools view -s ${samp_id} -R query.bed -f PASS,. -v snps,indels ${vcf} -Ou \\
             | bcftools view -i 'GT="alt"' -Ou \\
             | bcftools annotate --rename-chrs chrmap.txt -Ou \\
             | bcftools norm -d all -Ou \\
@@ -176,9 +179,8 @@ process ShuffleExamples {
         --output_pattern_prefix="\$(pwd)/${samp_id}_${split}.shuffled" \\
         --output_dataset_config_pbtxt="\$(pwd)/${samp_id}_${split}_dataset_config.pbtxt" \\
         --output_dataset_name="${samp_id}_${split}" \\
-        --runner=DirectRunner \\
-        --direct_num_workers=1 \\
-        --job_server_timeout=600
+        --runner=apache_beam.runners.portability.fn_api_runner.FnApiRunner \\
+        --direct_num_workers=1
     """
 }
 
@@ -217,6 +219,7 @@ process Train {
     path dv_config
     path checkpoint_index
     path checkpoint_data
+    path train_frozen // wrapper for training; KEEPS SOME LAYERS FROZEN
 
     output:
     path("checkpoints")
@@ -241,7 +244,13 @@ process Train {
     num_examples: \${TUNE_N}
     EOF
 
-    /opt/deepvariant/bin/train \\
+
+    python3 -m zipfile -e /opt/deepvariant/bin/train.zip dvzip
+    DVROOT=\$(dirname \$(dirname \$(find dvzip -path '*/deepvariant/train.py' | head -1)))
+    export PYTHONPATH=\$(pwd)/\${DVROOT}:\${PYTHONPATH:-}
+
+    python3 ${train_frozen} \\
+        --freeze_through=${params.freeze_through} \\
         --config=\$(pwd)/${dv_config}:exome \\
         --config.init_checkpoint=\$(pwd)/${checkpoint_prefix} \\
         --config.train_dataset_pbtxt=train_local.pbtxt \\
@@ -250,6 +259,7 @@ process Train {
         --config.batch_size=1024 \\
         --config.warmup_steps=0 \\
         --experiment_dir=\$(pwd)
+    rm -rf dvzip
     """
 
 }
@@ -630,7 +640,7 @@ workflow {
         .splitCsv(header:true)
         .map {row -> tuple(row.sample, row.region)}
 
-    eval_samples_ch = samples_ch.map {s, region -> s}.unique().filter { it ==~ /HG00[1-7]/ }
+    eval_samples_ch = samples_ch.map {s, region -> s}.unique() // WAS --> .filter { it ==~ /HG00[1-7]/ }
 
     all_regions_ch = samples_ch
         .mix(training_samples_ch.map {s, split, region -> tuple(s, region)})
@@ -650,7 +660,8 @@ workflow {
     targets_keyed = targets_ch.map { s, region, tbed -> tuple("${s}_${region}", tbed) }
 
     // --Training Branch: Join indexed BAMs back w split labels ---------------------------------------
-    truth_out = ExtractTruth(cohort_regions_ch, training_confident_bed_ch.first())
+    test_kg_regions = samples_ch.filter { s, region -> !(s ==~ /HG00[1-7]/) }
+    truth_out = ExtractTruth(cohort_regions_ch.mix(test_kg_regions).unique(), training_confident_bed_ch.first())
     
     train_with_split = training_samples_ch
         .map { s, split, region -> tuple("${s}_${region}", split) }
@@ -666,9 +677,9 @@ workflow {
     )
 
     grouped_examples = examples_out
-        .map { s, split, tf, info -> tuple('cohort', split, tf, info) } // pool all samples per split: one train set, one tune set
+        .map { s, split, tf, info -> tuple(params.experiment, split, tf, info) } // pool all samples per split: one train set, one tune set
         .groupTuple(by: [0,1])      // group by (samp_id, split)
-        .map { s, split, tf_lists, info_list -> tuple(s, split, tf_lists.flatten().sort { it.name }, info_list[0]) }
+        .map { s, split, tf_lists, info_list -> tuple(s, split, tf_lists.flatten().sort { it.name }, info_list.sort { it.toString() }[0]) }
 
     shuffled_out = ShuffleExamples(grouped_examples)
 
@@ -684,7 +695,8 @@ workflow {
         .join(shuffled_out.filter { it[1] == 'tune' }.map { s, split, tf, pbtxt, info -> tuple(s, tf, pbtxt, info) })
         .map { s, train_tf, train_pbtxt, tune_tf, tune_pbtxt, example_info -> tuple(s, train_tf, train_pbtxt, tune_tf, tune_pbtxt, example_info) }
     
-    model_ckpt_dir = Train(train_tune_joined, dv_config_ch.first(), checkpoint_index_ch.first(), checkpoint_data_ch.first())
+    train_frozen_ch = Channel.fromPath("${projectDir}/src/train_frozen.py")
+    model_ckpt_dir = Train(train_tune_joined, dv_config_ch.first(), checkpoint_index_ch.first(), checkpoint_data_ch.first(), train_frozen_ch.first())
 
     // --Main Inference Branch: Join indexed BAMs back for DeepVariant ----------------------------------
     main_w_ids = samples_ch.map {s, region -> tuple("${s}_${region}")}
@@ -734,20 +746,25 @@ workflow {
 
     confident_ch = IntersectConfidentBed(
         targets_ch
-            .filter { s, region, tbed -> s ==~ /HG00[1-7]/ }
             .join(samples_ch.map { s, region -> tuple(s, region) }, by: [0,1])
-            .map { s, region, tbed -> tuple(s, region, tbed, giabTruth(s)[2]) }
+            .map { s, region, tbed -> tuple(s, region, tbed, s ==~ /HG00[1-7]/ ? giabTruth(s)[2] : file(params.kg_exome_bed)) }
     )
     
     joined = extracted_out
         .combine(confident_ch)
-        .filter { samp_id, region, model_tag, vcf, tbi, c_samp_id, c_region, bed -> samp_id == c_samp_id && region == c_region }
-        .map { samp_id, region, model_tag, vcf, tbi, c_samp_id, c_region, bed -> 
-            def t = giabTruth(samp_id)
-            tuple(samp_id, region, model_tag, vcf, tbi, bed, t[0], t[1])
-        }
+        .filter { samp_id, region, model_tag, vcf, tbi, c_s, c_r, bed -> samp_id == c_s && region == c_r }
+        .map { samp_id, region, model_tag, vcf, tbi, c_s, c_r, bed -> tuple("${samp_id}_${region}".toString(), samp_id, region, model_tag, vcf, tbi, bed) }
     
-    HapPyEval(joined, ref_ch.first(), ref_fai_ch.first())
+    giab_eval = joined
+        .filter { k, s, r, m, vcf, tbi, bed -> s ==~ /HG00[1-7]/ }
+        .map { k, s, r, m, vcf, tbi, bed -> def t = giabTruth(s); tuple(s, r, m, vcf, tbi, bed, t[0], t[1]) }
+
+    kg_eval = joined
+        .filter { k, s, r, m, vcf, tbi, bed -> !(s ==~ /HG00[1-7]/) }
+        .combine(truth_out.map { s, r, tvcf, ttbi, cbed -> tuple("${s}_${r}".toString(), tvcf, ttbi) }, by: 0)
+        .map { k, s, r, m, vcf, tbi, bed, tvcf, ttbi -> tuple(s, r, m, vcf, tbi, bed, tvcf, ttbi) }
+    
+    HapPyEval(giab_eval.mix(kg_eval), ref_ch.first(), ref_fai_ch.first())
     
     roc_plot_ch = Channel.fromPath("${projectDir}/src/roc_plot.py")
     ROCplot(HapPyEval.out, roc_plot_ch.first())
