@@ -157,4 +157,4 @@ Everything else is the same as Part 1: learning rate 1e-4, batch size 1024, EMA,
 - [compare_pooled.csv](./compare_pooled.csv), [persample_pooled.csv](./persample_pooled.csv): pooled numbers behind Figures 3 and 5
 - [tune_run1.csv](./tune_run1.csv), [tune_mixed9.csv](./tune_mixed9.csv), [tune_mixed10.csv](./tune_mixed10.csv): validation metrics at each checkpoint
 - [train_manifest_1kg.csv](./train_manifest_1kg.csv), [manifest_1kg_test.csv](./manifest_1kg_test.csv): Part 2 training/validation and test samples
-- [train_frozen.py](./train_frozen.py), [compare_runs.py](./compare_runs.py), [persample_happy.sh](./persample_happy.sh): freezing wrapper, figure script, per-sample evaluation
+- [train_frozen.py](../src/train_frozen.py), [compare_runs.py](./compare_runs.py): freezing wrapper, figure script
