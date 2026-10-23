@@ -16,44 +16,33 @@
 ## Data and tools
 
 - **Training data:** 1000Genomes DRAGEN reanalysis (version 4.4.7), AWS Open Data
-- **Truth sets:** 1000Genomes VCFs for training; GIAB and Platinum Genomes for evaluation
+- **Truth sets:** 1000Genomes VCFs for training, validation, and initial test; GIAB and Platinum Genomes for final evaluation
 - **Regions:** hg38 callable regions from the [GATK resource bundle](https://gatk.broadinstitute.org/hc/en-us/articles/360035890811-Resource-bundle)
-- **Software:** DeepVariant [latest-gpu], GATK, GLnexus [v1.4.3], hap.py, Nextflow
+- **Software:** Parabricks [v4.4.7-1], DeepVariant [latest-gpu], GATK, GLnexus [v1.4.3], hap.py, Nextflow
 - **Environment:** FASRC (Slurm); storage limited to 100 GB
 
-## Action Items (09-Oct)
-1. Adapt NVIDIA proposal for this project and submit request for more compute (Adriana, Alex, & Santiago) --> **IN PROGRESS**
-2. Create WES fine-tuning and evaluation pipeline; begin centralized fine-tuning (Adriana) --> **COMPLETED**
-3. Evaluate Federated aggregation strategies (FedAvg v. FedProx) (Adriana & Alex) --> **COMPLETED**
-5. Silo builder logic (Alex)
-    - Update silo builder logic in line with previous discussions --> **COMPLETED**
-    - Connect with Xun for further discussion and alignment --> **Planned for next week**
-4. Validate Flower app implementation on small subset of 1KGP Cohort (Alex) --> **IN PROGRESS**
+## Action Items (16-Oct)
+1. Adapt NVIDIA proposal for this project and submit request for more compute (Adriana, Alex, & Santiago) --> **COMPLETED**
+2. Evaluate WES fine-tuning and evaluation pipeline; begin centralized fine-tuning (Adriana) --> **IN PROGRESS**
+3. Complete E2E federated training run across silos (Alex) --> [update status]
+5. Connect with Xun to review updated silo-building implementation and finetuning strategy (Adriana & Alex) --> **COMPLETED**
 
-## Updates (16-Oct-2026)
+## Updates (23-Oct-2026)
+- **Compute Application**
+    - Submitted to NVIDIA by Santiago Romero Brufau; awating response
 - **DeepVariant Pipeline:** 
-    - Converted the DeepVariant pipeline for compatibility with WES data
-    - Sourced WES data for 1KGP cohort and GIAB
-    - Currently running fine-tuning step on 1KGP using Parabricks with WES configuration, joint genotyping step using GLnexus, and hap.py evaluation 
-- **FedAvg vs. FedProx**
-    - ⁠Conducted a first-pass comparison of FedAvg and FedProx
-    - ⁠Preliminary findings suggest that *FedProx may be better suited* to our population-enriched, non-IID silo setup due to its ability to mitigate client drift under data heterogeneity.
+    - Explored finetuning performance over several configurations of DeepVariant
+    - Finetuning process has been validated, final configuration still to be determined (see [./ft_pilot](./workflows/deepvariant_centralized/ft_pilot) for current findings)
 - **Flower Orchestration Pipeline**
-    - ⁠Refined the Flower pipeline structure to incorporate asset preparation and preprocessing steps.
-    - ⁠Adapted the pipeline to integrate centralized DeepVariant (DV) execution, silo building, and data distribution.
+    - Validated Flower app implementation on small subset of 1KGP Cohort 
     - ⁠The updated architecture is conceptually complete, but end-to-end execution has not yet been validated.
 
 ## In Progress
-- Assess compute requirements/availability for full-scale fine-tuning run on centralized pipeline
-- Working with Santiago Romero Brufau to submit application for additional compute
-- Fine-tune DeepVariant on whole cohort and individual silos as a baseline
+- Finalize fine-tuning strategy based on early results
 
 ## Planned
-- Test implementation of DeepVariant across simulated sites using Flower skeleton.
-- ⁠Connect with Xun to review updated silo-building implementation.
-- Finalize the FedAvg vs. FedProx assessment on real data
-- Complete a successful end-to-end (E2E) test of Flower app by early next week.
-
+- Fine-tune DeepVariant on whole cohort and individual silos as a baseline (centralized)
+- Compare centralized and federated results
 
 ## Project Outline
 ### Scaling and Validation Strategy
