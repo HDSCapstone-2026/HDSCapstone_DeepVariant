@@ -24,7 +24,7 @@
 ## Action Items (16-Oct)
 1. Adapt NVIDIA proposal for this project and submit request for more compute (Adriana, Alex, & Santiago) --> **COMPLETED**
 2. Evaluate WES fine-tuning and evaluation pipeline; begin centralized fine-tuning (Adriana) --> **IN PROGRESS**
-3. Complete E2E federated training run across silos (Alex) --> [update status]
+3. Complete E2E federated training run across silos (Alex) --> **IN PROGRESS (four-silo aggregation smoke validated; fresh training and evaluation remain)**
 5. Connect with Xun to review updated silo-building implementation and finetuning strategy (Adriana & Alex) --> **COMPLETED**
 
 ## Updates (23-Oct-2026)
@@ -34,8 +34,9 @@
     - Explored finetuning performance over several configurations of DeepVariant
     - Finetuning process has been validated, final configuration still to be determined (see [./ft_pilot](./workflows/deepvariant_centralized/ft_pilot) for current findings)
 - **Flower Orchestration Pipeline**
-    - Validated Flower app implementation on small subset of 1KGP Cohort 
-    - ⁠The updated architecture is conceptually complete, but end-to-end execution has not yet been validated.
+    - Completed a one-round `DeepVariantStrictFedAvg` aggregation smoke with four logical 1KGP silos: AFR, AMR, EUR, and SAS. Each used one training sample and one tune/validation sample from chr22:33841715-34841714; EAS was excluded from this bounded run.
+    - Flower received four client updates with no failures and committed `global_round_0001`, aggregating 12,101 training examples. The clients replayed previously completed local-update artifacts, so this validated Flower replies, FedAvg aggregation, and checkpoint commit without repeating local training.
+    - The orchestration ran as a Flower simulation on Cannon under Slurm. Federated evaluation was disabled (`fraction_evaluate=0.0`), so model performance has not yet been measured. A fresh run that launches training through Flower and evaluation across all five silos remains to be validated.
 
 ## In Progress
 - Finalize fine-tuning strategy based on early results
