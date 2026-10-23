@@ -110,7 +110,7 @@ Everything else is the same as Part 1: learning rate 1e-4, batch size 1024, EMA,
 2. **Joint genotyping (GLnexus) exaggerates the loss.**
 
 *Figure 4: the same comparison after GLnexus*
-![./compare_tune.png](./compare_tune.png)
+![./compare_recall.png](./compare_recall.png)
 
 
 | Fine-tuned recall, after GLnexus vs per sample | SNP | INDEL |
@@ -127,7 +127,7 @@ Everything else is the same as Part 1: learning rate 1e-4, batch size 1024, EMA,
 3. **Freezing also keeps the validation curve flat.**
 
 *Figure 5: validation recall during training, all three runs*
-![./compare_recall.png](./compare_recall.png)
+![./compare_tune.png](./compare_tune.png)
 
 - With all layers trainable, validation het recall fell from 0.968 to 0.907. Frozen, it stays flat at about 0.95 (mixed9) and 0.963 (mixed10).
 - The validation sets differ (pilot: GIAB with NIST labels; frozen runs: 1KGP with 1000G labels), so compare curve shapes, not levels. The frozen runs' validation F1 (about 0.89) is lower mainly because the 1000G labels miss real variants, which then count against the model (hom-ref recall about 0.68).
