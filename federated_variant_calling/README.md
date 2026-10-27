@@ -77,10 +77,18 @@ The guarded strategy requires a server-provisioned `ClientProxy.cid` to site all
 
 ## Population-enriched siloing
 
-The family-safe, population-enriched assignment tool and its experimental controls are documented in [`POPULATION_SILOING_README.md`](POPULATION_SILOING_README.md). Run it from the repository root with:
+The generic `build_population_silos.py` tool and its historical train/test
+controls are documented in [`POPULATION_SILOING_README.md`](POPULATION_SILOING_README.md).
+The 1KGP WES pilot has a separate cohort allocator: it first holds out a
+family-disjoint 20% test set, then divides the remaining 80% into a 60% central
+pretraining subset and 40% across five federated silos. The centralized
+comparator uses the full 80% development pool. Use the pilot-specific tools:
 
 ```bash
-python3 federated_variant_calling/scripts/build_population_silos.py --help
+python3 workflows/deepvariant_federated/scripts/build_1kgp_cohort_assignments.py --help
+python3 workflows/deepvariant_federated/scripts/build_1kgp_manifests.py --help
 ```
 
-The tool produces deterministic silo assignments, train/validation/test splits, relatedness audits, and per-silo distribution summaries. It is an assignment and diagnostics tool; it does not itself train DeepVariant or create joint-called VCFs.
+Do not use the generic splitter's default test partition for this WES pilot; it
+would create a second role layout and violate the configured central/federated
+allocation.

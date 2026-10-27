@@ -1,0 +1,33 @@
+# Central-only training/evaluation inventory template. Replace paths privately.
+site_id: CENTRAL
+input_allowlist_root: /central-local/inputs
+runtime_allowlist_root: /central-local/runtime
+central_attempt_root: /central-local/experiments/wes_deepvariant_fedprox_v1/central/attempts/attempt_001
+central_output_root: /central-local/experiments/wes_deepvariant_fedprox_v1/central/attempts/attempt_001/checkpoints
+action: central_baseline_train
+train_manifest: /central-local/inputs/manifests/centralized_train.csv
+validation_manifest: /central-local/inputs/manifests/centralized_validation.csv
+# For the hybrid arm's round-zero model, use action: central_pretrain and the
+# central_train.csv / central_validation.csv pair instead.
+locked_test_manifest: /central-local/inputs/manifests/server_eval_test.csv
+reference: /central-local/inputs/reference/GRCh38.fa
+parabricks_reference: /central-local/inputs/reference/GRCh38_pb.fa
+reference_fai: /central-local/inputs/reference/GRCh38.fa.fai
+example_info: /central-local/inputs/checkpoints/wgs_pretrained/model.example_info.json
+dv_config: /central-local/inputs/training_config/dv_config.py
+base_checkpoint_index: /central-local/inputs/checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.index
+base_checkpoint_data: /central-local/inputs/checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.data-00000-of-00001
+silo_assignments: /central-local/inputs/audits/cohort_assignments.tsv
+relatedness_audit: /central-local/inputs/audits/relatedness_audit.tsv
+silo_diagnostics: /central-local/inputs/audits/cohort_diagnostics.json
+runtime:
+  make_examples_image: /central-local/runtime/pb_train_4.3.2-1.sif
+  training_image: /central-local/runtime/deepvariant_1.10.0-gpu.sif
+  samtools_executable: /central-local/runtime/bin/samtools
+  singularity_executable: /central-local/runtime/bin/singularity_wrapper
+  shuffle_python: /central-local/runtime/dv_shuffle/bin/python
+  shuffle_script: /central-local/runtime/deepvariant/r1.10/shuffle_tfrecords_beam.py
+training:
+  learning_rate: 0.0001
+  batch_size: 1024
+  local_epochs: 10

@@ -6,6 +6,36 @@ Implement a WES-oriented federated DeepVariant workflow orchestrated by Flower, 
 
 This document is a directly copyable implementation brief. It describes the target, existing repository constraints, interfaces, deliverables, and acceptance criteria. It is not a claim that the federated WES workflow already exists.
 
+## Agreed 1KGP pilot cohort protocol
+
+This pilot amendment supersedes any earlier GIAB/HG001 test-cohort example or
+generic client/server split in this brief. Use the eligible intersection of
+1KGP WES exome reads and matched 1KGP high-coverage WGS genotype calls for
+training, validation, and held-out testing. First hold out a family-disjoint
+20% test set, stratified across the eligible cohort's superpopulations. Split
+the remaining 80% development pool into 60% central pretraining and 40% across
+five population-enriched silos (`AFR`, `AMR`, `EAS`, `EUR`, `SAS`). The
+centralized comparator trains on the full 80% development pool; the hybrid
+arm pretrains centrally on 60% of the development pool and then federates
+over the other 40%.
+Keep family and close-relatedness components intact. The locked test is never
+passed to central or client training. Centralized comparator, central
+pretraining, and each client's local data use 90/10 train/validation roles;
+family indivisibility means achieved sample counts can differ from targets.
+The expectation that both models will be near-perfect and similar is a
+hypothesis to evaluate, not an existing result.
+
+Restrict pilot regions to chromosomes 1–19 and intersect each sample's WES
+capture targets with callable/confident regions. Require matched WES-to-WGS
+sample identity, capture-kit/target metadata, GRCh38 compatibility, and an
+audited pedigree/relatedness graph before creating manifests. The held-out
+1KGP 30x WGS callset is a high-coverage genotype comparator, not independent
+GIAB truth; report WES-to-WGS concordance and do not claim GIAB truth accuracy.
+Compare stock, centralized-fine-tuned, and final federated models on identical
+locked individuals and intervals. No HG001 sample or relative is part of this
+pilot test cohort unless it independently belongs to the defined 1KGP cohort;
+the current protocol does not add GIAB as an external test set.
+
 ## Repository findings to honor
 
 - The centralized baseline is `workflows/deepvariant_centralized/dv_central_pipeline.nf`, using Nextflow and SLURM. It streams CRAM regions, builds training examples, fine-tunes DeepVariant, converts checkpoints to Parabricks engines, calls variants, and evaluates against GIAB truth with hap.py/vcfeval.
@@ -75,22 +105,23 @@ Flower client for site i ──> round-scoped local DeepVariant training
                                           round metrics, final report, ROC plots
 ```
 
-For the initial single-cluster pilot, the Flower server and client controllers may run under one approved SLURM allocation while each client's files remain in its own allowlisted site root. The design must not rely on Flower messages containing file paths that grant access to other sites. The server-side evaluation data is a separate, explicitly authorized benchmark; it is not a client silo and is not used to compute the FedProx update.
+For the initial single-cluster pilot, the Flower server and client controllers may run under one approved SLURM allocation while each client's files remain in its own allowlisted site root. The design must not rely on Flower messages containing file paths that grant access to other sites. The server-side evaluation data is the separately authorized, family-disjoint 20% test partition; it is not a client silo and is not used for training, validation, or FedProx updates.
 
 For testing, disable the orchestration deadline: a Flower round/client call and its SLURM/Nextflow job wait must be allowed to remain pending indefinitely while the scheduler queue is backed up. This is a test-profile setting, not a production default. Operators may stop a test manually; do not auto-cancel a still-pending job due to elapsed time.
 
 ## WES data and manifest contract
 
-Before calling the implementation WES-ready, identify and document the actual WES CRAM/BAM inputs, reference build, capture kit/target intervals, truth labels, and confident regions. The current WGS manifests must not be silently reused as a WES cohort. WES coverage and target capture differences must be represented in the manifests and evaluation strata.
+Before calling the implementation WES-ready, identify and document the actual 1KGP WES CRAM/BAM inputs, matched 1KGP high-coverage WGS genotype labels, reference build, sample-specific capture kit/target intervals, and callable/confident regions. The current WGS manifests must not be silently reused as a WES cohort. WES coverage and target capture differences must be represented in the manifests and evaluation strata.
 
 Use versioned, validated manifests with explicit disjoint roles:
 
-- `train`: local examples used for client optimization;
-- `validation`: local data allowed for client-side training control/model selection, if used;
-- `server_eval_validation`: centralized server benchmark usable for round monitoring only;
-- `server_eval_test`: locked evaluation data, run at predeclared milestones (at minimum stock/baseline and final global model) and never used for training, tuning, or round selection.
+- `train`: central examples or site-local examples used for training;
+- `validation`: central validation data or site-local data used for training control/model selection;
+- `server_eval_test`: the locked, family-disjoint 20% test partition, run at predeclared milestones and never used for training, tuning, or round selection.
 
-Every row should identify sample, region/interval, split, data source identifier, reference/build, and optional capture kit. Use a headered TSV/CSV schema and reject duplicate sample-region-split rows, overlapping train/test intervals for the same individual, unrecognized split names, missing indexes, and regions unsupported by the reference. Keep family/relatedness and population assignment consistent with the existing population siloing tool and its audits. Hold out individuals or families as appropriate to avoid train/test leakage; region-only holdout is insufficient if the same individuals contribute both train and evaluation labels.
+For the initial pilot, the centralized comparator receives pooled train/validation rows from the full 80% development pool. Hybrid central pretraining uses 60% of the development pool; five federated sites use their 90/10 local train/validation roles across the remaining 40%. The same family-disjoint 20% 1KGP test is withheld from both arms. No training process receives the locked test manifest. Do not use `server_eval_validation` in this pilot.
+
+Every row should identify sample, individual/family, superpopulation, region/interval, split, data source identifier, reference/build, and capture kit. Restrict pilot intervals to chr1–chr19 and intersect with each WES target and matched WGS callable regions. Use a headered TSV/CSV schema and reject duplicate sample-region-split rows, overlapping train/test intervals for the same individual, unrecognized split names, missing indexes, and regions unsupported by the reference. Require the audited 1KGP family/relatedness graph and keep each related component in one allocation and role. The WGS callset used for held-out evaluation is a high-coverage comparator, not independent GIAB truth.
 
 ## Flower round contract and isolated storage
 

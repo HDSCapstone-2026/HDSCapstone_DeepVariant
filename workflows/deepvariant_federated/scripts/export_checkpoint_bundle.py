@@ -52,6 +52,10 @@ def main() -> int:
     ap.add_argument("--provenance", required=True, type=Path, help="round/site/attempt and example-count JSON")
     ap.add_argument("--output", required=True, type=Path)
     ap.add_argument("--input-allowlist-root", required=True, type=Path)
+    ap.add_argument("--checkpoint-allowlist-root", type=Path,
+                    help="optional separate allowlist for the source TensorFlow checkpoint")
+    ap.add_argument("--metadata-allowlist-root", type=Path,
+                    help="optional separate allowlist for the schema and provenance JSON")
     ap.add_argument("--output-allowlist-root", required=True, type=Path)
     ap.add_argument(
         "--candidate-for-validation", action="store_true",
@@ -59,14 +63,22 @@ def main() -> int:
     )
     args = ap.parse_args()
     input_root = args.input_allowlist_root.expanduser().resolve(strict=False)
+    checkpoint_root = (args.checkpoint_allowlist_root or input_root).expanduser().resolve(strict=False)
+    metadata_root = (args.metadata_allowlist_root or input_root).expanduser().resolve(strict=False)
     output_root = args.output_allowlist_root.expanduser().resolve(strict=False)
     checkpoint_prefix = args.checkpoint_prefix.expanduser().resolve(strict=False)
     schema_path = args.schema.expanduser().resolve(strict=False)
     provenance_path = args.provenance.expanduser().resolve(strict=False)
     output_path = args.output.expanduser().resolve(strict=False)
-    if any(not path_is_within(path, input_root) for path in
-           (checkpoint_prefix, Path(str(checkpoint_prefix) + ".index"), schema_path, provenance_path)):
-        raise SystemExit("checkpoint, schema, and provenance must remain inside the approved input root")
+    index_path = Path(str(checkpoint_prefix) + ".index")
+    data_shards = sorted(checkpoint_prefix.parent.glob(f"{checkpoint_prefix.name}.data-*"))
+    checkpoint_files = [index_path, *data_shards]
+    if (any(not path_is_within(path, checkpoint_root) for path in (checkpoint_prefix, *checkpoint_files))
+            or not index_path.is_file() or not data_shards
+            or any(not shard.is_file() for shard in data_shards)):
+        raise SystemExit("checkpoint prefix must remain inside its approved checkpoint root")
+    if any(not path_is_within(path, metadata_root) for path in (schema_path, provenance_path)):
+        raise SystemExit("checkpoint schema and provenance must remain inside their approved metadata root")
     if not path_is_within(output_path, output_root):
         raise SystemExit("checkpoint bundle output escapes the approved output root")
     schema = json.loads(schema_path.read_text(encoding="utf-8"))
@@ -95,7 +107,7 @@ def main() -> int:
         raise SystemExit("schema must list unique federated variable names")
     trainable_by_schema_name = {item["name"]: item for item in selected
                                 if item["variable_class"] == "trainable_weight"}
-    if not Path(str(checkpoint_prefix) + ".index").is_file():
+    if not index_path.is_file():
         raise SystemExit(f"TensorFlow checkpoint index is missing: {checkpoint_prefix}.index")
 
     try:

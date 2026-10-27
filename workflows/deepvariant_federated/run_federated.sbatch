@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Submit from a site/server controller after creating a fresh attempt directory.
-# Required: FEDERATION_CONFIG, ATTEMPT_ROOT. Evaluation additionally requires
-# the server evaluation arguments documented in README.md.
+# Required: FEDERATION_CONFIG, ATTEMPT_ROOT. ACTION may be
+# central_baseline_train, central_pretrain, train, or evaluate.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -27,7 +27,49 @@ elif [[ "${PROFILE:-slurm}" != "local" ]]; then
   exit 2
 fi
 
-if [[ "${ACTION}" == "train" ]]; then
+if [[ "${ACTION}" == "central_train" || "${ACTION}" == "central_baseline_train" || "${ACTION}" == "central_pretrain" ]]; then
+  : "${CENTRAL_OUTPUT_ROOT:?set CENTRAL_OUTPUT_ROOT beneath ATTEMPT_ROOT}"
+  if [[ "${ACTION}" == "central_pretrain" ]]; then
+    : "${TRAIN_MANIFEST:?set TRAIN_MANIFEST to central_train.csv}"
+    : "${VALIDATION_MANIFEST:?set VALIDATION_MANIFEST to central_validation.csv}"
+  else
+    : "${TRAIN_MANIFEST:?set TRAIN_MANIFEST to centralized_train.csv (full 80% development pool)}"
+    : "${VALIDATION_MANIFEST:?set VALIDATION_MANIFEST to centralized_validation.csv (full 80% development pool)}"
+  fi
+  : "${INPUT_ALLOWLIST_ROOT:?set central input allowlist}"
+  : "${RUNTIME_ALLOWLIST_ROOT:?set central runtime allowlist}"
+  : "${SILO_ASSIGNMENTS:?set audited cohort assignments}"
+  : "${RELATEDNESS_AUDIT:?set relatedness audit TSV}"
+  : "${SILO_DIAGNOSTICS:?set cohort diagnostics JSON}"
+  : "${REFERENCE:?set full GRCh38 reference}"
+  : "${PARABRICKS_REFERENCE:?set matching Parabricks reference}"
+  : "${REFERENCE_FAI:?set reference FAI}"
+  : "${EXAMPLE_INFO:?set DeepVariant example_info.json}"
+  : "${DV_CONFIG:?set DeepVariant dv_config.py}"
+  : "${BASE_CHECKPOINT_INDEX:?set WGS checkpoint index}"
+  : "${BASE_CHECKPOINT_DATA:?set WGS checkpoint data shard}"
+  : "${MAKE_EXAMPLES_IMAGE:?set pinned Parabricks training image}"
+  : "${TRAINING_IMAGE:?set pinned DeepVariant GPU image}"
+  : "${SAMTOOLS:?set samtools executable}"
+  : "${SINGULARITY:?set approved Singularity wrapper}"
+  : "${SHUFFLE_PYTHON:?set pinned dv_shuffle Python}"
+  : "${SHUFFLE_SCRIPT:?set pinned DeepVariant shuffle script}"
+  : "${REFERENCE_BUILD:?set reference build}"
+  ARGS+=(--central_attempt_root "${ATTEMPT_ROOT}" --central_output_root "${CENTRAL_OUTPUT_ROOT}"
+    --attempt_id "${ATTEMPT_ID:-${ACTION}}"
+    --train_manifest "${TRAIN_MANIFEST}" --validation_manifest "${VALIDATION_MANIFEST}"
+    --input_allowlist_root "${INPUT_ALLOWLIST_ROOT}" --runtime_allowlist_root "${RUNTIME_ALLOWLIST_ROOT}"
+    --silo_assignments "${SILO_ASSIGNMENTS}" --relatedness_audit "${RELATEDNESS_AUDIT}"
+    --silo_diagnostics "${SILO_DIAGNOSTICS}" --reference "${REFERENCE}"
+    --parabricks_reference "${PARABRICKS_REFERENCE}" --reference_fai "${REFERENCE_FAI}"
+    --example_info "${EXAMPLE_INFO}" --dv_config "${DV_CONFIG}"
+    --base_checkpoint_index "${BASE_CHECKPOINT_INDEX}" --base_checkpoint_data "${BASE_CHECKPOINT_DATA}"
+    --make_examples_image "${MAKE_EXAMPLES_IMAGE}" --training_image "${TRAINING_IMAGE}"
+    --samtools_executable "${SAMTOOLS}" --singularity_executable "${SINGULARITY}"
+    --shuffle_python "${SHUFFLE_PYTHON}" --shuffle_script "${SHUFFLE_SCRIPT}"
+    --reference_build "${REFERENCE_BUILD}" --learning_rate "${LEARNING_RATE:-0.0001}"
+    --batch_size "${BATCH_SIZE:-1024}" --local_epochs "${LOCAL_EPOCHS:-10}")
+elif [[ "${ACTION}" == "train" ]]; then
   : "${ROUND_START_BUNDLE:?set ROUND_START_BUNDLE to the validated global bundle}"
   : "${SHARED_CHECKPOINT_ROOT:?set SHARED_CHECKPOINT_ROOT allowlist}"
   STATUS_OUTPUT="${ATTEMPT_ROOT}/status.json"

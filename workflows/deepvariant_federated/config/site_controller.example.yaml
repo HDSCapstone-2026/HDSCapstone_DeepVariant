@@ -10,8 +10,8 @@ experiment_root: /site-local/AFR/experiments/wes_deepvariant_fedprox_v1
 output_allowlist_root: /site-local/AFR/experiments/wes_deepvariant_fedprox_v1/sites/AFR
 shared_checkpoint_root: /site-local/AFR/shared-global-models/wes_deepvariant_fedprox_v1
 
-train_manifest: /site-local/AFR/inputs/manifests/AFR_train_v1.csv
-validation_manifest: /site-local/AFR/inputs/manifests/AFR_validation_v1.csv
+train_manifest: /site-local/AFR/inputs/manifests/AFR_train.csv
+validation_manifest: /site-local/AFR/inputs/manifests/AFR_validation.csv
 reference: /site-local/AFR/inputs/reference/GRCh38.fa
 parabricks_reference: /site-local/AFR/inputs/reference/GRCh38_pb.fa
 reference_fai: /site-local/AFR/inputs/reference/GRCh38.fa.fai
@@ -22,11 +22,12 @@ base_checkpoint_data: /site-local/AFR/inputs/checkpoints/wgs_pretrained/deepvari
 checkpoint_schema: /site-local/AFR/inputs/checkpoints/wgs_pretrained/federated_schema.json
 
 # These files must be filtered to AFR only. The assignment table contains this
-# site's samples; the relatedness table is redacted to local rows; the JSON is
+# site's samples, off-site parent IDs are removed, and the relatedness table is
+# redacted to local edges; the JSON is
 # exactly {"status": "PASS", "relatedness_violation_count": 0} after audit.
-silo_assignments: /site-local/AFR/inputs/audits/AFR_silo_assignments.tsv
-relatedness_audit: /site-local/AFR/inputs/audits/AFR_relatedness_audit_redacted.tsv
-silo_diagnostics: /site-local/AFR/inputs/audits/AFR_silo_diagnostics_redacted.json
+silo_assignments: /site-local/AFR/inputs/audits/cohort_v1/cohort_assignments.site_local.tsv
+relatedness_audit: /site-local/AFR/inputs/audits/cohort_v1/relatedness_audit.site_local.tsv
+silo_diagnostics: /site-local/AFR/inputs/audits/cohort_v1/cohort_diagnostics.site_local.json
 
 runtime:
   make_examples_image: /site-local/AFR/runtime/images/pb_train_4.3.2-1.sif

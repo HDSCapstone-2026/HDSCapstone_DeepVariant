@@ -2,20 +2,178 @@
 
 ## Readiness
 
-The repository now contains a site-scoped Flower client dispatch, a DeepVariant
-1.10 training-loop patch that adds the FedProx term before gradient calculation,
-weighted server aggregation, isolated attempt storage, and a server controller
-that can generate model calls and run hap.py. The selected pilot is five sites
-(`AFR`, `AMR`, `EAS`, `EUR`, `SAS`), two rounds, with the centralized WGS
-training settings below and `mu=0.01` as an explicit pilot choice.
+This is a workflow implementation and data contract, not a validated cohort or
+completed run. The assignment and manifest builders now encode the requested
+1KGP design, and the Nextflow workflow has a separate centralized WES baseline
+training action. The checkpoint tensor/EMA gate and FedProx runtime gate remain
+closed until their evidence is produced with the pinned image on Cannon. No
+1KGP sample inventory, WES manifest, or Cannon run is present in this checkout.
 
-The workflow is still **not ready for a real federation run**. The config keeps
-both execution gates closed because the model tensor/EMA contract and the WES
-manifests have not been staged and validated on Cannon. The FedProx patch is
-source-pinned and fails closed on unexpected DeepVariant source, but its exact
-container patch application, `mu=0` comparison, and optimizer-step evidence
-have not been run on Cannon. Do not change either gate status to `validated`
-without those artifacts.
+## Cohort design
+
+Use the eligible intersection of 1KGP exome WES reads and matched 1KGP
+high-coverage WGS genotypes. The exome CRAM is the model input; the matched WGS
+VCF supplies genotype labels for training, validation, and the locked test.
+Select only sample matches with a verified GRCh38 reference, CRAM/index,
+per-library capture kit and target BED, callable regions, population metadata,
+and family/relatedness records. Preserve the individual capture kit rather
+than assigning one kit to the cohort.
+
+The deterministic family-aware allocation is performed in two stages:
+
+| Stage / arm | Samples | Roles |
+|---|---:|---|
+| Locked test | 20% target of eligible cohort | family-disjoint; used only for the predeclared final comparison |
+| Development pool | remaining 80% | split 60% central pretraining / 40% federation |
+| Centralized comparator | full development pool | pooled train and validation roles, 90/10 |
+| Hybrid arm central pretraining | 60% of development pool (48% of eligible cohort) | central train and validation roles, 90/10 |
+| Hybrid arm federation | 40% of development pool (32% of eligible cohort) | five population-enriched silos; each has local train and validation, 90/10 |
+
+Family and relatedness components stay together. Therefore, achieved sample
+fractions can differ slightly from 80/20, 60/40 within development, and the
+within-pool role targets; inspect the generated diagnostics. Both allocation
+stages are stratified by superpopulation. The 20% cross-population mix setting applies
+only to whole federated family components. Client manifests contain `train`
+and `validation` rows only. The locked test is assigned before the central /
+federated split and is never included in either training arm.
+
+The comparison is **centralized training on the full 80% development pool**
+versus **central pretraining on 60% of the development pool followed by FedProx on
+the other 40%**. Both arms use the same development individuals and the same
+locked 20% test individuals. The assignment gives both arms the same train and
+validation individuals: the comparator pools central and site roles at the
+center, while the hybrid trains central roles first and then federates site
+roles. Validation is part of the 80% development pool but is excluded from
+optimizer updates. The expectation
+that results will be near-perfect and similar is a hypothesis, not an observed
+result or acceptance threshold.
+
+The pilot uses chromosomes 1 through 19. Each manifest interval must be within
+the sample's capture target and the matched WGS callable/confident regions. The
+full GRCh38 reference is still used by samtools/DeepVariant/hap.py; Parabricks
+uses the matching header-trimmed reference, as in the centralized workflow.
+
+The held-out 1KGP WGS callset is a high-coverage comparator, not an independent
+truth benchmark. Report post-federation results as WES-to-WGS genotype
+concordance against that release; do not describe them as GIAB truth accuracy.
+Use the exact same locked individuals, chr1-19 intervals, WGS labels, reference,
+and caller settings for stock, centralized-fine-tuned, and final federated
+models. GIAB HG001 is not part of this 1KGP cohort design.
+
+## Building the cohort artifacts
+
+First create a staged eligibility table containing only samples with both WES
+reads and matched 30x WGS genotype calls. It must include `sample_id`,
+`individual_id`, `family_id`, `father_id`, `mother_id`, `population`, and
+`superpopulation`. The relatedness edge table is mandatory; the assignment
+builder fails closed if it is missing or empty. Resolve family IDs, parent
+references, and close-relatedness edges before creating the split. Do not use a
+sample-only split or treat missing family metadata as evidence of unrelatedness.
+
+```bash
+python3 workflows/deepvariant_federated/scripts/build_1kgp_cohort_assignments.py \
+  --metadata /staged/1kgp/eligible_samples.tsv \
+  --relatedness /staged/1kgp/relatedness_edges.tsv \
+  --config workflows/deepvariant_federated/config/federation.yaml \
+  --output-dir /staged/1kgp/audits/assignment_v2
+```
+
+After verifying CRAM/CRAI and WGS VCF/index checksums, capture kits/target BEDs,
+reference compatibility, and per-sample callable regions, prepare an inventory
+with one row per sample/region. `region` must already be restricted to the
+sample-specific WES target intersected with callable regions and chr1-19.
+Then write the pooled comparator, hybrid pretraining, client, and locked-test
+manifests:
+
+```bash
+python3 workflows/deepvariant_federated/scripts/build_1kgp_manifests.py \
+  --inventory /staged/1kgp/sample_region_inventory.tsv \
+  --assignments /staged/1kgp/audits/assignment_v2/cohort_assignments.tsv \
+  --output-dir /staged/1kgp/manifests/v2
+```
+
+The output includes `centralized_train.csv` / `centralized_validation.csv` for
+the centralized 80% comparator, `central_train.csv` / `central_validation.csv`
+for the hybrid arm's 60% central pretraining stage, train/validation manifests
+for AFR, AMR, EAS, EUR, and SAS, and `server_eval_test.csv` for the separate
+20% test cohort. The test manifest is never passed to either training action.
+Validate pooled comparator manifests with `--purpose central_baseline`, hybrid
+pretraining manifests with `--purpose central`, each client manifest with
+`--purpose client --expected-site-id <SITE>`, and the locked test with
+`--purpose server`. The server evaluation uses the WGS genotype VCF as the
+comparator for the matching WES sample.
+
+## Central and federated training flow
+
+`action=central_baseline_train` builds examples from the pooled
+`centralized_train.csv` / `centralized_validation.csv` manifests and trains the
+centralized comparator from the WGS seed checkpoint. `action=central_pretrain`
+uses only `central_train.csv` / `central_validation.csv` to create the hybrid
+arm's round-zero global model. Both use the ordinary DeepVariant 1.10 training
+command. Outputs go beneath distinct immutable attempt roots; the test
+manifest is not an input to either action.
+
+Each of the five Flower clients receives only its site's train/validation
+manifests and site-local paths. Round zero starts from the packaged central WES
+pretraining model; later rounds start from the prior committed global model.
+Clients use the configured FedProx objective and never receive the test
+manifest. The server uses example-count-weighted averaging. After round two, it
+evaluates stock, centralized fine-tuned, and final federated models on the same
+locked 1KGP test cohort with hap.py/vcfeval, reported as concordance against
+the 1KGP high-coverage WGS callset.
+
+Launch the comparator with `ACTION=central_baseline_train`, pointing
+`TRAIN_MANIFEST` and `VALIDATION_MANIFEST` at the pooled manifests. Launch the
+hybrid initializer separately with `ACTION=central_pretrain` and the central
+subset manifests. Give each a fresh `ATTEMPT_ROOT` and `CENTRAL_OUTPUT_ROOT`.
+`config/central_controller.example.yaml` shows the centralized comparator
+paths; select `central_train.csv` / `central_validation.csv` for pretraining.
+Once the checkpoint compatibility gate passes, package both outputs. For the
+80% comparator use `MODEL_ID=centralized_finetuned`,
+`MODEL_ROLE=centralized_80pct_baseline`, pooled manifests, and output bundle
+`centralized_finetuned.bundle`. For the hybrid seed use
+`MODEL_ID=hybrid_central_pretrain`, `MODEL_ROLE=hybrid_central_pretrain`, the
+central manifests, and output bundle `hybrid_central_pretrain.bundle`. Set the
+server config's `initial_bundle` to the hybrid seed bundle. The final
+evaluation config points to the 80% comparator bundle.
+
+```bash
+CENTRAL_CHECKPOINT_PREFIX=$(
+  "$SINGULARITY_BIN" exec "$DV_TRAIN_IMAGE" python3 -c \
+    'import sys,tensorflow as tf; print(tf.train.latest_checkpoint(sys.argv[1]) or "")' \
+    "$CENTRAL_OUTPUT_ROOT"
+)
+test -n "$CENTRAL_CHECKPOINT_PREFIX"
+
+python3 workflows/deepvariant_federated/scripts/make_model_provenance.py \
+  --config workflows/deepvariant_federated/config/federation.yaml \
+  --model-id "$MODEL_ID" --model-role "$MODEL_ROLE" \
+  --training-manifest "$CENTRAL_TRAIN_MANIFEST" \
+  --validation-manifest "$CENTRAL_VALIDATION_MANIFEST" \
+  --training-dataset-config "$CENTRAL_OUTPUT_ROOT/train.dataset_config.pbtxt" \
+  --output "$FED_INPUT_ROOT/checkpoints/${MODEL_ID}.provenance.json"
+
+"$SINGULARITY_BIN" exec --nv \
+  --bind "$FED_REPO:$FED_REPO,$FED_INPUT_ROOT:$FED_INPUT_ROOT,$CENTRAL_OUTPUT_ROOT:$CENTRAL_OUTPUT_ROOT,$FED_MODEL_ROOT:$FED_MODEL_ROOT" \
+  "$DV_TRAIN_IMAGE" python3 "$FED_REPO/workflows/deepvariant_federated/scripts/export_checkpoint_bundle.py" \
+  --checkpoint-prefix "$CENTRAL_CHECKPOINT_PREFIX" \
+  --schema "$FED_INPUT_ROOT/checkpoints/federated_schema.json" \
+  --provenance "$FED_INPUT_ROOT/checkpoints/${MODEL_ID}.provenance.json" \
+  --output "$FED_MODEL_ROOT/${MODEL_ID}.bundle" \
+  --input-allowlist-root "$FED_INPUT_ROOT" \
+  --checkpoint-allowlist-root "$CENTRAL_OUTPUT_ROOT" \
+  --metadata-allowlist-root "$FED_INPUT_ROOT" \
+  --output-allowlist-root "$FED_MODEL_ROOT"
+```
+
+The exporter refuses to mark the bundle validated until the checkpoint schema
+gate passes. `CENTRAL_TRAIN_MANIFEST`, `CENTRAL_VALIDATION_MANIFEST`, the
+image, and all roots are site-local runtime values and must not be committed.
+The server requires its `initial_bundle` to be inside `input_allowlist_root`.
+After validating the exported hybrid seed, stage that bundle at the configured
+server input path (the example uses
+`/server/inputs/checkpoints/hybrid_central_pretrain.bundle`). Keep the
+centralized 80% comparator in the evaluation artifact allowlist instead.
 
 ## Pinned software and starting model
 
@@ -28,161 +186,36 @@ These tags match the centralized setup in
 | DeepVariant training and model reconstruction | `google/deepvariant:1.10.0-gpu` |
 | Parabricks calling | `nvcr.io/nvidia/clara/clara-parabricks:4.7.1-1` |
 
-`deepvariant_train:4.3.2-1` is used to make and shuffle training examples; it is
-not a DeepVariant model checkpoint. Initialize from the centralized WGS
-checkpoint at `workflows/deepvariant_centralized/checkpoints/wgs_pretrained/`
-after that directory is staged to each approved site root. The central
-Nextflow command sets the WGS config, learning rate `0.0001`, and batch size
-`1024`; the shipped DV WGS config supplies its epoch count, SGD/momentum,
-learning-rate schedule, and EMA defaults. The pilot config records the
-corresponding `10` epochs, SGD momentum `0.9`, and EMA momentum `0.99`. FedProx
-`mu=0.01` is not a centralized default.
+`deepvariant_train:4.3.2-1` prepares training examples; it is not a model
+checkpoint. The two central WES training actions start from the compatible WGS
+checkpoint at `workflows/deepvariant_centralized/checkpoints/wgs_pretrained/`.
+The Flower server starts round zero from the validated central WES pretraining
+bundle, and clients load that global model for local FedProx updates. Central
+training uses the WGS config, learning rate `0.0001`, and batch size `1024`;
+the shipped config supplies remaining optimizer and EMA defaults.
+The pilot records 10 epochs for both central and local training and sets
+FedProx `mu=0.01`; `mu` is not a centralized default.
 
-Container tags are recorded for reproducibility; before opening the checkpoint
-gate, also record the resolved image digests and hashes of `dv_config.py` and
-`example_info.json` in the checkpoint schema.
+Record resolved image digests plus `dv_config.py` and `example_info.json`
+hashes before opening the checkpoint gate. The seed is a WGS model, not a WES
+pretrained model. Keep the centralized reference split: samtools, TensorFlow
+DeepVariant, and hap.py use full GRCh38; Parabricks uses the matching
+header-trimmed `GRCh38_pb.fa`.
 
-The centralized `environment_setup.sh` used to stop at the checkpoint index
-and had two unterminated `if` blocks. It now uses valid Bash assignments,
-downloads the WGS checkpoint data shard as well as the index, and downloads
-each file through a temporary path before renaming it into place. The seed
-checkpoint is still the centralized WGS model, not a WES pretrained model.
+## Pilot settings and remaining gates
 
-Keep the centralized reference split: `samtools`, TensorFlow DeepVariant, and
-hap.py use the full GRCh38 FASTA; Parabricks `make_examples` and calling use
-the matching header-trimmed `GRCh38_pb.fa`. Each site example config has both
-paths. The GPU jobs use the centralized Cannon A100 queue/resource request.
+`config/federation.yaml` sets five silos (`AFR`, `AMR`, `EAS`, `EUR`, `SAS`),
+two rounds, a five-client quorum, fail-round behavior, and unbounded waits in
+the testing profile. The allocation fractions and role proportions are also
+part of the hashed experiment config. Change them before assignments are built,
+not after inspecting test results.
 
-## WES cohort that can be staged before the Cannon job
-
-The practical public-data candidate is:
-
-1. **Client reads:** 1000 Genomes Phase 3 exome alignments. IGSR reports
-   2,692 exome samples realigned to GRCh38 and publishes the CRAMs and index in
-   the 1000 Genomes Project collection. Select only samples also present in the
-   matched high-coverage WGS callset and resolve per-sample library/target
-   metadata. Use the original Phase 3 panel as the candidate pool, then remove
-   related samples/families with the repository audit rather than assuming the
-   panel is unrelated. Assign the audited samples to the five silos.
-   Stage only the selected CRAMs and indexes to their site roots. Start from the IGSR
-   [GRCh38 1000 Genomes collection](https://www.internationalgenome.org/data-portal/data-collection/1000genomes/)
-   and its [Phase 3 alignment index announcement](https://www.internationalgenome.org/announcements/official-release-phase3-alignment-data-available-2013-05-25/).
-   IGSR's later [GRCh38 alignment release](https://www.internationalgenome.org/announcements/grch38-alignments-exome-and-high-coverage-1000-genomes-data-2015-12-16/)
-   documents GRCh38 realignment of the exome libraries.
-2. **Client labels:** use matched 30x high-coverage WGS call data for the same
-   individuals where available, restricted to the WES target and callable
-   regions, as training labels. IGSR publishes NYGC 30x genotype VCFs with
-   sample genotypes and GRCh38 alignments in its [30x GRCh38 collection](https://www.internationalgenome.org/data-portal/data-collection/1000genomes_30x/);
-   extract the matched sample from the multi-sample VCF before making per-sample
-   labels. IGSR describes 3,202 high-coverage GRCh38
-   alignments, including 698 related samples added to the original 2,504; do
-   not silently treat the expanded set as unrelated. These callset genotypes
-   are training labels, not benchmark truth.
-   Exclude any sample without a documented sample match, reference, callable
-   mask, and family audit.
-3. **Capture metadata:** Phase 3 exomes came from multiple centers and capture
-   technologies. Do not assign one kit to the entire cohort. Resolve each
-   sample/read group to its capture kit, target BED, and reference version from
-   the IGSR alignment/sequence metadata and the source study; retain kit and
-   target BED in every manifest row. Exclude rows whose kit or target cannot be
-   established. IGSR explains that the capture technology is not uniform across
-   its collections and that the alignment indexes carry per-file metadata.
-4. **Locked test candidate:** use the public GIAB HG001 TruSeq Exome alignment
-   (`NIST-hg001-7001-ready.bam`) and its `TruSeq_exome_targeted_regions.hg19.bed`
-   target file from the GIAB data index. That alignment is GRCh37: recover and
-   realign its reads against the exact centralized GRCh38 reference, and lift
-   the kit target intervals to GRCh38 with a pinned chain file before use. Pair
-   it with the existing GRCh38 HG001 benchmark VCF/BED from the centralized
-   setup. Intersect the validated target BED with the GIAB benchmark BED and
-   call only that intersection. The GIAB FAQ supports exome benchmarking
-   with region restriction, while cautioning that difficult coding variants are
-   sparse and confidence intervals matter. Keep HG001 out of every client
-   manifest. If a staged HG001 exome alignment is not GRCh38-compatible, align
-   its public reads to the centralized GRCh38 reference before creating the
-   locked row.
-
-Sources: IGSR [data access](https://www.internationalgenome.org/data/),
-[sample/file lookup](https://www.internationalgenome.org/faq/where-can-i-find-a-list-of-the-sequencing-and-analysis-done-for-each-individual/),
-[capture and alignment metadata](https://www.internationalgenome.org/category/alignment/),
-the GIAB [sequence-data index](https://github.com/genome-in-a-bottle/giab_data_indexes),
-and NIST [GIAB exome guidance](https://www.nist.gov/programs-projects/faqs-genome-bottle).
-
-This is a **cohort acquisition plan**, not a claim that the data are already
-staged or that manifests have passed audit. Before running, create immutable
-source inventories with public accession/URL, checksum, sample, population,
-read group, capture kit, target BED, reference, labels, and index. Then build
-and validate the silo assignments and four role-specific manifests. The
-checked-in centralized manifests are WGS-style and must not be reused as WES.
-The existing silo builder emits logical silo IDs such as `silo_AFR`; the WES
-manifest validator now normalizes that established prefix when checking the
-Flower site IDs `AFR` through `SAS`.
-
-## Pilot settings
-
-`config/federation.yaml` records the requested pilot: five silos, two rounds,
-five-client quorum, fail-round behavior, centralized training values, and
-`mu=0.01`. It uses the testing profile with unbounded scheduler waits. Operators
-can manually stop a run; pending jobs are not cancelled by a deadline. The
-production profile requires finite deadlines.
-
-The canonical pilot hash excludes only the evidence status fields
-`checkpoint.gate_status` and `training.fedprox_hook_status`. Promoting a gate
-therefore does not change the model's experiment/config identity; pilot
-parameters, images, data manifest version, timeouts, and storage remain hashed.
-
-## What the workflow does
-
-- The Flower server binds each registered proxy identity to one configured
-  site. Fit messages carry tensors and scalar settings; they do not carry file
-  paths.
-- The site client validates its own manifest, checkpoint, image paths, and
-  allowlists, creates a fresh `rounds/<round>/attempts/<attempt>` directory,
-  then launches the separate Nextflow pipeline.
-- Example shuffling uses DeepVariant r1.10's Google Beam script through the
-  configured `dv_shuffle` interpreter, matching the centralized Cannon path;
-  it does not use Parabricks `pbrun shuffle`.
-- The DeepVariant 1.10 patch snapshots the round-start trainable variables and
-  adds `(mu/2) * sum((w - w_t)^2)` to the loss inside the training gradient
-  tape on every optimizer step. The source-anchor mismatch causes the patch to
-  fail; it never falls back to the ordinary train CLI.
-- Flower accepts only attested, schema-matching updates and computes
-  example-count-weighted mean parameters. It commits each model under a new
-  content-derived ID after the configured checkpoint validator succeeds.
-- `infer_global_checkpoint.py` reconstructs a committed model, generates
-  Parabricks calls from the server-owned benchmark CRAMs, and invokes the
-  existing hap.py/vcfeval controller. The test milestone runs only after the
-  final round.
-
-## Remaining gates before the pilot
-
-1. Stage the Phase 3 exome candidates and the GIAB WES benchmark on Cannon;
-   verify reference/index compatibility, capture kit and target BED, callable
-   masks, relatedness, sample membership, and disjoint roles. Run the manifest
-   validator for each site and for the server benchmark.
-2. On Cannon, create the checkpoint schema from the actual staged WGS
-   checkpoint and pinned container using `scripts/draft_checkpoint_schema.py`.
-   The command sequence below makes a non-aggregatable candidate, validates
-   the actual tensor reconstruction/restore/inference, and promotes it only
-   when the image, config, reference-example metadata, and checkpoint hashes
-   match. The bundle contract supports
-   trainable weights, non-trainable model state, and paired EMA inference
-   weights. FedProx penalizes only the schema-listed trainable weights; the
-   server averages each approved state class by eligible example count.
-   **The mapping from the actual TensorFlow checkpoint to these DeepVariant
-   variables, plus restore and EMA inference, is not yet proven on the pinned
-   container**, so checkpoint aggregation remains blocked.
-3. Run the DeepVariant-source FedProx hook probe below. It checks the exact
-   imported objective helper, the `mu > 0` gradient/step, fixed round-start
-   weights, and exact `mu=0` loss/gradient equivalence. It does not replace the
-   first real client's local update and inference check; that run must still
-   have a nonzero proximal penalty after the first step and a valid packaged
-   update before the pilot result is described as validated.
-4. Provision one-to-one trusted Flower proxy IDs, TLS, a private site controller
-   config for each silo, site-local filtered assignment/relatedness audits,
-   server evaluator/runtime config, and scratch/storage roots. Then run a
-   one-site round lifecycle check followed by the declared five-site,
-   two-round pilot. This is the first Cannon execution; no such execution is
-   claimed in this checkout.
+The implementation is not ready for the full run until the staged 1KGP files
+pass identity/reference/target/callability/relatedness audits, checkpoint
+restore and EMA reconstruction pass with the pinned container, the FedProx
+math and `mu=0` probe passes in that container, and Cannon validates a real
+client update and Flower round. Do not promote either gate from its checked-in
+status without the corresponding evidence.
 
 ## Cannon bootstrap for the model and FedProx gates
 
@@ -196,7 +229,7 @@ export FED_REPO="$PWD"
 export FED_INPUT_ROOT="/approved/server/inputs"
 export FED_RUNTIME_ROOT="/approved/server/runtime"
 export FED_SCRATCH_ROOT="/approved/server/scratch/wes_deepvariant_fedprox_v1"
-export FED_MODEL_ROOT="/approved/server/experiment/wes_deepvariant_fedprox_v1/server/global_models"
+export FED_MODEL_ROOT="/approved/server/experiment/wes_deepvariant_fedprox_v1/artifacts/checkpoint_bundles"
 export SINGULARITY_BIN="$FED_RUNTIME_ROOT/bin/singularity_wrapper"
 export DV_TRAIN_IMAGE="$FED_RUNTIME_ROOT/images/deepvariant_1.10.0-gpu.sif"
 export WGS_CKPT_PREFIX="$FED_INPUT_ROOT/checkpoints/wgs_pretrained/deepvariant.wgs.ckpt"
@@ -365,13 +398,13 @@ SNP/INDEL precision, recall, and F1 are primary; ALL rows and counts remain
 secondary. Reports must distinguish client training loss from server hap.py
 metrics and report per sample/region.
 
-The central workflow's checked-in stock/fine-tuned chr20 comparison is only a
-WGS-style baseline. `infer_global_checkpoint.py` can also take an optional
-`centralized_finetuned_bundle` in the private evaluation runtime YAML. When
-provided, it verifies the bundle against the same tensor schema, converts it
-to a Parabricks engine, calls the same locked benchmark CRAMs, and includes its
-hap.py rows alongside stock and federated final. Supply a validated bundle
-from a centralized run before claiming a three-model comparison. The current
-centralized chr20 result alone does not qualify as that WES baseline. The
-runtime example leaves this field `null`; the two-model stock/federated run is
-the configured minimum until a compatible centralized checkpoint is staged.
+The central workflow's checked-in chr20 comparison is only a WGS-style
+baseline. For this 1KGP design, train the central WES model from the generated
+central train/validation manifests. After the checkpoint gate passes, export
+the central checkpoint with `scripts/make_model_provenance.py` and
+`scripts/export_checkpoint_bundle.py`; the evaluation runtime requires this
+validated bundle. `infer_global_checkpoint.py` then verifies stock,
+centralized-fine-tuned, and federated-final bundles against the same schema,
+calls the same locked 1KGP WES samples/regions, and writes the three-model
+hap.py comparison. The matched 30x WGS VCFs are comparators, not independent
+truth labels.

@@ -34,7 +34,7 @@ process TrainingCompatibilityGate {
     """
 }
 
-process PrepareSiteDatasets {
+process PrepareTrainingDatasets {
     tag "wes-examples-${site_id}"
     cpus { params.prep_threads }
     input:
@@ -49,6 +49,7 @@ process PrepareSiteDatasets {
     path relatedness_audit
     path silo_diagnostics
     val site_id
+    val manifest_purpose
     val reference_build
     val input_allowlist_root
     val make_examples_image
@@ -65,11 +66,11 @@ process PrepareSiteDatasets {
     script:
     """
     test -s ${config_marker}
-    python3 ${projectDir}/scripts/validate_manifest.py ${train_manifest} --purpose client \\
+    python3 ${projectDir}/scripts/validate_manifest.py ${train_manifest} --purpose ${manifest_purpose} \\
       --fai ${reference_fai} --reference-build ${reference_build} --expected-site-id ${site_id} \\
       --silo-assignments ${silo_assignments} --relatedness-audit ${relatedness_audit} \\
       --silo-diagnostics ${silo_diagnostics} --input-allowlist-root ${input_allowlist_root}
-    python3 ${projectDir}/scripts/validate_manifest.py ${validation_manifest} --purpose client \\
+    python3 ${projectDir}/scripts/validate_manifest.py ${validation_manifest} --purpose ${manifest_purpose} \\
       --fai ${reference_fai} --reference-build ${reference_build} --expected-site-id ${site_id} \\
       --silo-assignments ${silo_assignments} --relatedness-audit ${relatedness_audit} \\
       --silo-diagnostics ${silo_diagnostics} --input-allowlist-root ${input_allowlist_root}
@@ -83,6 +84,80 @@ process PrepareSiteDatasets {
       --singularity ${singularity_executable} --shuffle-python ${shuffle_python} \\
       --shuffle-script ${shuffle_script} --runtime-allowlist-root ${runtime_allowlist_root} \\
       --threads ${task.cpus}
+    """
+}
+
+process DeepVariantCentralWesTrain {
+    tag "central-wes-${central_model_role}-${attempt_id}"
+    cpus { params.train_threads }
+    input:
+    path config_marker
+    path train_datasets
+    path tune_datasets
+    path base_checkpoint_index
+    path base_checkpoint_data
+    path dv_config
+    val central_site_id
+    val attempt_id
+    val central_attempt_root
+    val central_output_root
+    val training_image
+    val singularity_executable
+    val learning_rate
+    val batch_size
+    val local_epochs
+    val central_model_role
+
+    output:
+    path 'central_training_outputs'
+
+    script:
+    def checkpointPrefix = base_checkpoint_index.name.replaceFirst(/\.index$/, '')
+    """
+    set -euo pipefail
+    test -s ${config_marker}
+    test -d "${central_attempt_root}"
+    ATTEMPT_ROOT=\$(realpath -m "${central_attempt_root}")
+    OUTPUT_ROOT=\$(realpath -m "${central_output_root}")
+    case "\${OUTPUT_ROOT}" in "\${ATTEMPT_ROOT}"/*) ;; *)
+      echo 'central output root must be beneath the immutable central attempt root' >&2; exit 2 ;;
+    esac
+    if [[ -e "\${OUTPUT_ROOT}" ]] && find "\${OUTPUT_ROOT}" -mindepth 1 -print -quit | grep -q .; then
+      echo 'central output root is not empty; refusing to train into an existing attempt' >&2; exit 2
+    fi
+    python3 ${projectDir}/scripts/validate_central_training_paths.py \\
+      --input-root ${params.input_allowlist_root} --runtime-root ${params.runtime_allowlist_root} \\
+      --attempt-root ${central_attempt_root} --output-root ${central_output_root} \\
+      --dv-config ${dv_config} --checkpoint-index ${base_checkpoint_index} \\
+      --checkpoint-data ${base_checkpoint_data} --make-examples-image ${params.make_examples_image} \\
+      --training-image ${training_image} --samtools ${params.samtools_executable} \\
+      --singularity ${singularity_executable} --shuffle-python ${params.shuffle_python} \\
+      --shuffle-script ${params.shuffle_script}
+    mkdir -p central_training_outputs
+    CHECKPOINT_PREFIX=\$(basename ${checkpointPrefix})
+    cp ${base_checkpoint_index} ./\${CHECKPOINT_PREFIX}.index
+    cp ${base_checkpoint_data} ./\${CHECKPOINT_PREFIX}.data-00000-of-00001
+    python3 ${projectDir}/scripts/rewrite_dataset_config.py \\
+      --input ${train_datasets}/train.dataset_config.pbtxt --output train_local.dataset_config.pbtxt \\
+      --name CENTRAL_train --tfrecord-pattern "\$(pwd)/${train_datasets}/train.shuffled*.tfrecord.gz"
+    python3 ${projectDir}/scripts/rewrite_dataset_config.py \\
+      --input ${tune_datasets}/tune.dataset_config.pbtxt --output tune_local.dataset_config.pbtxt \\
+      --name CENTRAL_validation --tfrecord-pattern "\$(pwd)/${tune_datasets}/tune.shuffled*.tfrecord.gz"
+    ${singularity_executable} exec --nv --bind \$(pwd):\$(pwd),${projectDir}:${projectDir} ${training_image} \\
+      /opt/deepvariant/bin/train \\
+        --config=${dv_config}:wgs \\
+        --config.init_checkpoint=\$(pwd)/\${CHECKPOINT_PREFIX} \\
+        --config.train_dataset_pbtxt=\$(pwd)/train_local.dataset_config.pbtxt \\
+        --config.tune_dataset_pbtxt=\$(pwd)/tune_local.dataset_config.pbtxt \\
+        --config.learning_rate=${learning_rate} --config.batch_size=${batch_size} \\
+        --config.num_epochs=${local_epochs} --experiment_dir=\$(pwd)
+    cp -R checkpoints/. central_training_outputs/
+    cp train_local.dataset_config.pbtxt central_training_outputs/train.dataset_config.pbtxt
+    cp tune_local.dataset_config.pbtxt central_training_outputs/tune.dataset_config.pbtxt
+    mkdir -p "\${OUTPUT_ROOT}"
+    cp -R central_training_outputs/. "\${OUTPUT_ROOT}/"
+    printf '%s\\n' '{"model_role":"${central_model_role}","evaluation_used_for_training":false}' \\
+      > "\${OUTPUT_ROOT}/training_provenance.json"
     """
 }
 
@@ -239,7 +314,49 @@ workflow {
     config_ch = Channel.fromPath(params.federation_config, checkIfExists: true)
     validated = ValidateFederatedConfig(config_ch)
 
-    if (params.action == 'train') {
+    if (params.action in ['central_train', 'central_baseline_train', 'central_pretrain']) {
+        centralManifestPurpose = params.action == 'central_pretrain' ? 'central' : 'central_baseline'
+        centralModelRole = params.action == 'central_pretrain' ? 'hybrid_central_pretrain' : 'centralized_80pct_baseline'
+        required = ['central_attempt_root', 'central_output_root', 'train_manifest', 'validation_manifest',
+                    'reference', 'parabricks_reference', 'reference_fai', 'example_info', 'dv_config',
+                    'input_allowlist_root', 'runtime_allowlist_root', 'silo_assignments',
+                    'relatedness_audit', 'silo_diagnostics', 'base_checkpoint_index', 'base_checkpoint_data',
+                    'make_examples_image', 'training_image', 'samtools_executable', 'reference_build',
+                    'singularity_executable', 'shuffle_python', 'shuffle_script']
+        missing = required.findAll { name -> !params.containsKey(name) || params[name] == null }
+        if (missing) error "missing centralized WES training parameters: ${missing.join(', ')}"
+        if (!params.central_attempt_root || !params.central_output_root)
+            error 'central_attempt_root and central_output_root are required for isolated central training'
+        training_inputs = PrepareTrainingDatasets(
+            validated,
+            Channel.fromPath(params.train_manifest, checkIfExists: true),
+            Channel.fromPath(params.validation_manifest, checkIfExists: true),
+            Channel.fromPath(params.reference, checkIfExists: true),
+            Channel.fromPath(params.parabricks_reference, checkIfExists: true),
+            Channel.fromPath(params.reference_fai, checkIfExists: true),
+            Channel.fromPath(params.example_info, checkIfExists: true),
+            Channel.fromPath(params.silo_assignments, checkIfExists: true),
+            Channel.fromPath(params.relatedness_audit, checkIfExists: true),
+            Channel.fromPath(params.silo_diagnostics, checkIfExists: true),
+            Channel.value('CENTRAL'), Channel.value(centralManifestPurpose), Channel.value(params.reference_build),
+            Channel.value(params.input_allowlist_root), Channel.value(params.make_examples_image),
+            Channel.value(params.samtools_executable), Channel.value(params.singularity_executable),
+            Channel.value(params.shuffle_python), Channel.value(params.shuffle_script),
+            Channel.value(params.runtime_allowlist_root)
+        )
+        DeepVariantCentralWesTrain(
+            validated, training_inputs[0], training_inputs[1],
+            Channel.fromPath(params.base_checkpoint_index, checkIfExists: true),
+            Channel.fromPath(params.base_checkpoint_data, checkIfExists: true),
+            Channel.fromPath(params.dv_config, checkIfExists: true),
+            Channel.value('CENTRAL'), Channel.value(params.attempt_id ?: 'central-baseline'),
+            Channel.value(params.central_attempt_root), Channel.value(params.central_output_root),
+            Channel.value(params.training_image),
+            Channel.value(params.singularity_executable), Channel.value(params.learning_rate ?: 0.0001),
+            Channel.value(params.batch_size ?: 1024), Channel.value(params.local_epochs ?: 10),
+            Channel.value(centralModelRole)
+        )
+    } else if (params.action == 'train') {
         required = ['attempt_root', 'round_start_bundle', 'site_id', 'round_id', 'attempt_id', 'experiment_id',
                     'config_hash', 'round_start_checkpoint_id', 'mu', 'schema_hash', 'checkpoint_schema', 'train_manifest',
                     'validation_manifest', 'reference', 'parabricks_reference', 'reference_fai', 'example_info', 'dv_config', 'input_allowlist_root',
@@ -259,7 +376,7 @@ workflow {
             Channel.fromPath(params.round_start_bundle, checkIfExists: true),
             Channel.value(params.shared_checkpoint_root)
         )
-        site_inputs = PrepareSiteDatasets(
+        site_inputs = PrepareTrainingDatasets(
             gate,
             Channel.fromPath(params.train_manifest, checkIfExists: true),
             Channel.fromPath(params.validation_manifest, checkIfExists: true),
@@ -270,7 +387,7 @@ workflow {
             Channel.fromPath(params.silo_assignments, checkIfExists: true),
             Channel.fromPath(params.relatedness_audit, checkIfExists: true),
             Channel.fromPath(params.silo_diagnostics, checkIfExists: true),
-            Channel.value(params.site_id), Channel.value(params.reference_build),
+            Channel.value(params.site_id), Channel.value('client'), Channel.value(params.reference_build),
             Channel.value(params.input_allowlist_root), Channel.value(params.make_examples_image),
             Channel.value(params.samtools_executable), Channel.value(params.singularity_executable),
             Channel.value(params.shuffle_python), Channel.value(params.shuffle_script),
@@ -317,6 +434,6 @@ workflow {
             Channel.fromPath(params.silo_diagnostics, checkIfExists: true)
         )
     } else if (params.action != 'preflight') {
-        error "action must be preflight, train, or evaluate"
+        error "action must be preflight, central_baseline_train, central_pretrain, train, or evaluate"
     }
 }

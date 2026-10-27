@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate server-owned model VCFs from a committed global checkpoint and run hap.py.
 
-All runtime paths and the optional centralized engine are supplied by a private
+All runtime paths and the required centralized WES model bundle are supplied by a private
 server YAML file. The locked benchmark manifest is validated before any call;
 client manifests never enter this controller.
 """
@@ -72,7 +72,7 @@ def main() -> int:
     ap.add_argument("--checkpoint-bundle", required=True, type=Path)
     ap.add_argument("--round-id", required=True, type=int)
     ap.add_argument("--model-id", required=True)
-    ap.add_argument("--split", required=True, choices=("server_eval_test", "server_eval_validation"))
+    ap.add_argument("--split", required=True, choices=("server_eval_test",))
     ap.add_argument("--config-hash", required=True)
     args = ap.parse_args()
     if args.split != "server_eval_test":
@@ -84,14 +84,13 @@ def main() -> int:
     required = {
         "input_allowlist_root", "artifact_allowlist_root", "runtime_allowlist_root", "output_root",
         "benchmark_manifest", "reference", "parabricks_reference", "reference_fai", "sdf", "example_info", "checkpoint_schema",
-        "stock_bundle", "base_checkpoint_index", "base_checkpoint_data",
+        "stock_bundle", "centralized_finetuned_bundle", "base_checkpoint_index", "base_checkpoint_data",
         "silo_assignments", "relatedness_audit", "silo_diagnostics", "samtools",
         "bcftools", "singularity", "training_image", "parabricks_image", "tensorrt_image",
         "onnx_python", "happy_python", "hap_executable", "trtexec", "caller_settings", "reference_build",
     }
-    optional = {"centralized_finetuned_bundle"}
-    if (not isinstance(cfg, dict) or set(cfg) - required - optional or required - set(cfg)):
-        raise SystemExit(f"evaluation runtime config requires {sorted(required)} and optionally {sorted(optional)}")
+    if not isinstance(cfg, dict) or set(cfg) != required:
+        raise SystemExit(f"evaluation runtime config keys must be exactly {sorted(required)}")
     input_root = Path(cfg["input_allowlist_root"]).expanduser().resolve(strict=True)
     artifact_root = Path(cfg["artifact_allowlist_root"]).expanduser().resolve(strict=False)
     runtime_root = Path(cfg["runtime_allowlist_root"]).expanduser().resolve(strict=True)
@@ -111,11 +110,9 @@ def main() -> int:
         if not path_is_within(path, input_root):
             raise SystemExit(f"server evaluation input {name} escapes its allowlist")
         cfg[name] = str(path)
-    centralized_bundle = None
-    if cfg.get("centralized_finetuned_bundle"):
-        centralized_bundle = Path(cfg["centralized_finetuned_bundle"]).expanduser().resolve(strict=True)
-        if not path_is_within(centralized_bundle, artifact_root):
-            raise SystemExit("centralized fine-tuned bundle escapes server artifact allowlist")
+    centralized_bundle = Path(cfg["centralized_finetuned_bundle"]).expanduser().resolve(strict=True)
+    if not path_is_within(centralized_bundle, artifact_root):
+        raise SystemExit("centralized fine-tuned bundle escapes server artifact allowlist")
     runtime_files = ("samtools", "bcftools", "singularity", "training_image", "parabricks_image",
                      "tensorrt_image", "onnx_python", "happy_python", "hap_executable", "trtexec")
     for name in runtime_files:
@@ -161,12 +158,10 @@ def main() -> int:
     schema_hash = fed_manifest["schema_hash"]
     model_bundles = [("stock", stock_bundle, stock_manifest, None),
                      ("federated_final", fed_bundle, fed_manifest, None)]
-    if centralized_bundle is not None:
-        central_manifest = json.loads((centralized_bundle / "manifest.json").read_text(encoding="utf-8"))
-        central_bundle, central_manifest = alias_bundle(
-            centralized_bundle, model_bundle_root / "centralized_finetuned.bundle", model_id="centralized_finetuned"
-        )
-        model_bundles.insert(1, ("centralized_finetuned", central_bundle, central_manifest, None))
+    central_bundle, central_manifest = alias_bundle(
+        centralized_bundle, model_bundle_root / "centralized_finetuned.bundle", model_id="centralized_finetuned"
+    )
+    model_bundles.insert(1, ("centralized_finetuned", central_bundle, central_manifest, None))
     for model_id, bundle_path, model_manifest, _ in model_bundles:
         payload_name = model_manifest.get("payload_file")
         if not isinstance(payload_name, str) or not payload_name:

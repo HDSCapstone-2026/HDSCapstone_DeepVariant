@@ -29,17 +29,38 @@ runtime:
   training_image: google/deepvariant:1.10.0-gpu
   calling_image: nvcr.io/nvidia/clara/clara-parabricks:4.7.1-1
 data:
-  # IGSR Phase 3 WES on GRCh38 is the public candidate; rows still need
-  # sample-level capture metadata, target BEDs, and manifest audit.
-  manifest_version: igsr_phase3_exome_grch38_candidate_v1
+  # 1KGP WES reads with matched 1KGP high-coverage WGS genotype labels.
+  # The actual sample inventory, capture metadata, and paths are not staged.
+  manifest_version: 1kgp_wes_matched_wgs_chr1_19_candidate_v2
   reference_build: GRCh38
-  capture_kit: sample_specific_IGSR_exome_library_metadata
+  capture_kit: sample_specific_1kgp_exome_library_metadata
+cohort:
+  source: 1kgp_wes_matched_wgs
+  development_fraction: 0.80
+  test_fraction: 0.20
+  # These are fractions within the 80% development pool: 60% central
+  # pretraining and 40% federated training. The baseline uses all development.
+  central_fraction: 0.60
+  federated_fraction: 0.40
+  # Validation is carved out inside each allocation. Both arms therefore use
+  # approximately 72% of all eligible samples for optimizer updates and 8% for
+  # validation, while the same family-disjoint 20% remains locked for testing.
+  central_roles:
+    train: 0.90
+    validation: 0.10
+  client_roles:
+    train: 0.90
+    validation: 0.10
+  cross_population_mix_fraction: 0.20
+  chromosomes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
 checkpoint:
   schema_version: "1.0.0"
   gate_status: blocked
 evaluation:
-  validation_manifest: /server/allowlisted/path/validation.csv
-  test_manifest: /server/allowlisted/path/locked_test.csv
+  # Pooled validation from the 80% development pool for the centralized arm.
+  validation_manifest: /server/allowlisted/path/centralized_validation.csv
+  # Family-disjoint 20% 1KGP test set; used only for final locked evaluation.
+  test_manifest: /server/allowlisted/path/server_eval_test.csv
   eval_every_round: false
   happy_version: "0.3.14"
   engine: vcfeval

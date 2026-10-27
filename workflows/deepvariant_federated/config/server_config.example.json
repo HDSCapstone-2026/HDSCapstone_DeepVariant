@@ -1,7 +1,7 @@
 {
   "federation_config": "/server/inputs/federation.yaml",
   "checkpoint_schema": "/server/inputs/checkpoints/federated_schema.json",
-  "initial_bundle": "/server/inputs/checkpoints/wgs_initial_global.bundle",
+  "initial_bundle": "/server/inputs/checkpoints/hybrid_central_pretrain.bundle",
   "model_root": "/server/experiment/wes_deepvariant_fedprox_v1/server/global_models",
   "server_output_allowlist_root": "/server/experiment/wes_deepvariant_fedprox_v1/server",
   "proxy_site_allowlist": "/server/inputs/audits/trusted_flower_proxy_site_map.json",

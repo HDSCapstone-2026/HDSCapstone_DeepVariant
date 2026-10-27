@@ -51,6 +51,9 @@ def interval(region: str, lengths: dict[str, int]) -> tuple[str, int, int]:
         raise ValueError(f"region contig absent from reference: {contig}")
     if start < 1 or end < start or end > lengths[contig]:
         raise ValueError(f"region is outside reference bounds: {region}")
+    chromosome = contig.removeprefix("chr")
+    if chromosome not in {str(value) for value in range(1, 20)}:
+        raise ValueError(f"region is outside the configured chr1-chr19 pilot scope: {region}")
     return contig, start, end
 
 
@@ -99,12 +102,15 @@ def validate_manifest(manifest: Path, fai: Path, *, purpose: str, expected_build
                       silo_assignments: Path | None = None, relatedness_audit: Path | None = None,
                       silo_diagnostics: Path | None = None, input_allowlist_root: Path | None = None,
                       expected_site_id: str | None = None) -> int:
-    if purpose not in {"client", "server"}:
-        raise ValueError("purpose must be client or server")
-    if purpose == "client" and (not isinstance(expected_site_id, str) or not expected_site_id.strip()):
-        raise ValueError("client manifest validation requires the requesting --expected-site-id")
+    training_purposes = {"client", "central", "central_baseline"}
+    if purpose not in training_purposes | {"server"}:
+        raise ValueError("purpose must be client, central, central_baseline, or server")
+    if purpose in training_purposes and (not isinstance(expected_site_id, str) or not expected_site_id.strip()):
+        raise ValueError(f"{purpose} manifest validation requires --expected-site-id")
+    if purpose in {"central", "central_baseline"} and expected_site_id != "CENTRAL":
+        raise ValueError(f"{purpose} manifests must bind to expected site CENTRAL")
     if purpose == "server" and expected_site_id is not None:
-        raise ValueError("--expected-site-id applies only to client manifests")
+        raise ValueError("--expected-site-id applies only to training manifests")
     if input_allowlist_root is None:
         raise ValueError("an input allowlist root is required")
     input_root = input_allowlist_root.expanduser().resolve(strict=False)
@@ -132,7 +138,10 @@ def validate_manifest(manifest: Path, fai: Path, *, purpose: str, expected_build
         if not path_is_within(audit_path, input_root):
             raise ValueError(f"population assignment audit escapes the input allowlist: {audit_path}")
     assignments = read_table(silo_assignments)
-    assignment_columns = {"sample_id", "silo_id", "effective_split", "family_id", "family_leakage_check"}
+    assignment_columns = {
+        "sample_id", "silo_id", "effective_split", "family_id", "family_leakage_check",
+        "cohort_partition", "cohort_role", "site_id",
+    }
     if not assignments or assignment_columns - set(assignments[0]):
         raise ValueError(f"silo assignment table requires columns: {sorted(assignment_columns)}")
     assignment_by_sample = {row["sample_id"]: row for row in assignments}
@@ -182,21 +191,34 @@ def validate_manifest(manifest: Path, fai: Path, *, purpose: str, expected_build
         split = row["split"]
         if split not in ALLOWED_SPLITS:
             raise ValueError(f"line {line_no}: unrecognized split {split!r}")
-        if purpose == "client" and split in server_splits:
-            raise ValueError(f"line {line_no}: server evaluation data cannot be supplied to a client")
-        if purpose == "server" and split in client_splits:
-            raise ValueError(f"line {line_no}: server evaluation manifest cannot contain client data")
+        if purpose in training_purposes and split in server_splits:
+            raise ValueError(f"line {line_no}: evaluation data cannot be supplied to a training process")
+        if purpose == "server" and split != "server_eval_test":
+            raise ValueError(f"line {line_no}: locked server test manifest must contain only server_eval_test rows")
         if expected_build and row["reference_build"] != expected_build:
             raise ValueError(f"line {line_no}: reference build differs from configured build")
         assignment = assignment_by_sample.get(row["sample_id"])
         if assignment is None:
             raise ValueError(f"line {line_no}: sample is absent from audited population silo assignments")
+        if purpose == "client" and (assignment["cohort_partition"] != "federated"
+                                     or assignment["site_id"] != expected_site_id):
+            raise ValueError(f"line {line_no}: client sample is not in its assigned federated site")
+        if purpose == "central" and (assignment["cohort_partition"] != "central"
+                                      or assignment["site_id"] != "CENTRAL"):
+            raise ValueError(f"line {line_no}: central sample is outside the central allocation")
+        if purpose == "central_baseline" and assignment["cohort_partition"] not in {"central", "federated"}:
+            raise ValueError(f"line {line_no}: centralized baseline sample is outside the 80% development pool")
+        if purpose == "server" and (assignment["cohort_partition"] != "test"
+                                     or assignment["cohort_role"] != "locked_test"):
+            raise ValueError(f"line {line_no}: server test sample is outside the top-level locked-test partition")
         expected_split = {"train": "train", "validation": "validation",
                           "server_eval_validation": "validation", "server_eval_test": "test"}[split]
         if assignment.get("effective_split") != expected_split:
             raise ValueError(f"line {line_no}: split disagrees with audited assignment for {row['sample_id']}")
         if assignment.get("family_leakage_check") != "PASS":
             raise ValueError(f"line {line_no}: family leakage audit failed for {row['sample_id']}")
+        if split in client_splits and assignment.get("cohort_role") != split:
+            raise ValueError(f"line {line_no}: manifest split disagrees with cohort role for {row['sample_id']}")
         assigned_family = assignment.get("family_id", "")
         if row.get("family_id") and assigned_family not in {"", "NA", row["family_id"]}:
             raise ValueError(f"line {line_no}: family_id differs from audited assignment")
@@ -204,10 +226,12 @@ def validate_manifest(manifest: Path, fai: Path, *, purpose: str, expected_build
         # ``silo_AFR``; the Flower allowlist uses the corresponding site ID
         # ``AFR``. Normalize only that established prefix at this boundary.
         assigned_site = normalize_site(assignment.get("silo_id", ""))
-        if split in client_splits and row.get("site_id") != assigned_site:
+        if purpose == "client" and split in client_splits and row.get("site_id") != assigned_site:
             raise ValueError(f"line {line_no}: site_id disagrees with audited silo for {row['sample_id']}")
         if purpose == "client" and row.get("site_id") != expected_site_id:
             raise ValueError(f"line {line_no}: client row is assigned to {row.get('site_id')!r}, expected site {expected_site_id!r}")
+        if purpose in {"central", "central_baseline"} and row.get("site_id") != "CENTRAL":
+            raise ValueError(f"line {line_no}: {purpose} row must be consumed at CENTRAL")
         key = (row["sample_id"], row["region"], split)
         if key in seen:
             raise ValueError(f"line {line_no}: duplicate sample-region-split row {key}")
@@ -280,13 +304,13 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--fai", type=Path, required=True)
-    parser.add_argument("--purpose", choices=("client", "server"), required=True)
+    parser.add_argument("--purpose", choices=("client", "central", "central_baseline", "server"), required=True)
     parser.add_argument("--reference-build")
     parser.add_argument("--silo-assignments", type=Path, required=True)
     parser.add_argument("--relatedness-audit", type=Path, required=True)
     parser.add_argument("--silo-diagnostics", type=Path, required=True)
     parser.add_argument("--input-allowlist-root", type=Path, required=True)
-    parser.add_argument("--expected-site-id", help="required for client manifests; bind rows to this requesting site")
+    parser.add_argument("--expected-site-id", help="bind a client to its site, or a central training manifest to CENTRAL")
     args = parser.parse_args(argv)
     try:
         count = validate_manifest(args.manifest, args.fai, purpose=args.purpose,

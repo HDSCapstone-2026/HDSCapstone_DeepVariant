@@ -1,14 +1,20 @@
-# Public data source plan for the first WES pilot.
-# This file is descriptive; it contains no private paths or staged file checksums.
-cohort_version: igsr_phase3_exome_grch38_with_giab_hg001_wes_v1_candidate
+# Public data source plan. Descriptive only: no private paths/checksums here.
+cohort_version: 1kgp_wes_matched_30x_wgs_chr1_19_candidate_v2
 status: candidate_not_staged_or_audited
+source_design:
+  exome_reads: 1KGP exome CRAMs with sample-level capture metadata
+  genotype_labels: matched 1KGP high-coverage WGS genotype VCFs
+  label_use: training, validation, and held-out test comparator, assigned by individual/family partition
+  reference_build: GRCh38
+  chromosome_scope: chr1-chr19
+  client_test_data: forbidden
+  giab_hg001: not_used_in_this_1kgp_cohort_design
+  test_interpretation: WES-to-WGS genotype concordance; not independent truth accuracy
 reference:
-  build: GRCh38
   fasta_source: workflows/deepvariant_centralized/environment_setup.sh
-  compatibility_rule: use the exact centralized GRCh38 full-analysis reference and matching Parabricks reference
-clients:
-  source: IGSR 1000 Genomes Phase 3 exome alignments, GRCh38 reanalysis (2,692 samples reported)
-  portal: https://www.internationalgenome.org/data-portal/data-collection/1000genomes/
+  compatibility_rule: exact centralized GRCh38 full-analysis reference and matching Parabricks reference
+sources:
+  exome_collection: https://www.internationalgenome.org/data-portal/data-collection/1000genomes/
   phase3_alignment_index: https://www.internationalgenome.org/announcements/official-release-phase3-alignment-data-available-2013-05-25/
   grch38_exome_release: https://www.internationalgenome.org/announcements/grch38-alignments-exome-and-high-coverage-1000-genomes-data-2015-12-16/
   high_coverage_release: https://www.internationalgenome.org/announcements/3202-samples-at-high-coverage-from-NYGC/
@@ -16,15 +22,17 @@ clients:
   high_coverage_genotype_vcf_directory: ftp://ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000G_2504_high_coverage/working/20201028_3202_raw_GT_with_annot/
   high_coverage_phased_vcf_directory: ftp://ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000G_2504_high_coverage/working/20201028_3202_phased/
   sample_metadata: https://www.internationalgenome.org/faq/where-can-i-find-a-list-of-the-sequencing-and-analysis-done-for-each-individual/
-  file_types: [CRAM, CRAI]
-  site_assignment: AFR/AMR/EAS/EUR/SAS from the audited Phase 3 population panel
-  initial_selection_pool: original 2,504 Phase 3 panel; intersect with available GRCh38 exome CRAMs, matched WGS calls, and verified capture metadata, then remove related individuals/families using the repository audit rather than assuming the panel is unrelated
-  label_source: extract the sample genotype from the matched 30x GRCh38 NYGC high-coverage multi-sample VCF, restricted to the sample-specific WES target and callable bases
-  label_use: client training labels only; not benchmark truth
+eligibility:
+  rule: >-
+    Include a sample only when its WES CRAM/CRAI and matched 30x WGS genotype
+    call are available, the sample identity is verified, and reference,
+    population, family, capture-kit, target, and callable-region metadata pass audit.
   required_per_sample_metadata:
     - sample_id
     - individual_id
     - family_id
+    - father_id
+    - mother_id
     - population
     - superpopulation
     - exome_alignment_url
@@ -42,30 +50,50 @@ clients:
     - matched_label_vcf_checksum
     - callable_mask_url
     - callable_mask_checksum
-  selection_rule: >-
-    Keep samples only after CRAM/index, sample identity, superpopulation, target BED,
-    reference build, matched label source, callable mask, and relatedness are verified.
-    Preserve kit and target strata; do not force all rows to one kit.
+  label_preparation: extract matched sample genotype from the 30x multi-sample VCF and restrict to capture-target/callable intersections on chr1-chr19
+  family_safety: require pedigree parent references and a non-empty audited close-relatedness edge file; keep connected family components in one allocation and one role
+partition:
+  locked_test_fraction_of_eligible_cohort: 0.20
+  development_fraction_of_eligible_cohort: 0.80
+  central_seed_fraction_of_development_pool: 0.60
+  federated_fraction_of_development_pool: 0.40
+  central_roles_within_central_allocation:
+    train: 0.90
+    validation: 0.10
+  client_roles_within_each_silo:
+    train: 0.90
+    validation: 0.10
+  central_distribution: stratify assignment to preserve the eligible cohort superpopulation proportions
+  federated_silos: [AFR, AMR, EAS, EUR, SAS]
+  population_enrichment: match family components to their primary superpopulation, with configured deterministic cross-population mixing
+  family_groups_indivisible: true
+  rounding: achieved sample fractions can differ from targets because families cannot be split
+central_training:
+  centralized_comparator_reads: all development-pool 1KGP WES CRAMs (80% of eligible cohort)
+  hybrid_pretraining_reads: central_train 1KGP WES CRAMs only (60% of development pool; 48% of eligible cohort)
+  labels: matched 1KGP 30x WGS calls
+  centralized_comparator_validation: pooled development validation role
+  hybrid_pretraining_validation: central_validation only
+  test_manifest_available_to_training: false
+federated_training:
+  reads: site-local 1KGP WES CRAMs only
+  labels: matched 1KGP 30x WGS calls
+  validation: local validation only
+  test_manifest_available_to_training: false
 server_eval_test:
-  source: GIAB HG001/NA12878 TruSeq Exome public alignment, realigned to GRCh38, plus NIST GRCh38 benchmark calls
-  sequence_and_alignment_index: https://github.com/genome-in-a-bottle/giab_data_indexes
-  original_grch37_alignment: ftp://ftp-trace.ncbi.nih.gov/ReferenceSamples/giab/data/NA12878/Nebraska_NA12878_HG001_TruSeq_Exome/NIST-hg001-7001-ready.bam
-  original_target_bed: ftp://ftp-trace.ncbi.nih.gov/ReferenceSamples/giab/data/NA12878/Nebraska_NA12878_HG001_TruSeq_Exome/TruSeq_exome_targeted_regions.hg19.bed
-  required_reference_preparation: recover and realign reads to the exact centralized GRCh38 FASTA; lift target BED from GRCh37 with a pinned chain file and validate
-  benchmark_directory: https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/release/NA12878_HG001/NISTv4.2.1/GRCh38/
-  truth_vcf_and_confidence_bed: workflows/deepvariant_centralized/environment_setup.sh
-  capture_kit: Illumina TruSeq Exome; verify against the GIAB source record before staging
-  reference_rule: >-
-    If the selected public WES alignment is not aligned to the exact centralized GRCh38
-    reference, align its public FASTQs to that reference; do not lift a CRAM header or
-    relabel the reference build.
-  benchmark_region_rule: intersect the exact sample target BED with the NIST GIAB benchmark BED; record and checksum the result
-  leakage_rule: HG001 and any related individual are forbidden from all client train and validation manifests
+  source: locked family-disjoint 20% of eligible 1KGP WES samples, selected before development allocation
+  reads: held-out 1KGP WES CRAMs
+  comparator: matched held-out 1KGP 30x WGS genotype VCF
+  region_rule: exact sample-specific capture target intersected with callable/confident WGS regions and chr1-chr19
+  timing: stock baseline and final federated model after round two; no test-based tuning or round selection
 required_audits:
-  - sample/file inventory and checksums
-  - target BED and capture-kit provenance
-  - GRCh38 contig and index compatibility
-  - population assignment and family/relatedness audit
-  - individual/family-level disjoint client and server splits
-  - train and validation manifests per client site
-  - locked server test manifest
+  - eligible sample/file inventory and checksums
+  - WES-to-WGS sample identity matches
+  - capture-kit and target BED provenance per exome library
+  - GRCh38 contig and CRAM/VCF index compatibility
+  - chromosome 1-19 target/callable interval intersections
+  - population assignment and non-empty pedigree/relatedness audit
+  - family-level 80/20 development/test and 60/40 central/federated development split audit
+  - development-pool superpopulation distribution comparison against eligible cohort
+  - client-local train/validation manifests with no test role
+  - central locked test manifest absent from all training configurations

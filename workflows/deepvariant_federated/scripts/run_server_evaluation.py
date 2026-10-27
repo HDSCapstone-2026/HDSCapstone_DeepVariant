@@ -59,7 +59,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--benchmark-manifest", required=True, type=Path)
     ap.add_argument("--model-vcfs", required=True, type=Path)
-    ap.add_argument("--split", choices=("server_eval_validation", "server_eval_test"), required=True)
+    ap.add_argument("--split", choices=("server_eval_test",), required=True)
     ap.add_argument("--reference", required=True, type=Path)
     ap.add_argument("--reference-fai", required=True, type=Path)
     ap.add_argument("--reference-build", required=True)
@@ -153,8 +153,12 @@ def main() -> int:
         for sample_id, region_id in benchmark_keys:
             model_ids = {row["model_id"] for row in models
                          if row["sample_id"] == sample_id and row["region_id"] == region_id}
-            if not {"stock", "federated_final"}.issubset(model_ids):
-                raise SystemExit(f"locked comparison requires stock and federated_final for {sample_id}/{region_id}")
+            required_models = {"stock", "centralized_finetuned", "federated_final"}
+            if not required_models.issubset(model_ids):
+                raise SystemExit(
+                    f"locked comparison requires stock, centralized_finetuned, and federated_final "
+                    f"for {sample_id}/{region_id}"
+                )
     settings_by_sample_region = {}
     for row in models:
         key = (row["sample_id"], row["region_id"])
@@ -277,6 +281,8 @@ def main() -> int:
             confidence_bases += sum(end - start for start, end in merged)
         metadata = {
             "evaluation_type": "server_happy", "split": args.split,
+            "label_source": "matched_1kgp_high_coverage_wgs_genotypes",
+            "evaluation_interpretation": "wes_to_wgs_genotype_concordance_not_independent_truth_accuracy",
             "model_id": model["model_id"], "checkpoint_id": model["checkpoint_id"],
             "checkpoint_sha256": model["checkpoint_sha256"],
             "round_id": int(model["round_id"]), "sample_id": model["sample_id"], "region_id": model["region_id"],

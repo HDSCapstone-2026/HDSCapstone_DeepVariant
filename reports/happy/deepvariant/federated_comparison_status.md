@@ -28,7 +28,16 @@ the DeepVariant FedProx training hook and Flower client dispatch, plus a server
 controller that generates calls from a committed global bundle and runs
 hap.py. These paths have not been executed on Cannon. WES inputs and manifests
 are not yet staged/audited, and the tensor, EMA, and inference compatibility
-gate remains blocked. The three-model WES comparison has not been run. Once
-those gates pass, evaluate stock, the centralized checkpoint, and the final
-federated model on one locked server WES manifest and report per sample and
-region; do not pool metrics by a simple arithmetic mean.
+gate remains blocked. The pilot uses matched 1KGP WES exome reads and 1KGP
+high-coverage WGS genotype calls. It first holds out a family-disjoint 20%
+test set, then divides the remaining 80% development pool 60/40 between hybrid
+central pretraining and five population-enriched federated silos. The
+centralized comparator trains on the full same 80% development pool; the
+hybrid model centrally pretrains on 60% of development and federates over the
+other 40%. After
+gates pass, compare stock, centralized, and final hybrid/federated models on
+the same locked 1KGP individuals and chr1-19 intervals. The expectation of
+near-perfect, similar metrics is a hypothesis, not an observed outcome.
+Interpret hap.py results as WES-to-WGS genotype concordance, not independent
+truth accuracy, and report per sample/region rather than pooling with a simple
+arithmetic mean.

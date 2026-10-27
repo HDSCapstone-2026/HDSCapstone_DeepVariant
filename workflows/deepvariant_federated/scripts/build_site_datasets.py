@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Build one silo's train/tune TFRecords from its audited WES manifests.
+"""Build one central or site allocation's train/tune TFRecords from manifests.
 
-This controller runs on the site allocation. It streams only manifest-listed
-CRAM intervals, calls the pinned Parabricks make_examples image, then shuffles
-each role and writes the DeepVariant dataset config files. Paths are checked
-again here because this script is the last boundary before reading labels.
+This controller runs on the corresponding central or site allocation. It
+streams only manifest-listed CRAM intervals, calls the pinned Parabricks
+make_examples image, then shuffles each role and writes the DeepVariant
+dataset config files. Paths are checked again here because this script is the
+last boundary before reading labels.
 """
 
 from __future__ import annotations
@@ -83,7 +84,7 @@ def main() -> int:
         "tune": table(args.validation_manifest),
     }
     if not rows_by_split["train"] or not rows_by_split["tune"]:
-        raise SystemExit("client needs non-empty train and validation manifests")
+        raise SystemExit("training allocation needs non-empty train and validation manifests")
     for role, rows in rows_by_split.items():
         manifest = args.train_manifest if role == "train" else args.validation_manifest
         target_dir = output / role

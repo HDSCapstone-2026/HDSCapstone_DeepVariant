@@ -4,7 +4,7 @@ input_allowlist_root: /server/inputs
 artifact_allowlist_root: /server/experiment/wes_deepvariant_fedprox_v1/artifacts
 runtime_allowlist_root: /server/runtime
 output_root: /server/experiment/wes_deepvariant_fedprox_v1/artifacts/evaluation
-benchmark_manifest: /server/inputs/manifests/locked_hg001_wes_test.csv
+benchmark_manifest: /server/inputs/manifests/server_eval_test.csv
 reference_build: GRCh38
 reference: /server/inputs/reference/GRCh38.fa
 parabricks_reference: /server/inputs/reference/GRCh38_pb.fa
@@ -13,14 +13,14 @@ sdf: /server/inputs/reference/GRCh38_full.sdf
 example_info: /server/inputs/checkpoints/wgs_pretrained/model.example_info.json
 checkpoint_schema: /server/inputs/checkpoints/wgs_pretrained/federated_schema.json
 stock_bundle: /server/inputs/checkpoints/wgs_pretrained/stock.bundle
-# Optional, but required for a three-model report when a compatible centralized
-# fine-tuned checkpoint has been trained on the same pilot training cohort.
-centralized_finetuned_bundle: null
+# Required for the fixed stock / centralized / federated comparison.
+# Export this bundle from central_baseline_train (the pooled 80% arm) after the checkpoint gate passes.
+centralized_finetuned_bundle: /server/experiment/wes_deepvariant_fedprox_v1/artifacts/checkpoint_bundles/centralized_finetuned.bundle
 base_checkpoint_index: /server/inputs/checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.index
 base_checkpoint_data: /server/inputs/checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.data-00000-of-00001
-silo_assignments: /server/inputs/audits/population_silo_assignments.tsv
+silo_assignments: /server/inputs/audits/cohort_assignments.tsv
 relatedness_audit: /server/inputs/audits/relatedness_audit.tsv
-silo_diagnostics: /server/inputs/audits/population_silo_diagnostics.json
+silo_diagnostics: /server/inputs/audits/cohort_diagnostics.json
 samtools: /server/runtime/bin/samtools
 bcftools: /server/runtime/bin/bcftools
 singularity: /server/runtime/bin/singularity_wrapper

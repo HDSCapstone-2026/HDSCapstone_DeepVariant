@@ -21,6 +21,10 @@ EXPECTED_KEYS = {
     "training": {"local_epochs", "batch_size", "learning_rate", "optimizer", "momentum", "use_ema", "ema_momentum", "fedprox_hook_status"},
     "runtime": {"make_examples_image", "training_image", "calling_image"},
     "data": {"manifest_version", "reference_build", "capture_kit"},
+    "cohort": {
+        "source", "development_fraction", "test_fraction", "central_fraction", "federated_fraction", "central_roles",
+        "client_roles", "cross_population_mix_fraction", "chromosomes",
+    },
     "checkpoint": {"schema_version", "gate_status"},
     "evaluation": {"validation_manifest", "test_manifest", "eval_every_round", "happy_version", "engine"},
     "storage": {"experiment_root", "scratch_root"},
@@ -98,6 +102,37 @@ def validate_federated_config(config: Any) -> dict[str, Any]:
     data = config["data"]
     if any(not isinstance(data[key], str) or not data[key].strip() for key in data):
         raise ContractError("data fields must be non-empty strings")
+    cohort = config["cohort"]
+    if cohort["source"] != "1kgp_wes_matched_wgs":
+        raise ContractError("cohort.source must be 1kgp_wes_matched_wgs")
+
+    def fraction(value: Any, label: str) -> float:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ContractError(f"{label} must be a number in [0, 1]")
+        result = float(value)
+        if not math.isfinite(result) or not 0 <= result <= 1:
+            raise ContractError(f"{label} must be a number in [0, 1]")
+        return result
+
+    development_fraction = fraction(cohort["development_fraction"], "cohort.development_fraction")
+    test_fraction = fraction(cohort["test_fraction"], "cohort.test_fraction")
+    if not math.isclose(development_fraction + test_fraction, 1.0, abs_tol=1e-9):
+        raise ContractError("cohort development_fraction and test_fraction must sum to 1")
+    central_fraction = fraction(cohort["central_fraction"], "cohort.central_fraction")
+    federated_fraction = fraction(cohort["federated_fraction"], "cohort.federated_fraction")
+    if not math.isclose(central_fraction + federated_fraction, 1.0, abs_tol=1e-9):
+        raise ContractError("cohort central_fraction and federated_fraction must sum to 1")
+    for section in ("central_roles", "client_roles"):
+        roles = cohort[section]
+        expected_roles = {"train", "validation"}
+        if not isinstance(roles, dict) or set(roles) != expected_roles:
+            raise ContractError(f"cohort.{section} keys must be exactly {sorted(expected_roles)}")
+        values = [fraction(roles[key], f"cohort.{section}.{key}") for key in expected_roles]
+        if not math.isclose(sum(values), 1.0, abs_tol=1e-9) or any(value == 0 for value in values):
+            raise ContractError(f"cohort.{section} fractions must be positive and sum to 1")
+    fraction(cohort["cross_population_mix_fraction"], "cohort.cross_population_mix_fraction")
+    if not isinstance(cohort["chromosomes"], list) or cohort["chromosomes"] != list(range(1, 20)):
+        raise ContractError("cohort.chromosomes must be the ordered autosome list 1 through 19")
     checkpoint = config["checkpoint"]
     if checkpoint["gate_status"] not in {"blocked", "validated"}:
         raise ContractError("checkpoint.gate_status must be blocked or validated")
