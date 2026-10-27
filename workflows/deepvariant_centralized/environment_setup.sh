@@ -26,6 +26,10 @@ pull pb_train_4.3.2-1.sif      docker://nvcr.io/nvidia/clara/deepvariant_train:4
 pull tensorrt_10.14.sif        docker://nvcr.io/nvidia/tensorrt:26.01-py3     # must report TensorRT 10.14.x (BuildPbEngine checks)
 pull glnexus_v1.4.3.sif        docker://ghcr.io/dnanexus-rnd/glnexus:v1.4.3
 
+export APPTAINER_CACHEDIR=/n/netscratch/sromerobrufau_lab/Lab/amanjon/cache/apptainer
+export SINGULARITY_CACHEDIR=$APPTAINER_CACHEDIR
+export NXF_TEMP=/n/netscratch/sromerobrufau_lab/Lab/amanjon/cache/nxf_tmp
+
 # tf2onnx env; pin tensorflow to the version inside the DV container so the SavedModel loads cleanly
 if ! conda info --envs | grep -q dv_onnx; then
     DV_TF=$(singularity exec ./containers/deepvariant_latest-gpu.sif python3 -c "import tensorflow as tf; print(tf.__version__)")
@@ -34,6 +38,8 @@ if ! conda info --envs | grep -q dv_onnx; then
     pip install "tensorflow-cpu==${DV_TF}" "tf2onnx==1.16.1" "onnx==1.16.2"   # newer onnx needs ml_dtypes>=0.5, which TF pins lower
     conda deactivate
 fi
+
+conda config --add pkgs_dirs /n/netscratch/sromerobrufau_lab/Lab/amanjon/cache/conda_pkgs
 
 # set up nextflow
 setup_nextflow() {

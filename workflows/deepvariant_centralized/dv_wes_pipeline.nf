@@ -90,6 +90,28 @@ process ExtractTruth {
         bcftools index -t ${rt}_truth.vcf.gz
         awk -v c="${chrom}" '\$1 == c' ${t[2]} > ${rt}_confident.bed   # GIAB high-confidence regions for tuning/validation
         """
+    } else if (region == 'exome') {
+        def chroms = (1..22).collect { "chr${it}" }.join(' ')
+        """
+        for c in ${chroms}; do
+          vcf=\$(echo '${params.kg_label_pattern}' | sed "s/{chrom}/\$c/")
+          awk -v c=\$c '\$1 == c' ${params.kg_exome_bed} > \${c}.bed
+          if bcftools view -h \$vcf | grep -q '^##contig=<ID=chr'; then
+            cp \${c}.bed q.bed; echo "\$c \$c" > map.txt
+          else
+            sed 's/^chr//' \${c}.bed > q.bed; echo "\${c#chr} \$c" > map.txt
+          fi
+          bcftools view -s ${samp_id} -R q.bed -f PASS,. -v snps,indels \$vcf -Ou \\
+            | bcftools view -i 'GT="alt"' -Ou \\
+            | bcftools annotate --rename-chrs map.txt -Ou \\
+            | bcftools norm -d all -Ob -o part_\${c}.bcf
+        done
+        bcftools concat \$(for c in ${chroms}; do echo part_\${c}.bcf; done) -Ou \\
+          | bcftools sort -T ./sort_tmp -Oz -o ${rt}_truth.vcf.gz
+        bcftools index -t ${rt}_truth.vcf.gz
+        awk '\$1 ~ /^chr([1-9]|1[0-9]|2[0-2])\$/' ${params.kg_exome_bed} > ${rt}_confident.bed
+        [ \$(bcftools view -H ${rt}_truth.vcf.gz | wc -l) -gt 0 ] || { echo "no labels for ${samp_id}" >&2; exit 1; }
+        """
     } else {
         def vcf  = params.kg_label_pattern.replace('{chrom}', chrom)
         def bare = chrom.replaceFirst(/^chr/, '')
@@ -187,7 +209,7 @@ process ShuffleExamples {
 process Pb_Shuffle {
     tag { "${samp_id}_${split}" }
 
-    publishDir {"training/${split}_shuffled"}, mode: 'copy'
+    publishDir {"${params.outdir}/${split}_shuffled"}, mode: 'copy'
 
     input:
     tuple val(samp_id), val(split), path(tfrecords), path(example_info)
@@ -212,7 +234,7 @@ process Train {
     tag { "${samp_id}" }
 
     // publishDir { "training/experiment_${samp_id}" }, mode: 'copy'
-    publishDir { "${params.scratch}/training/experiment_${samp_id}" }, mode: 'copy'
+    publishDir { "${params.outdir}/training/experiment_${samp_id}" }, mode: 'copy'
 
     input:
     tuple val(samp_id), path(train_tfrecords), path(train_pbtxt_ref), path(tune_tfrecords), path(tune_pbtxt_ref), path(example_info)
@@ -229,8 +251,8 @@ process Train {
     """
     TRAIN_N=\$(grep num_examples ${train_pbtxt_ref} | awk '{print \$2}')
     TUNE_N=\$(grep num_examples ${tune_pbtxt_ref} | awk '{print \$2}')
-    TRAIN_PAT=\$(basename "\$(grep tfrecord_path ${train_pbtxt_ref} | cut -d'"' -f2)")
-    TUNE_PAT=\$(basename  "\$(grep tfrecord_path ${tune_pbtxt_ref} | cut -d'"' -f2)")
+    TRAIN_PAT='*_train.tfrecord-*.gz'
+    TUNE_PAT='*_tune.tfrecord-*.gz'
 
     cat > train_local.pbtxt << EOF
     name: "${samp_id}_train"
@@ -258,6 +280,8 @@ process Train {
         --config.learning_rate=0.0001 \\
         --config.batch_size=1024 \\
         --config.warmup_steps=0 \\
+        --config.num_epochs=${params.num_epochs} \\
+        --config.tune_every_steps=5000 \\
         --experiment_dir=\$(pwd)
     rm -rf dvzip
     """
@@ -334,7 +358,7 @@ EOF
 process BuildPbEngine {
     tag { model_tag }
 
-    publishDir { "training/engines" }, mode: 'copy'
+    publishDir { "${params.outdir}/engines" }, mode: 'copy'
 
     input:
     tuple val(model_tag), path(onnx), path(example_info)
@@ -358,8 +382,8 @@ process Pb_DeepVariantCustom {
     tag {"${samp_id}_${region}_${model_tag}"}
 
     // publishDir {"results/${samp_id}/deepvariant_${model_tag}"}, mode: 'copy'
-    publishDir { "${params.scratch}/results/${samp_id}/deepvariant_${model_tag}" }, mode: 'copy', pattern: '*.g.vcf.gz'
-    publishDir { "results/${samp_id}/deepvariant_${model_tag}" },                   mode: 'copy', pattern: '*[!g].vcf.gz*'
+    publishDir { "${params.outdir}/${samp_id}/deepvariant_${model_tag}" }, mode: 'copy', pattern: '*.g.vcf.gz'
+    publishDir { "${params.outdir}/${samp_id}/deepvariant_${model_tag}" },                   mode: 'copy', pattern: '*[!g].vcf.gz*'
 
     input:
     tuple val(samp_id), val(region), path(bam_file), path(bai_file), path(targets_bed), val(model_tag), path(engine)
@@ -398,8 +422,8 @@ process Pb_DeepVariantStock {
     tag { "${samp_id}_${region}_stock" }
 
     // publishDir {"results/${samp_id}/deepvariant_stock"}, mode: 'copy'
-    publishDir { "${params.scratch}/results/${samp_id}/deepvariant_stock" }, mode: 'copy', pattern: '*.g.vcf.gz'
-    publishDir { "results/${samp_id}/deepvariant_stock" },                   mode: 'copy', pattern: '*[!g].vcf.gz*'
+    publishDir { "${params.outdir}/${samp_id}/deepvariant_stock" }, mode: 'copy', pattern: '*.g.vcf.gz'
+    publishDir { "${params.outdir}/${samp_id}/deepvariant_stock" },                   mode: 'copy', pattern: '*[!g].vcf.gz*'
 
     input:
     tuple val(samp_id), val(region), path(bam_file), path(bai_file), path(targets_bed)
@@ -438,7 +462,7 @@ process Pb_DeepVariantStock {
 process DeepVariantFineTuned {
     tag { "${samp_id}_${region}_finetuned" }
 
-    publishDir {"results/${samp_id}/deepvariant_finetuned"}, mode: 'copy'
+    publishDir {"${params.outdir}/${samp_id}/deepvariant_finetuned"}, mode: 'copy'
 
     input:
     tuple val(samp_id), val(region), path(bam_file), path(bai_file)
@@ -476,7 +500,7 @@ process GLnexus {
     tag { "${region}_${model_tag}" }
 
     // publishDir {"results/joint/${model_tag}"}, mode: 'copy'
-    publishDir { "${params.scratch}/results/joint/${model_tag}" }, mode: 'copy'
+    publishDir { "${params.outdir}/joint/${model_tag}" }, mode: 'copy'
     
     input:
     tuple val(model_tag), val(region), path(gvcfs)
@@ -493,7 +517,7 @@ process GLnexus {
 process ExtractSampleVCF {
     tag { "${samp_id}_${region}_${model_tag}"}
 
-    publishDir {"results/joint/${model_tag}"}
+    publishDir {"${params.outdir}/joint/${model_tag}"}
     
     input:
     tuple val(samp_id), val(region), val(model_tag), path(joint_bcf)
@@ -525,18 +549,26 @@ process RegionBed {
     tuple val(samp_id), val(region), path("${samp_id}_${region.replace(':','_')}.targets.bed")
 
     script:
-    def parts = region.split(':')
-    def chrom = parts[0]
     def out   = "${samp_id}_${region.replace(':','_')}.targets.bed"
-    // region may be a whole chromosome ("chr1") or a window ("chr1:1000-2000")
-    def window = parts.size() > 1 ? "${chrom}\\t${parts[1].split('-')[0]}\\t${parts[1].split('-')[1]}"
+    if (region == 'exome') {
+        """
+        awk '\$1 ~ /^chr([1-9]|1[0-9]|2[0-2])\$/' ${capture_bed} | cut -f1-3 \\
+            | sort -k1,1 -k2,2n | bedtools merge > ${out}
+        test -s ${out} || { echo "No capture targets on chr1-22"; exit 1; }
+        """
+    } else {
+        def parts = region.split(':')
+        def chrom = parts[0]
+        def window = parts.size() > 1 ? "${chrom}\\t${parts[1].split('-')[0]}\\t${parts[1].split('-')[1]}"
                                   : "${chrom}\\t0\\t999999999"
-    """
-    printf "${window}\\n" > window.bed
-    bedtools intersect -a ${capture_bed} -b window.bed \\
-        | sort -k1,1 -k2,2n | bedtools merge > ${out} 
-    test -s ${out} || { echo "No capture targets in ${region}"; exit 1; }
-    """
+        // region may be a whole chromosome ("chr1") or a window ("chr1:1000-2000")
+        """
+        printf "${window}\\n" > window.bed
+        bedtools intersect -a ${capture_bed} -b window.bed \\
+            | sort -k1,1 -k2,2n | bedtools merge > ${out} 
+        test -s ${out} || { echo "No capture targets in ${region}"; exit 1; }
+        """
+    }
 }
 
 process IntersectConfidentBed {
@@ -563,7 +595,7 @@ process IntersectConfidentBed {
 process HapPyEval {
     tag { "${samp_id}_${region}_${model_tag}" }
 
-    publishDir {"results/joint/${model_tag}/happy"}, mode: 'copy'
+    publishDir {"${params.outdir}/joint/${model_tag}/happy"}, mode: 'copy'
 
     input:
     tuple val(samp_id), val(region), val(model_tag), path(vcf), path(vcf_tbi), path(confident_bed), path(truth_vcf), path(truth_vcf_tbi)
@@ -593,7 +625,7 @@ process HapPyEval {
 process ROCplot {
     tag { "${samp_id}_${region}_${model_tag}" }
 
-    publishDir {"results/joint/${model_tag}/happy"}, mode: 'copy'
+    publishDir {"${params.outdir}/joint/${model_tag}/happy"}, mode: 'copy'
 
     input:
     tuple val(samp_id), val(region), val(model_tag), path(happy_outputs)
@@ -623,150 +655,223 @@ def kgExomeUrl(s) {
     return hit.split('\t')[1]
 }
 
+// ---- WHOLE COHORT PROCESSES -------------------------------------------
+process StreamMakeExamples {
+    tag { "${samp_id}_${split}" }
+
+    input:
+    tuple val(samp_id), val(split), val(region), path(truth_vcf), path(truth_vcf_tbi), path(confident_bed), path(targets_bed)
+    path ref
+    path ref_fai
+    path pb_ref
+    path pb_ref_fai
+    path example_info_template
+
+    output:
+    tuple val(samp_id), val(split), path("${samp_id}_${split}.tfrecord-*.gz"), path("example_info.json")
+
+    script:
+    def url = kgExomeUrl(samp_id)            // the same lookup StreamCRAM uses for 1KGP samples
+    def SAM = "singularity exec -B /n ${projectDir}/containers/samtools_latest.sif"
+    def PB  = "singularity exec --nv -B /n ${projectDir}/containers/pb_train_4.3.2-1.sif"
+    """
+    export SINGULARITYENV_SSL_CERT_FILE=${params.cert_path} SINGULARITYENV_CURL_CA_BUNDLE=${params.cert_path}
+    ${SAM} samtools view -b -@ ${task.cpus} -T ${ref} -o reads.bam ${url}
+    ${SAM} samtools index -@ ${task.cpus} reads.bam
+
+    ${PB} pbrun make_examples \\
+        --ref ${pb_ref} --reads reads.bam \\
+        --interval-file ${targets_bed} --use-wes-model \\
+        --truth-variants ${truth_vcf} --confident-regions ${confident_bed} \\
+        --examples ${samp_id}_${split}.tfrecord.gz \\
+        --num-gpus 1 --num-streams-per-gpu 2 --num-cpu-threads-per-stream ${(task.cpus / 2) as int} \\
+        --disable-use-window-selector-model --channel-insert-size
+
+    cp ${example_info_template} example_info.json
+    for s in *.tfrecord-*.gz; do gzip -t "\$s"; done
+    rm -f reads.bam reads.bam.bai
+    """
+}
+
+process StreamCall {
+    tag { "${samp_id}" }
+    publishDir { "${params.outdir}/${samp_id}" }, mode: 'copy', pattern: '*[!g].vcf.gz*'
+
+    input:
+    tuple val(samp_id), val(region), path(targets_bed), path(engine)
+    path ref
+    path ref_fai
+    path pb_ref
+    path pb_ref_fai
+
+    output:
+    tuple val(samp_id), val(region), path("${samp_id}_stock.vcf.gz"), path("${samp_id}_stock.vcf.gz.tbi"),
+          path("${samp_id}_finetuned.vcf.gz"), path("${samp_id}_finetuned.vcf.gz.tbi"),
+          path("${samp_id}_stock.g.vcf.gz"), path("${samp_id}_finetuned.g.vcf.gz")
+
+    script:
+    def is_giab = samp_id ==~ /HG00[1-7]/
+    def url = is_giab ? "${params.giab_bam_base}/${samp_id}${params.giab_bam_suffix}" : kgExomeUrl(samp_id)
+    def SAM = "singularity exec -B /n ${projectDir}/containers/samtools_latest.sif"
+    def PB  = "singularity exec --nv -B /n ${projectDir}/containers/parabricks_4.7.1-1.sif"
+    """
+    export SINGULARITYENV_SSL_CERT_FILE=${params.cert_path} SINGULARITYENV_CURL_CA_BUNDLE=${params.cert_path}
+    ${SAM} samtools view -b -@ ${task.cpus} -T ${ref} -o reads.bam ${url}
+    ${SAM} samtools index -@ ${task.cpus} reads.bam
+
+    ${PB} pbrun deepvariant \\
+        --ref ${pb_ref} \\
+        --in-bam reads.bam \\
+        --interval-file ${targets_bed} \\
+        --use-wes-model \\
+        --disable-small-model \\
+        --out-variants ${samp_id}_stock.g.vcf.gz \\
+        --gvcf \\
+        --num-gpus 1
+
+    ${PB} pbrun deepvariant \\
+        --ref ${pb_ref} \\
+        --in-bam reads.bam \\
+        --interval-file ${targets_bed} \\
+        --use-wes-model \\
+        --pb-model-file ${engine} \\
+        --disable-small-model \\
+        --out-variants ${samp_id}_finetuned.g.vcf.gz \\
+        --gvcf \\
+        --num-gpus 1 \\
+        --num-streams-per-gpu 1
+
+    ls -l *.vcf.gz*
+    rm -f reads.bam reads.bam.bai
+    """
+}
+
+process CountExamples {
+    tag { "${exp}_${split}" }
+    input:
+    tuple val(exp), val(split), path(tfrecords), path(example_info)
+    output:
+    tuple val(exp), val(split), path(tfrecords), path("${split}.dataset_config.pbtxt"), path(example_info)
+    script:
+    """
+    python3 - <<'EOF'
+import glob, gzip, struct, os
+n = 0
+for f in sorted(glob.glob("*.tfrecord-*.gz")):
+    with gzip.open(f, "rb") as fh:
+        while True:
+            h = fh.read(8)
+            if len(h) < 8: break
+            ln = struct.unpack("<Q", h)[0]
+            fh.seek(ln + 8, 1)          # skip length CRC, record, record CRC
+            n += 1
+cwd = os.getcwd()
+open("${split}.dataset_config.pbtxt", "w").write(
+    f'name: "${split}"\\ntfrecord_path: "{cwd}/.tfrecord-*.gz"\\nnum_examples: {n}\\n')
+print("${split}", n)
+EOF
+    """
+}
+
+
 workflow {
-    ref_ch = Channel.fromPath(params.ref_path)
-    ref_fai_ch = Channel.fromPath(params.ref_fai_path)
+    ref_ch          = Channel.fromPath(params.ref_path)
+    ref_fai_ch      = Channel.fromPath(params.ref_fai_path)
+    pb_ref_ch       = Channel.fromPath(params.pb_ref_path)
+    pb_ref_fai_ch   = Channel.fromPath(params.pb_ref_fai_path)
     example_info_ch = Channel.fromPath("${projectDir}/src/example_info_template.json")
-    pb_ref_ch = Channel.fromPath(params.pb_ref_path)
-    pb_ref_fai_ch = Channel.fromPath(params.pb_ref_fai_path)
-
-    training_samples_ch = Channel
-        .fromPath(params.training_samples)
-        .splitCsv(header:true)
-        .map {row -> tuple(row.sample, row.split, row.region)}
-    
-    samples_ch = Channel
-        .fromPath(params.samples)
-        .splitCsv(header:true)
-        .map {row -> tuple(row.sample, row.region)}
-
-    eval_samples_ch = samples_ch.map {s, region -> s}.unique() // WAS --> .filter { it ==~ /HG00[1-7]/ }
-
-    all_regions_ch = samples_ch
-        .mix(training_samples_ch.map {s, split, region -> tuple(s, region)})
-        .unique()
-    
-    bam_ch = StreamCRAM(all_regions_ch, ref_ch.first(), ref_fai_ch.first())
-    indexed = IndexBAM(bam_ch)
-
+    capture_bed_ch  = Channel.fromPath(params.capture_bed)
     training_confident_bed_ch = Channel.fromPath(params.training_confident_bed)
 
-    cohort_regions_ch = training_samples_ch
-        .map { s, split, region -> tuple(s, region) }
+    training_samples_ch = Channel.fromPath(params.training_samples).splitCsv(header: true)
+        .map { row -> tuple(row.sample, row.split, row.region) }
+    samples_ch = Channel.fromPath(params.samples).splitCsv(header: true)
+        .map { row -> tuple(row.sample, row.region) }
+
+    // ---- targets and labels ----------------------------------------------------------
+    all_regions_ch = samples_ch.mix(training_samples_ch.map { s, split, r -> tuple(s, r) }).unique()
+    targets_ch     = RegionBed(all_regions_ch, capture_bed_ch.first())
+    targets_keyed  = targets_ch.map { s, r, tbed -> tuple("${s}_${r}".toString(), tbed) }
+
+    label_regions = training_samples_ch.map { s, split, r -> tuple(s, r) }
+        .mix(samples_ch.filter { s, r -> !(s ==~ /HG00[1-7]/) })      // 1KGP test samples need labels too
         .unique()
-    
-    capture_bed_ch = Channel.fromPath(params.capture_bed)
-    targets_ch = RegionBed(all_regions_ch, capture_bed_ch.first())
-    targets_keyed = targets_ch.map { s, region, tbed -> tuple("${s}_${region}", tbed) }
+    truth_out   = ExtractTruth(label_regions, training_confident_bed_ch.first())
+    truth_keyed = truth_out.map { s, r, tvcf, ttbi, cbed -> tuple("${s}_${r}".toString(), tvcf, ttbi, cbed) }
 
-    // --Training Branch: Join indexed BAMs back w split labels ---------------------------------------
-    test_kg_regions = samples_ch.filter { s, region -> !(s ==~ /HG00[1-7]/) }
-    truth_out = ExtractTruth(cohort_regions_ch.mix(test_kg_regions).unique(), training_confident_bed_ch.first())
-    
-    train_with_split = training_samples_ch
-        .map { s, split, region -> tuple("${s}_${region}", split) }
-        .join(indexed.map {s, region, bam, bai -> tuple("${s}_${region}", s, region, bam, bai)})
-        .join(truth_out.map { s, region, tvcf, ttbi, bed -> tuple("${s}_${region}", tvcf, ttbi, bed)})
+    // ---- training ---------------------------------------------------------------------
+    train_input = training_samples_ch
+        .map { s, split, r -> tuple("${s}_${r}".toString(), s, split, r) }
+        .join(truth_keyed)
         .join(targets_keyed)
-        .map { key, split, s, region, bam, bai, tvcf, ttbi, bed, tbed -> tuple(s, split, region, bam, bai, tvcf, ttbi, bed, tbed) }
-    
-    examples_out = Pb_MakeExamples(
-        train_with_split, 
-        pb_ref_ch.first(), pb_ref_fai_ch.first(),
-        example_info_ch.first()
-    )
+        .map { k, s, split, r, tvcf, ttbi, cbed, tbed -> tuple(s, split, r, tvcf, ttbi, cbed, tbed) }
 
-    grouped_examples = examples_out
-        .map { s, split, tf, info -> tuple(params.experiment, split, tf, info) } // pool all samples per split: one train set, one tune set
-        .groupTuple(by: [0,1])      // group by (samp_id, split)
-        .map { s, split, tf_lists, info_list -> tuple(s, split, tf_lists.flatten().sort { it.name }, info_list.sort { it.toString() }[0]) }
+    examples_out = StreamMakeExamples(train_input,
+        ref_ch.first(), ref_fai_ch.first(), pb_ref_ch.first(), pb_ref_fai_ch.first(), example_info_ch.first())
 
-    shuffled_out = ShuffleExamples(grouped_examples)
+    grouped = examples_out
+        .map { s, split, tf, info -> tuple(params.experiment, split, tf, info) }
+        .groupTuple(by: [0,1])
+        .map { e, split, tf_lists, info_list -> tuple(e, split, tf_lists.flatten().sort { it.name }, info_list.sort { it.toString() }[0]) }
 
-    dv_config_ch = Channel.fromPath("${projectDir}/training_config/dv_config.py")
+    counted = CountExamples(grouped)        // (exp, split, tfrecords, pbtxt, example_info)
+
+    train_tune_joined = counted.filter { it[1] == 'train' }.map { e, sp, tf, pb, info -> tuple(e, tf, pb) }
+        .join(counted.filter { it[1] == 'tune' }.map { e, sp, tf, pb, info -> tuple(e, tf, pb, info) })
+
+    dv_config_ch        = Channel.fromPath("${projectDir}/training_config/dv_config.py")
     checkpoint_index_ch = Channel.fromPath("${params.ckpt_dir}/deepvariant.wes.ckpt.index")
     checkpoint_data_ch  = Channel.fromPath("${params.ckpt_dir}/deepvariant.wes.ckpt.data-00000-of-00001")
+    train_frozen_ch     = Channel.fromPath("${projectDir}/src/train_frozen.py")
+    model_ckpt_dir = Train(train_tune_joined, dv_config_ch.first(), checkpoint_index_ch.first(),
+                           checkpoint_data_ch.first(), train_frozen_ch.first())
 
-    // --Split shuffled_out by split label for feeding into train -------
-    train_shuffled = shuffled_out.filter {it[1] == 'train'}
-        .map { s, split, tf, pbtxt, info -> tuple(s, tf, pbtxt) }
-
-    train_tune_joined = train_shuffled
-        .join(shuffled_out.filter { it[1] == 'tune' }.map { s, split, tf, pbtxt, info -> tuple(s, tf, pbtxt, info) })
-        .map { s, train_tf, train_pbtxt, tune_tf, tune_pbtxt, example_info -> tuple(s, train_tf, train_pbtxt, tune_tf, tune_pbtxt, example_info) }
-    
-    train_frozen_ch = Channel.fromPath("${projectDir}/src/train_frozen.py")
-    model_ckpt_dir = Train(train_tune_joined, dv_config_ch.first(), checkpoint_index_ch.first(), checkpoint_data_ch.first(), train_frozen_ch.first())
-
-    // --Main Inference Branch: Join indexed BAMs back for DeepVariant ----------------------------------
-    main_w_ids = samples_ch.map {s, region -> tuple("${s}_${region}")}
-    
-    dv_input = indexed
-        .map {s, region, bam, bai -> tuple("${s}_${region}", s, region, bam, bai)}
-        .join(main_w_ids.map {key -> tuple(key)})
-        .map {key, s, region, bam, bai -> tuple(s, region, bam, bai)}
-
-    dv_input_wes = dv_input
-        .map { s, region, bam, bai -> tuple("${s}_${region}", s, region, bam, bai) }
-        .join(targets_keyed)
-        .map { key, s, region, bam, bai, tbed -> tuple(s, region, bam, bai, tbed) }
-
+    // ---- checkpoint -> Parabricks engine ----------------------------------------------
     export_script_ch = Channel.fromPath("${projectDir}/src/export_savedmodel.py")
-    
-    // fine-tuned checkpoint plus the pretrained one 
-    ckpt_dirs = model_ckpt_dir.map { d -> tuple('finetuned', d) }
-    if (params.validate_pb_conversion) {
-        ckpt_dirs = ckpt_dirs.mix(
-            Channel.fromPath("${params.ckpt_dir}", type: 'dir')
-                   .map { d -> tuple('converted_stock', d) })
+    saved   = ExportSavedModel(model_ckpt_dir.map { d -> tuple('finetuned', d) }.combine(example_info_ch),
+                               export_script_ch.first())
+    onnx    = ConvertOnnx(saved)
+    engines = BuildPbEngine(onnx.combine(example_info_ch))          // (tag, engine)
+
+    // ---- calling: stream each test sample once, call with stock and fine-tuned ---------
+    call_input = samples_ch
+        .map { s, r -> tuple("${s}_${r}".toString(), s, r) }
+        .join(targets_keyed)
+        .map { k, s, r, tbed -> tuple(s, r, tbed) }
+        .combine(engines.map { tag, eng -> eng })
+
+    called = StreamCall(call_input, ref_ch.first(), ref_fai_ch.first(), pb_ref_ch.first(), pb_ref_fai_ch.first())
+
+    persample = called.flatMap { s, r, sv, st, fv, ft, sg, fg ->
+        [ tuple(s, r, 'stock', sv, st), tuple(s, r, 'finetuned', fv, ft) ] }
+
+    eval_vcfs = persample
+    if (params.joint_genotype) {
+        gvcf_grouped = called
+            .flatMap { s, r, sv, st, fv, ft, sg, fg -> [ tuple('stock', r, sg), tuple('finetuned', r, fg) ] }
+            .groupTuple(by: [0,1])
+        joint_out = GLnexus(gvcf_grouped)
+        extracted = ExtractSampleVCF(joint_out.combine(samples_ch.map { s, r -> s }.unique())
+                                              .map { m, r, bcf, s -> tuple(s, r, m, bcf) })
+        eval_vcfs = eval_vcfs.mix(extracted.map { s, r, m, v, t -> tuple(s, r, "${m}-joint".toString(), v, t) })
     }
-    ckpt_with_info = ckpt_dirs.combine(example_info_ch)        // (tag, dir, example_info)
 
-    saved = ExportSavedModel(ckpt_with_info, export_script_ch.first())
-    onnx  = ConvertOnnx(saved)
-    engines = BuildPbEngine(onnx.combine(example_info_ch))     // (tag, engine)
-    
-    dv_stock_out = Pb_DeepVariantStock(dv_input_wes, pb_ref_ch.first(), pb_ref_fai_ch.first())
-    dv_custom_out = Pb_DeepVariantCustom(dv_input_wes.combine(engines), pb_ref_ch.first(), pb_ref_fai_ch.first())
-    // dv_finetuned_out = DeepVariantFineTuned(dv_input, ref_ch.first(), ref_fai_ch.first(), model_ckpt_dir.first())
-    
-    dv_out = dv_stock_out.mix(dv_custom_out)
-
-    gvcf_grouped = dv_out
-        .map { tag, s, region, vcf, gvcf -> tuple(tag, region, gvcf) } 
-        .groupTuple(by: [0,1])
-    
-    joint_out = GLnexus(gvcf_grouped)
-
-    extract_input = joint_out
-        .combine(eval_samples_ch)
-        .map {model_tag, region, bcf, samp_id -> tuple(samp_id, region, model_tag, bcf) }
-
-    extracted_out = ExtractSampleVCF(extract_input)
-
+    // ---- evaluation ---------------------------------------------------------------------
     confident_ch = IntersectConfidentBed(
-        targets_ch
-            .join(samples_ch.map { s, region -> tuple(s, region) }, by: [0,1])
-            .map { s, region, tbed -> tuple(s, region, tbed, s ==~ /HG00[1-7]/ ? giabTruth(s)[2] : file(params.kg_exome_bed)) }
-    )
-    
-    joined = extracted_out
-        .combine(confident_ch)
-        .filter { samp_id, region, model_tag, vcf, tbi, c_s, c_r, bed -> samp_id == c_s && region == c_r }
-        .map { samp_id, region, model_tag, vcf, tbi, c_s, c_r, bed -> tuple("${samp_id}_${region}".toString(), samp_id, region, model_tag, vcf, tbi, bed) }
-    
-    giab_eval = joined
-        .filter { k, s, r, m, vcf, tbi, bed -> s ==~ /HG00[1-7]/ }
-        .map { k, s, r, m, vcf, tbi, bed -> def t = giabTruth(s); tuple(s, r, m, vcf, tbi, bed, t[0], t[1]) }
+        targets_ch.join(samples_ch, by: [0,1])
+            .map { s, r, tbed -> tuple(s, r, tbed, s ==~ /HG00[1-7]/ ? giabTruth(s)[2] : file(params.kg_exome_bed)) })
+    conf_keyed = confident_ch.map { s, r, bed -> tuple("${s}_${r}".toString(), bed) }
 
-    kg_eval = joined
-        .filter { k, s, r, m, vcf, tbi, bed -> !(s ==~ /HG00[1-7]/) }
-        .combine(truth_out.map { s, r, tvcf, ttbi, cbed -> tuple("${s}_${r}".toString(), tvcf, ttbi) }, by: 0)
-        .map { k, s, r, m, vcf, tbi, bed, tvcf, ttbi -> tuple(s, r, m, vcf, tbi, bed, tvcf, ttbi) }
-    
+    eval_in = eval_vcfs
+        .map { s, r, m, v, t -> tuple("${s}_${r}".toString(), s, r, m, v, t) }
+        .combine(conf_keyed, by: 0)                                  // (key, s, r, m, vcf, tbi, bed)
+
+    giab_eval = eval_in.filter { k, s, r, m, v, t, bed -> s ==~ /HG00[1-7]/ }
+        .map { k, s, r, m, v, t, bed -> def g = giabTruth(s); tuple(s, r, m, v, t, bed, g[0], g[1]) }
+    kg_eval = eval_in.filter { k, s, r, m, v, t, bed -> !(s ==~ /HG00[1-7]/) }
+        .combine(truth_keyed.map { k, tv, tt, cb -> tuple(k, tv, tt) }, by: 0)
+        .map { k, s, r, m, v, t, bed, tv, tt -> tuple(s, r, m, v, t, bed, tv, tt) }
+
     HapPyEval(giab_eval.mix(kg_eval), ref_ch.first(), ref_fai_ch.first())
-    
-    roc_plot_ch = Channel.fromPath("${projectDir}/src/roc_plot.py")
-    ROCplot(HapPyEval.out, roc_plot_ch.first())
-    
+    ROCplot(HapPyEval.out, Channel.fromPath("${projectDir}/src/roc_plot.py").first())
 }
