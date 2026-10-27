@@ -1,0 +1,172 @@
+"""Site-local controller adapter for isolated DeepVariant FedProx training."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+
+from ..deepvariant_federated.config import load_federated_config, workflow_job_timeout_seconds
+from ..monitoring.events import EventLogger
+from ..deepvariant_federated.rounds import sha256_file, write_terminal_status
+from ..runners.nextflow import NextflowCommand, NextflowRunner
+from ..schemas import ContractError, WorkflowRequest, WorkflowResult, path_is_within
+from .base import WorkflowAdapter
+
+
+class DeepVariantFederatedAdapter(WorkflowAdapter):
+    """Run only the separate federated Nextflow workflow from site-local paths."""
+
+    allowed_params = {
+        "attempt_id", "round_start_bundle", "shared_checkpoint_root", "train_manifest",
+        "validation_manifest", "reference", "parabricks_reference", "reference_fai", "example_info", "dv_config", "checkpoint_schema", "input_allowlist_root",
+        "runtime_allowlist_root", "base_checkpoint_index", "base_checkpoint_data",
+        "silo_assignments", "relatedness_audit", "silo_diagnostics", "site_id", "round_id",
+        "experiment_id", "config_hash", "round_start_checkpoint_id", "schema_hash", "mu",
+        "local_epochs", "batch_size", "learning_rate", "optimizer", "momentum", "use_ema",
+        "ema_momentum", "make_examples_image", "training_image", "samtools_executable",
+        "singularity_executable", "shuffle_python", "shuffle_script", "reference_build",
+    }
+
+    def __init__(self, entrypoint: str | Path, config: str | Path, runner: NextflowRunner | None = None):
+        self.entrypoint = Path(entrypoint).expanduser().resolve(strict=False)
+        self.config_path = Path(config).expanduser().resolve(strict=False)
+        self.runner = runner or NextflowRunner()
+
+    def run(self, request: WorkflowRequest, *, event_logger: EventLogger | None = None) -> WorkflowResult:
+        if request.pipeline != "deepvariant":
+            raise ContractError("DeepVariantFederatedAdapter received a non-DeepVariant request")
+        unknown = set(request.params) - self.allowed_params
+        if unknown:
+            raise ContractError(f"unsupported federated DeepVariant parameters: {sorted(unknown)}")
+        if request.round_id < 1:
+            raise ContractError("federated DeepVariant training rounds start at 1")
+        attempt_id = request.params.get("attempt_id")
+        if (not isinstance(attempt_id, str) or Path(attempt_id).name != attempt_id
+                or any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-" for ch in attempt_id)):
+            raise ContractError("attempt_id must be a safe path component")
+        if not request.output_allowlist_root:
+            raise ContractError("site output allowlist root is required")
+        attempt_root = Path(request.output_root).resolve(strict=False)
+        if not path_is_within(attempt_root, request.output_allowlist_root):
+            raise ContractError("attempt root escapes the site's output allowlist")
+        expected_attempt = (Path(request.output_allowlist_root).resolve(strict=False) / "rounds"
+                            / str(request.round_id) / "attempts" / attempt_id).resolve(strict=False)
+        if attempt_root != expected_attempt:
+            raise ContractError("output root must be sites/<site>/rounds/<round>/attempts/<attempt>")
+        request.validate_paths(require_inputs=not request.dry_run)
+        if not self.config_path.is_file() or not self.entrypoint.is_file():
+            raise ContractError("federated Nextflow entrypoint or config is missing")
+        config = load_federated_config(self.config_path)
+        if config["checkpoint"]["gate_status"] != "validated" or config["training"]["fedprox_hook_status"] != "validated":
+            raise ContractError("DeepVariant checkpoint and FedProx trainer gates must be validated")
+        expected_timeout = workflow_job_timeout_seconds(config)
+        if request.timeout_seconds != expected_timeout:
+            raise ContractError("WorkflowRequest timeout must match the validated federated execution profile")
+
+        shared_bundle = request.params.get("round_start_bundle")
+        shared_root = request.params.get("shared_checkpoint_root")
+        if not shared_bundle or not shared_root:
+            raise ContractError("round_start_bundle and shared_checkpoint_root are required")
+        bundle_path = Path(shared_bundle).expanduser().resolve(strict=False)
+        if not path_is_within(bundle_path, shared_root) or not bundle_path.is_dir():
+            raise ContractError("round-start bundle escapes the allowlisted shared model root")
+
+        input_root = request.params.get("input_allowlist_root")
+        runtime_root = request.params.get("runtime_allowlist_root")
+        if not input_root or not runtime_root:
+            raise ContractError("site input and runtime allowlist roots are required")
+        for name in ("train_manifest", "validation_manifest", "reference", "parabricks_reference", "reference_fai", "example_info", "dv_config", "checkpoint_schema",
+                     "base_checkpoint_index", "base_checkpoint_data", "silo_assignments",
+                     "relatedness_audit", "silo_diagnostics"):
+            value = request.params.get(name)
+            if not value or not path_is_within(value, input_root) or not Path(value).is_file():
+                raise ContractError(f"site input {name} is missing or escapes its allowlist")
+        for name in ("make_examples_image", "training_image", "samtools_executable", "singularity_executable",
+                     "shuffle_python", "shuffle_script"):
+            value = request.params.get(name)
+            if not value or not path_is_within(value, runtime_root) or not Path(value).is_file():
+                raise ContractError(f"site runtime {name} is missing or escapes its runtime allowlist")
+        if request.params.get("site_id") != request.silo_id or int(request.params.get("round_id", -1)) != request.round_id:
+            raise ContractError("site/round parameters do not match the immutable workflow request")
+
+        work_dir = attempt_root / "nextflow" / "work"
+        logs_dir = attempt_root / "nextflow" / "logs"
+        if (work_dir / "command.json").exists():
+            raise ContractError("attempt already ran; retries require a fresh attempt ID")
+        argv = [self.runner.executable, "run", str(self.entrypoint), "-c",
+                str(self.entrypoint.parent / "nextflow.config")]
+        if request.profile == "slurm":
+            argv.extend(["-profile", "slurm"])
+        argv.extend(["-work-dir", str(work_dir), "--action", "train",
+                     "--federation_config", str(self.config_path), "--output_root", str(attempt_root),
+                     "--attempt_root", str(attempt_root), "--round_start_bundle", str(bundle_path),
+                     "--shared_checkpoint_root", str(Path(shared_root).expanduser().resolve(strict=False))])
+        for name in sorted(self.allowed_params - {"attempt_id", "round_start_bundle", "shared_checkpoint_root"}):
+            value = request.params.get(name)
+            if value is None:
+                continue
+            argv.extend([f"--{name}", str(value).lower() if isinstance(value, bool) else str(value)])
+        command = NextflowCommand(
+            argv=tuple(argv), work_dir=str(work_dir), stdout_path=str(logs_dir / "controller.stdout.log"),
+            stderr_path=str(logs_dir / "controller.stderr.log"),
+        )
+        update_manifest = attempt_root / "update.bundle" / "manifest.json"
+        result = self.runner.run(request, command, event_logger=event_logger,
+                                 expected_outputs=(update_manifest,))
+        request_record = json.loads((attempt_root / "request.json").read_text(encoding="utf-8"))
+        finished = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        status: dict = {
+            "status": result.status, "experiment_id": request.params.get("experiment_id"),
+            "site_id": request.silo_id, "round_id": request.round_id, "attempt_id": attempt_id,
+            "started_at": request_record.get("created_at"), "finished_at": finished,
+            "config_hash": request.params.get("config_hash"),
+            "input_hashes": request_record.get("input_hashes", {}), "workflow_id": request.run_id,
+            "slurm_job_id": None, "exit_status": 0 if result.status == "completed" else None,
+            "round_start_checkpoint_id": request.params.get("round_start_checkpoint_id"),
+            "checkpoint_id": None, "checkpoint_sha256": None, "eligible_examples": 0,
+            "mu": request.params.get("mu"), "local_epochs": request.params.get("local_epochs", 0),
+            "local_steps": 0, "optimizer": request.params.get("optimizer", ""),
+            "learning_rate": request.params.get("learning_rate", 0.0), "train_metrics": {},
+            "validation_metrics": {}, "update_norm": None,
+        }
+        if result.status == "completed":
+            if not update_manifest.is_file():
+                raise ContractError("DeepVariant trainer completed without a validated update bundle")
+            manifest = json.loads(update_manifest.read_text(encoding="utf-8"))
+            payload = (update_manifest.parent / manifest.get("payload_file", "")).resolve(strict=False)
+            if (not path_is_within(payload, update_manifest.parent) or not payload.is_file()
+                    or sha256_file(payload) != manifest.get("payload_sha256")):
+                raise ContractError("published FedProx update checksum validation failed")
+            if (manifest.get("bundle_type") != "client_update" or manifest.get("status") != "validated"
+                    or manifest.get("fedprox_loss_active") is not True):
+                raise ContractError("published update does not attest a complete FedProx objective")
+            metrics = manifest.get("metrics", {})
+            status.update({
+                "checkpoint_id": f"{request.silo_id}-round-{request.round_id}-{attempt_id}",
+                "checkpoint_sha256": manifest.get("payload_sha256"),
+                "eligible_examples": manifest.get("eligible_examples", 0),
+                "local_epochs": metrics.get("local_epochs", 0), "local_steps": metrics.get("local_steps", 0),
+                "optimizer": metrics.get("optimizer", ""), "learning_rate": metrics.get("learning_rate", 0.0),
+                "train_metrics": {"loss": metrics.get("train_loss", 0.0)},
+                "validation_metrics": {"loss": metrics.get("validation_loss", 0.0)},
+                "update_norm": metrics.get("update_norm"),
+            })
+            metrics_record = {
+                "metric_type": "client_training", "status": "completed",
+                "experiment_id": manifest.get("experiment_id"), "site_id": manifest.get("site_id"),
+                "round_id": manifest.get("round_id"), "attempt_id": manifest.get("attempt_id"),
+                "config_hash": request.params.get("config_hash"),
+                "round_start_checkpoint_id": manifest.get("source_global_model_id"),
+                "schema_hash": manifest.get("schema_hash"), "mu": manifest.get("mu"),
+                "eligible_examples": manifest.get("eligible_examples"), "metrics": metrics,
+                "update_payload_sha256": manifest.get("payload_sha256"),
+            }
+            metrics_path = attempt_root / "metrics.json"
+            temp_metrics = metrics_path.with_name(f".{metrics_path.name}.{attempt_id}.tmp")
+            temp_metrics.write_text(json.dumps(metrics_record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            temp_metrics.replace(metrics_path)
+        else:
+            status["error"] = result.error or "DeepVariant client workflow failed"
+        write_terminal_status(attempt_root, status)
+        return result

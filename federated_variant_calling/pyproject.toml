@@ -15,6 +15,10 @@ dependencies = [
   "PyYAML>=6.0",
 ]
 
+[project.scripts]
+deepvariant-fedprox-client = "federated_variant_calling.client_main:main"
+deepvariant-fedprox-server = "federated_variant_calling.server_main:main"
+
 [project.optional-dependencies]
 test = ["pytest>=7"]
 

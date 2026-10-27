@@ -1,0 +1,13 @@
+# Copy to server input storage and replace paths before a Cannon run.
+# The checkpoint gate script runs on the server controller and uses the pinned
+# DeepVariant container to reconstruct a candidate and forward a synthetic batch.
+input_allowlist_root: /server/inputs
+runtime_allowlist_root: /server/runtime
+model_root: /server/experiment/wes_deepvariant_fedprox_v1/server/global_models
+scratch_root: /server/scratch/wes_deepvariant_fedprox_v1/checkpoint_validation
+example_info: /server/inputs/checkpoints/wgs_pretrained/model.example_info.json
+dv_config: /server/inputs/training_config/dv_config.py
+base_checkpoint_index: /server/inputs/checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.index
+base_checkpoint_data: /server/inputs/checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.data-00000-of-00001
+training_image: /server/runtime/images/deepvariant_1.10.0-gpu.sif
+singularity: /server/runtime/bin/singularity_wrapper

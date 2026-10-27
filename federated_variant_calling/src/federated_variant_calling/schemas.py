@@ -84,7 +84,7 @@ class WorkflowRequest:
     output_allowlist_root: str | None = None
     profile: str = "slurm"
     dry_run: bool = True
-    timeout_seconds: int = 86_400
+    timeout_seconds: int | None = 86_400
 
     def __post_init__(self) -> None:
         _validate_id(self.run_id, "run_id")
@@ -97,8 +97,8 @@ class WorkflowRequest:
             raise ContractError("params must be a dictionary")
         if not isinstance(self.profile, str) or self.profile not in {"slurm", "local"}:
             raise ContractError("profile must be 'slurm' or 'local'")
-        if self.timeout_seconds <= 0:
-            raise ContractError("timeout_seconds must be positive")
+        if self.timeout_seconds is not None and self.timeout_seconds <= 0:
+            raise ContractError("timeout_seconds must be positive or null")
 
         manifest = _normalized(self.manifest_path, "manifest_path")
         reference = _normalized(self.reference_path, "reference_path")

@@ -104,15 +104,15 @@ BASE_URL="https://ftp-trace.ncbi.nlm.nih.gov/ReferenceSamples/giab/release/NA128
 (
     cd ./giab_truth/HG001
 
-    if [[ ! -f ./giab_truth/HG001/HG001_GRCh38_1_22_v4.2.1_benchmark.vcf.gz ]]; then
+    if [[ ! -f HG001_GRCh38_1_22_v4.2.1_benchmark.vcf.gz ]]; then
         curl -L -O "${BASE_URL}/HG001_GRCh38_1_22_v4.2.1_benchmark.vcf.gz"
     fi
 
-    if [[ ! -f ./giab_truth/HG001/HG001_GRCh38_1_22_v4.2.1_benchmark.vcf.gz.tbi ]]; then
+    if [[ ! -f HG001_GRCh38_1_22_v4.2.1_benchmark.vcf.gz.tbi ]]; then
         curl -L -O "${BASE_URL}/HG001_GRCh38_1_22_v4.2.1_benchmark.vcf.gz.tbi"
     fi
 
-    if [[ ! -f ./giab_truth/HG001/HG001_GRCh38_1_22_v4.2.1_benchmark.bed ]]; then
+    if [[ ! -f HG001_GRCh38_1_22_v4.2.1_benchmark.bed ]]; then
         curl -L -O "${BASE_URL}/HG001_GRCh38_1_22_v4.2.1_benchmark.bed"
     fi
 )
@@ -127,8 +127,10 @@ echo "GIAB files saved to ./giab_truth/HG001 directory."
 DV_CONFIG_URL="https://raw.githubusercontent.com/google/deepvariant/refs/heads/r1.10/deepvariant/dv_config.py"
 DV_PROTO_URL="https://raw.githubusercontent.com/google/deepvariant/refs/heads/r1.10/deepvariant/protos/deepvariant.proto"
 SHUFFLE_URL="https://raw.githubusercontent.com/google/deepvariant/refs/heads/r1.10/tools/shuffle_tfrecords_beam.py"
-WGS_CKPT_IDX = "https://storage.googleapis.com/download/storage/v1/b/deepvariant/o/models%2FDeepVariant%2F1.10.0%2Fcheckpoints%2Fwgs%2Fdeepvariant.wgs.ckpt.index?generation=1770670458842646&alt=media"
-EXAMPLE_INFO = "https://storage.googleapis.com/download/storage/v1/b/deepvariant/o/models%2FDeepVariant%2F1.10.0%2Fcheckpoints%2Fwgs%2Fmodel.example_info.json?generation=1770670458828807&alt=media"
+WGS_CKPT_BASE_URL="https://storage.googleapis.com/deepvariant/models/DeepVariant/1.10.0/checkpoints/wgs/deepvariant.wgs.ckpt"
+WGS_CKPT_IDX_URL="${WGS_CKPT_BASE_URL}.index"
+WGS_CKPT_DATA_URL="${WGS_CKPT_BASE_URL}.data-00000-of-00001"
+EXAMPLE_INFO_URL="https://storage.googleapis.com/download/storage/v1/b/deepvariant/o/models%2FDeepVariant%2F1.10.0%2Fcheckpoints%2Fwgs%2Fmodel.example_info.json?generation=1770670458828807&alt=media"
 
 
 if [[ ! -f training_config/dv_config.py ]]; then
@@ -169,14 +171,21 @@ fi
 echo "Training config artifacts ready in ./training_config/"
 
 if [[ ! -f checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.index ]]; then
-    curl -L -o checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.index "$WGS_CKPT_IDX"
-else
-    echo "pretrained WGS checkpoint already present - skipping."
+    curl --fail --location --retry 3 -o checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.index.tmp "$WGS_CKPT_IDX_URL"
+    mv checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.index.tmp checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.index
+fi
+
+if [[ ! -f checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.data-00000-of-00001 ]]; then
+    curl --fail --location --retry 3 -o checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.data-00000-of-00001.tmp "$WGS_CKPT_DATA_URL"
+    mv checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.data-00000-of-00001.tmp checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.data-00000-of-00001
+fi
 
 if [[ ! -f checkpoints/wgs_pretrained/model.example_info.json ]]; then
-    curl -L -o checkpoints/wgs_pretrained/model.example_info.json "$EXAMPLE_INFO"
+    curl --fail --location --retry 3 -o checkpoints/wgs_pretrained/model.example_info.json.tmp "$EXAMPLE_INFO_URL"
+    mv checkpoints/wgs_pretrained/model.example_info.json.tmp checkpoints/wgs_pretrained/model.example_info.json
 else
     echo "model.example_info.json already present - skipping."
+fi
 
 echo "Pretrained model (WGS) checkpoints loaded."
 

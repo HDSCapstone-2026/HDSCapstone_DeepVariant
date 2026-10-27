@@ -1,0 +1,1 @@
+model_id,checkpoint_id,checkpoint_bundle,checkpoint_sha256,schema_hash,round_id,sample_id,region_id,reference_build,query_vcf,query_vcf_index,calling_mode,caller_settings_hash

@@ -111,6 +111,9 @@ class NextflowRunner:
                     event_logger.emit("workflow_started", silo_id=request.silo_id, round_id=request.round_id,
                                       pipeline=request.pipeline, pid=process.pid)
                 try:
+                    # None is an explicit unbounded testing mode. Do not stop
+                    # the controller (and its scheduler jobs) based on elapsed
+                    # wall time in that profile.
                     exit_code = process.wait(timeout=request.timeout_seconds)
                 except subprocess.TimeoutExpired:
                     os.killpg(process.pid, signal.SIGTERM)

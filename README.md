@@ -9,13 +9,15 @@
 | Path | Contents |
 |---|---|
 | `workflows/deepvariant_centralized` | DeepVariant baseline (Nextflow + Slurm) |
+| `workflows/deepvariant_federated` | Separate Flower/DeepVariant FedProx implementation with isolated storage; WES and checkpoint compatibility gates remain closed |
 | `workflows/gatk_centralized`, `workflows/gatk_joint_vqsr` | GATK baseline and joint genotyping with VQSR |
 | `federated_variant_calling` | Flower proof-of-concept for federated learning on HPC |
 | `reports` | Result summaries |
 
 ## Data and tools
 
-- **Training data:** 1000Genomes DRAGEN reanalysis (version 4.4.7), AWS Open Data
+- **Centralized baseline data:** 1000 Genomes DRAGEN reanalysis (version 4.4.7), AWS Open Data; the checked-in regions/manifests are WGS-style.
+- **Federated WES candidate:** IGSR Phase 3 exome alignments on GRCh38, with sample-level capture targets and matched labels to be staged and audited before the Cannon pilot. See the [cohort plan](./workflows/deepvariant_federated/config/cohort_sources.example.yaml).
 - **Truth sets:** 1000Genomes VCFs for training; GIAB and Platinum Genomes for evaluation
 - **Regions:** hg38 callable regions from the [GATK resource bundle](https://gatk.broadinstitute.org/hc/en-us/articles/360035890811-Resource-bundle)
 - **Software:** DeepVariant [latest-gpu], GATK, GLnexus [v1.4.3], hap.py, Nextflow
@@ -37,6 +39,11 @@
 - **Federated Learning** 
     - Added [Flower skeleton](./federated_variant_calling/README.md) as a proof of concept for federated learning on HPC, training a small PyTorch classifier on a non-genomic test dataset.
 - **Outlined priority and stretch goals for the project** (see below)
+
+## Updates (26-Oct-2026)
+- Added site-scoped Flower dispatch, a DeepVariant 1.10 FedProx source hook, strict weighted aggregation, checkpoint bundle helpers, and server-side model inference/hap.py orchestration in the separate [federated workflow](./workflows/deepvariant_federated/README.md).
+- The image tags match the centralized setup. The 5-site, 2-round pilot uses its centralized WGS training settings and explicit `mu=0.01`.
+- The workflow remains blocked from a real run until the FedProx patch/optimizer behavior and checkpoint/EMA reconstruction are validated on Cannon and the public candidate WES cohort is staged and audited. No federated result is available; see the [comparison status](./reports/happy/deepvariant/federated_comparison_status.md).
 
 ## In Progress
 - Assess compute requirements/availability for full-scale fine-tuning run on centralized pipeline
