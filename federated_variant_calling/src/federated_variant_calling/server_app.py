@@ -8,6 +8,8 @@ from pathlib import Path
 import time
 from typing import Any
 
+import numpy as np
+
 from .adapters import ToyModelAdapter
 from .checkpoint import CheckpointStore, parameter_delta_norm, validate_parameters
 from .data import load_site_data

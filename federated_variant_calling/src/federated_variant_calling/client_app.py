@@ -1,11 +1,11 @@
-"""Flower client boundary for synthetic and federated DeepVariant updates."""
+"""Flower client boundary for synthetic and DeepVariant update modes."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
 
-from .schemas import ContractError, WorkflowRequest
+from .schemas import ContractError, SILO_IDS
 from .train import client_update
 
 
@@ -16,19 +16,31 @@ def _trusted_site_id(context: Any) -> int:
     if value is None:
         raise ContractError("client node has no trusted site-id")
     site_id = int(value)
-    if site_id < 0 or site_id > 4:
-        raise ContractError("site-id must identify one of the five configured clients")
+    if site_id < 0 or site_id >= len(SILO_IDS):
+        raise ContractError("site-id must identify one of the configured clients")
     return site_id
+
+
+def _trusted_site_name(context: Any) -> str:
+    node_config = getattr(context, "node_config", {}) or {}
+    name = node_config.get("site-name")
+    if name is not None:
+        if name not in SILO_IDS:
+            raise ContractError("site-name is not one of the configured silos")
+        return str(name)
+    return SILO_IDS[_trusted_site_id(context)]
 
 
 try:
     from flwr.client import NumPyClient
 
     class FederatedNumPyClient(NumPyClient):
-        """Compatibility wrapper retained for older Flower callers."""
+        """Compatibility wrapper retained for older synthetic Flower callers."""
 
         def __init__(self, site_id, data_root=None, output_dir=None, train_config=None):
-            self.site_id, self.data_root, self.output_dir, self.train_config = site_id, data_root, output_dir, train_config or {}
+            self.site_id, self.data_root, self.output_dir, self.train_config = (
+                site_id, data_root, output_dir, train_config or {}
+            )
 
         def get_parameters(self, config):
             from .adapters import ToyModelAdapter
@@ -46,7 +58,7 @@ except ImportError:
     FederatedNumPyClient = None
 
 
-try:  # pragma: no cover - requires the installed Flower runtime
+try:  # pragma: no cover - exercised only with a compatible Flower install
     from flwr.app import ArrayRecord, ConfigRecord, Context, Message, MetricRecord, RecordDict
     from flwr.clientapp import ClientApp
 
@@ -62,11 +74,11 @@ try:  # pragma: no cover - requires the installed Flower runtime
         mode = str(config_record.get("mode", run_config.get("mode", "synthetic")))
         server_round = int(config_record.get("server-round", config_record.get("round", run_config.get("round", 0))))
         round_id = server_round + int(config_record.get("round-offset", run_config.get("round-offset", 0)))
-        data_root = Path(node_config.get("data-root", run_config.get("data-root", "data"))).resolve()
-        output_root = Path(node_config.get("output-root", run_config.get("output-root", "outputs"))).resolve()
         arrays = msg.content["arrays"].to_numpy_ndarrays()
+
         if mode == "synthetic":
-            # Keep the existing toy-model contract and runtime unchanged.
+            data_root = Path(node_config.get("data-root", run_config.get("data-root", "data"))).resolve()
+            output_root = Path(node_config.get("output-root", run_config.get("output-root", "outputs"))).resolve()
             updated, num_examples, metrics = client_update(
                 site_id, arrays, dict(run_config), round_id, data_root, output_root,
                 int(run_config.get("seed", 42)),
@@ -81,13 +93,33 @@ try:  # pragma: no cover - requires the installed Flower runtime
                 node_config=dict(node_config),
                 run_config=round_config,
             )
+        elif mode == "deepvariant_fedprox":
+            from .deepvariant_federated.client import run_deepvariant_fedprox_client
+
+            site_config_path = node_config.get("deepvariant-site-config")
+            if not site_config_path:
+                raise ContractError("DeepVariant site controller configuration must be provided locally")
+            updated, num_examples, metrics = run_deepvariant_fedprox_client(
+                arrays,
+                dict(config_record),
+                trusted_site_id=_trusted_site_name(context),
+                site_config_path=site_config_path,
+            )
         else:
             raise ContractError(f"unsupported Flower client mode: {mode}")
-        metric_record = MetricRecord({
-            "num-examples": int(num_examples),
-            **{key: float(value) for key, value in metrics.items()
-               if key in {"train_loss", "validation_loss", "accuracy", "precision", "recall", "f1"}},
-        })
+
+        if mode == "deepvariant_fedprox":
+            metric_values = {
+                key: value for key, value in metrics.items()
+                if isinstance(value, (str, bool, int, float))
+            }
+        else:
+            metric_values = {
+                key: float(value) for key, value in metrics.items()
+                if key in {"train_loss", "validation_loss", "accuracy", "precision", "recall", "f1"}
+            }
+        metric_values["num-examples"] = int(num_examples)
+        metric_record = MetricRecord(metric_values)
         content = {"arrays": ArrayRecord(updated), "metrics": metric_record}
         if mode == "deepvariant":
             content["client-metadata"] = ConfigRecord({

@@ -1,3 +1,5 @@
+import sys
+
 from federated_variant_calling.runners.nextflow import NextflowCommand, NextflowRunner
 from federated_variant_calling.schemas import WorkflowRequest
 
@@ -7,7 +9,8 @@ def test_failed_controller_is_visible(tmp_path):
     work = tmp_path / "work"
     result = NextflowRunner().run(
         request,
-        NextflowCommand(("/bin/false",), str(work), str(work / "stdout.log"), str(work / "stderr.log")),
+        NextflowCommand((sys.executable, "-c", "raise SystemExit(1)"), str(work),
+                        str(work / "stdout.log"), str(work / "stderr.log")),
     )
     assert result.status == "failed"
     assert "status 1" in (result.error or "")

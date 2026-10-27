@@ -9,27 +9,29 @@
 | Path | Contents |
 |---|---|
 | `workflows/deepvariant_centralized` | DeepVariant baseline (Nextflow + Slurm) |
+| `workflows/deepvariant_federated` | Separate Flower/DeepVariant FedProx implementation with isolated storage; WES and checkpoint compatibility gates remain closed |
 | `workflows/gatk_centralized`, `workflows/gatk_joint_vqsr` | GATK baseline and joint genotyping with VQSR |
 | `federated_variant_calling` | Flower proof-of-concept for federated learning on HPC |
 | `reports` | Result summaries |
 
 ## Data and tools
 
-- **Training data:** 1000Genomes DRAGEN reanalysis (version 4.4.7), AWS Open Data
-- **Truth sets:** 1000Genomes VCFs for training, validation, and initial test; GIAB and Platinum Genomes for final evaluation
+- **Centralized baseline data:** 1000 Genomes DRAGEN reanalysis (version 4.4.7), AWS Open Data; the checked-in regions/manifests are WGS-style.
+- **Federated WES design:** matched 1KGP exome reads and high-coverage WGS genotype labels on chr1–19; the 20% family-disjoint test cohort and WES manifests still require staging and audit. See the [cohort plan](./workflows/deepvariant_federated/config/cohort_sources.example.yaml).
+- **Evaluation:** held-out 1KGP WGS calls are a WES-to-WGS concordance comparator, not independent truth; GIAB and Platinum Genomes remain separate benchmarks where applicable.
 - **Regions:** hg38 callable regions from the [GATK resource bundle](https://gatk.broadinstitute.org/hc/en-us/articles/360035890811-Resource-bundle)
-- **Software:** Parabricks [v4.4.7-1], DeepVariant [latest-gpu], GATK, GLnexus [v1.4.3], hap.py, Nextflow
+- **Software:** Parabricks [v4.7.1-1], DeepVariant training [1.10.0-gpu], training-example preparation [deepvariant_train:4.3.2-1], GATK, GLnexus [v1.4.3], hap.py, Nextflow
 - **Environment:** FASRC (Slurm); storage limited to 100 GB
 
 ## Action Items (16-Oct)
 1. Adapt NVIDIA proposal for this project and submit request for more compute (Adriana, Alex, & Santiago) --> **COMPLETED**
 2. Evaluate WES fine-tuning and evaluation pipeline; begin centralized fine-tuning (Adriana) --> **IN PROGRESS**
 3. Complete E2E federated training run across silos (Alex) --> **IN PROGRESS (four-silo aggregation smoke validated; fresh training and evaluation remain)**
-5. Connect with Xun to review updated silo-building implementation and finetuning strategy (Adriana & Alex) --> **COMPLETED**
+4. Connect with Xun to review updated silo-building implementation and finetuning strategy (Adriana & Alex) --> **COMPLETED**
 
 ## Updates (23-Oct-2026)
 - **Compute Application**
-    - Submitted to NVIDIA by Santiago Romero Brufau; awating response
+    - Submitted to NVIDIA by Santiago Romero Brufau; awaiting response
 - **DeepVariant Pipeline:** 
     - Explored finetuning performance over several configurations of DeepVariant
     - Finetuning process has been validated, final configuration still to be determined (see [./ft_pilot](./workflows/deepvariant_centralized/ft_pilot) for current findings)
@@ -37,6 +39,11 @@
     - Completed a one-round `DeepVariantStrictFedAvg` aggregation smoke with four logical 1KGP silos: AFR, AMR, EUR, and SAS. Each used one training sample and one tune/validation sample from chr22:33841715-34841714; EAS was excluded from this bounded run.
     - Flower received four client updates with no failures and committed `global_round_0001`, aggregating 12,101 training examples. The clients replayed previously completed local-update artifacts, so this validated Flower replies, FedAvg aggregation, and checkpoint commit without repeating local training.
     - The orchestration ran as a Flower simulation on Cannon under Slurm. Federated evaluation was disabled (`fraction_evaluate=0.0`), so model performance has not yet been measured. A fresh run that launches training through Flower and evaluation across all five silos remains to be validated.
+
+## Updates (26-Oct-2026)
+- Added site-scoped Flower dispatch, a DeepVariant 1.10 FedProx source hook, strict weighted aggregation, checkpoint bundle helpers, and server-side model inference/hap.py orchestration in the separate [federated workflow](./workflows/deepvariant_federated/README.md).
+- The image tags match the centralized setup. The 5-site, 2-round pilot uses its centralized WGS training settings and explicit `mu=0.01`.
+- The workflow remains blocked from a real run until the FedProx patch/optimizer behavior and checkpoint/EMA reconstruction are validated on Cannon and the public candidate WES cohort is staged and audited. No federated result is available; see the [comparison status](./reports/happy/deepvariant/federated_comparison_status.md).
 
 ## In Progress
 - Finalize fine-tuning strategy based on early results

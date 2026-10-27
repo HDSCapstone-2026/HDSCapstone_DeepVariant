@@ -1,0 +1,33 @@
+{
+  "federation_config": "/server/inputs/federation.yaml",
+  "checkpoint_schema": "/server/inputs/checkpoints/federated_schema.json",
+  "initial_bundle": "/server/inputs/checkpoints/hybrid_central_pretrain.bundle",
+  "model_root": "/server/experiment/wes_deepvariant_fedprox_v1/server/global_models",
+  "server_output_allowlist_root": "/server/experiment/wes_deepvariant_fedprox_v1/server",
+  "proxy_site_allowlist": "/server/inputs/audits/trusted_flower_proxy_site_map.json",
+  "input_allowlist_root": "/server/inputs",
+  "checkpoint_validation_command": [
+    "/server/runtime/bin/singularity_wrapper",
+    "exec",
+    "--nv",
+    "--bind",
+    "/project/repo:/project/repo,/server/inputs:/server/inputs,/server/runtime:/server/runtime,/server/experiment/wes_deepvariant_fedprox_v1/server:/server/experiment/wes_deepvariant_fedprox_v1/server,/server/scratch/wes_deepvariant_fedprox_v1:/server/scratch/wes_deepvariant_fedprox_v1",
+    "/server/runtime/images/deepvariant_1.10.0-gpu.sif",
+    "python3",
+    "/project/repo/workflows/deepvariant_federated/scripts/validate_global_checkpoint.py",
+    "--runtime-config",
+    "/server/inputs/checkpoint_validation_runtime.yaml"
+  ],
+  "final_evaluation_command": [
+    "/server/runtime/happy_eval/bin/python",
+    "/project/repo/workflows/deepvariant_federated/scripts/infer_global_checkpoint.py",
+    "--runtime-config",
+    "/server/inputs/evaluation_runtime.yaml"
+  ],
+  "server_address": "0.0.0.0:8080",
+  "tls": {
+    "root_certificate": "/server/inputs/tls/root.crt",
+    "server_certificate": "/server/inputs/tls/server.crt",
+    "server_private_key": "/server/inputs/tls/server.key"
+  }
+}

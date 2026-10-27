@@ -1,0 +1,69 @@
+experiment:
+  id: wes_deepvariant_fedprox_v1
+  seed: 42
+federation:
+  sites: [AFR, AMR, EAS, EUR, SAS]
+  rounds: 2
+  min_clients: 5
+  strategy: fedprox
+  aggregation: weighted_mean
+  # FedProx pilot value; centralized training has no proximal coefficient.
+  mu: 0.01
+  quorum_policy: fail_round
+execution:
+  profile: testing
+  orchestrator_timeout_seconds: null
+  job_timeout_seconds: null
+training:
+  # DeepVariant r1.10 WGS defaults; centralized runner overrides batch/LR below.
+  local_epochs: 10
+  batch_size: 1024
+  learning_rate: 0.0001
+  optimizer: sgd
+  momentum: 0.9
+  use_ema: true
+  ema_momentum: 0.99
+  fedprox_hook_status: implemented
+runtime:
+  make_examples_image: nvcr.io/nvidia/clara/deepvariant_train:4.3.2-1
+  training_image: google/deepvariant:1.10.0-gpu
+  calling_image: nvcr.io/nvidia/clara/clara-parabricks:4.7.1-1
+data:
+  # 1KGP WES reads with matched 1KGP high-coverage WGS genotype labels.
+  # The actual sample inventory, capture metadata, and paths are not staged.
+  manifest_version: 1kgp_wes_matched_wgs_chr1_19_candidate_v2
+  reference_build: GRCh38
+  capture_kit: sample_specific_1kgp_exome_library_metadata
+cohort:
+  source: 1kgp_wes_matched_wgs
+  development_fraction: 0.80
+  test_fraction: 0.20
+  # These are fractions within the 80% development pool: 60% central
+  # pretraining and 40% federated training. The baseline uses all development.
+  central_fraction: 0.60
+  federated_fraction: 0.40
+  # Validation is carved out inside each allocation. Both arms therefore use
+  # approximately 72% of all eligible samples for optimizer updates and 8% for
+  # validation, while the same family-disjoint 20% remains locked for testing.
+  central_roles:
+    train: 0.90
+    validation: 0.10
+  client_roles:
+    train: 0.90
+    validation: 0.10
+  cross_population_mix_fraction: 0.20
+  chromosomes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+checkpoint:
+  schema_version: "1.0.0"
+  gate_status: blocked
+evaluation:
+  # Pooled validation from the 80% development pool for the centralized arm.
+  validation_manifest: /server/allowlisted/path/centralized_validation.csv
+  # Family-disjoint 20% 1KGP test set; used only for final locked evaluation.
+  test_manifest: /server/allowlisted/path/server_eval_test.csv
+  eval_every_round: false
+  happy_version: "0.3.14"
+  engine: vcfeval
+storage:
+  experiment_root: /allowlisted/experiment/root
+  scratch_root: /allowlisted/scratch/root

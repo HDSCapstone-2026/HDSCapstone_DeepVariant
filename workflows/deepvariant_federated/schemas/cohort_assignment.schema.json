@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/deepvariant-federated/cohort-assignment.schema.json",
+  "title": "1KGP WES family-aware cohort assignment",
+  "type": "object",
+  "required": [
+    "sample_id", "individual_id", "family_id", "father_id", "mother_id",
+    "population", "superpopulation", "family_group_id", "cohort_partition",
+    "silo_id", "site_id", "cohort_role", "effective_split",
+    "family_leakage_check", "assignment_seed"
+  ],
+  "properties": {
+    "sample_id": {"type": "string", "minLength": 1},
+    "individual_id": {"type": "string", "minLength": 1},
+    "family_id": {"type": "string", "minLength": 1},
+    "father_id": {"type": "string"},
+    "mother_id": {"type": "string"},
+    "population": {"type": "string", "minLength": 1},
+    "superpopulation": {"enum": ["AFR", "AMR", "EAS", "EUR", "SAS"]},
+    "family_group_id": {"type": "string", "pattern": "^family_[a-f0-9]{16}$"},
+    "cohort_partition": {"enum": ["central", "federated", "test"]},
+    "silo_id": {"type": "string", "pattern": "^(CENTRAL|silo_(AFR|AMR|EAS|EUR|SAS))$"},
+    "site_id": {"enum": ["CENTRAL", "AFR", "AMR", "EAS", "EUR", "SAS"]},
+    "cohort_role": {"enum": ["train", "validation", "locked_test"]},
+    "effective_split": {"enum": ["train", "validation", "test"]},
+    "family_leakage_check": {"const": "PASS"},
+    "assignment_seed": {"type": "integer"}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"cohort_partition": {"const": "central"}}},
+      "then": {
+        "properties": {
+          "silo_id": {"const": "CENTRAL"},
+          "site_id": {"const": "CENTRAL"},
+          "cohort_role": {"enum": ["train", "validation"]},
+          "effective_split": {"enum": ["train", "validation"]}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"cohort_partition": {"const": "federated"}}},
+      "then": {
+        "properties": {
+          "silo_id": {"pattern": "^silo_(AFR|AMR|EAS|EUR|SAS)$"},
+          "site_id": {"enum": ["AFR", "AMR", "EAS", "EUR", "SAS"]},
+          "cohort_role": {"enum": ["train", "validation"]}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"cohort_partition": {"const": "test"}}},
+      "then": {
+        "properties": {
+          "silo_id": {"const": "CENTRAL"},
+          "site_id": {"const": "CENTRAL"},
+          "cohort_role": {"const": "locked_test"},
+          "effective_split": {"const": "test"}
+        }
+      }
+    }
+  ],
+  "additionalProperties": false
+}

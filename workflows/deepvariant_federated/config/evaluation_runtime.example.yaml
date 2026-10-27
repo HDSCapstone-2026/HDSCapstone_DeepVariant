@@ -1,0 +1,37 @@
+# Server-only runtime/data paths. Copy and fill outside git before a Cannon run.
+# Paths are examples and must resolve inside the named allowlists.
+input_allowlist_root: /server/inputs
+artifact_allowlist_root: /server/experiment/wes_deepvariant_fedprox_v1/artifacts
+runtime_allowlist_root: /server/runtime
+output_root: /server/experiment/wes_deepvariant_fedprox_v1/artifacts/evaluation
+benchmark_manifest: /server/inputs/manifests/server_eval_test.csv
+reference_build: GRCh38
+reference: /server/inputs/reference/GRCh38.fa
+parabricks_reference: /server/inputs/reference/GRCh38_pb.fa
+reference_fai: /server/inputs/reference/GRCh38.fa.fai
+sdf: /server/inputs/reference/GRCh38_full.sdf
+example_info: /server/inputs/checkpoints/wgs_pretrained/model.example_info.json
+checkpoint_schema: /server/inputs/checkpoints/wgs_pretrained/federated_schema.json
+stock_bundle: /server/inputs/checkpoints/wgs_pretrained/stock.bundle
+# Required for the fixed stock / centralized / federated comparison.
+# Export this bundle from central_baseline_train (the pooled 80% arm) after the checkpoint gate passes.
+centralized_finetuned_bundle: /server/experiment/wes_deepvariant_fedprox_v1/artifacts/checkpoint_bundles/centralized_finetuned.bundle
+base_checkpoint_index: /server/inputs/checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.index
+base_checkpoint_data: /server/inputs/checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.data-00000-of-00001
+silo_assignments: /server/inputs/audits/cohort_assignments.tsv
+relatedness_audit: /server/inputs/audits/relatedness_audit.tsv
+silo_diagnostics: /server/inputs/audits/cohort_diagnostics.json
+samtools: /server/runtime/bin/samtools
+bcftools: /server/runtime/bin/bcftools
+singularity: /server/runtime/bin/singularity_wrapper
+training_image: /server/runtime/images/deepvariant_1.10.0-gpu.sif
+parabricks_image: /server/runtime/images/parabricks_4.7.1-1.sif
+tensorrt_image: /server/runtime/images/tensorrt_10.14.sif
+onnx_python: /server/runtime/dv_onnx/bin/python
+happy_python: /server/runtime/happy_eval/bin/python
+hap_executable: /server/runtime/happy_eval/bin/hap.py
+trtexec: /server/runtime/tensorrt/bin/trtexec
+caller_settings:
+  disable_small_model: true
+  num_gpus: 1
+  num_streams_per_gpu: 1

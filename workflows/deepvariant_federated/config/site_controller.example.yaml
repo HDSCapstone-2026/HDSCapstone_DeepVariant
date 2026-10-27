@@ -1,0 +1,38 @@
+# Copy to private site-local storage and replace every placeholder.
+# Each copy must contain only one site's file paths and filtered audit records.
+site_id: AFR
+federation_config: /project/repository/workflows/deepvariant_federated/config/federation.yaml
+workflow_entrypoint: /project/repository/workflows/deepvariant_federated/dv_federated_pipeline.nf
+
+input_allowlist_root: /site-local/AFR/inputs
+runtime_allowlist_root: /site-local/AFR/runtime
+experiment_root: /site-local/AFR/experiments/wes_deepvariant_fedprox_v1
+output_allowlist_root: /site-local/AFR/experiments/wes_deepvariant_fedprox_v1/sites/AFR
+shared_checkpoint_root: /site-local/AFR/shared-global-models/wes_deepvariant_fedprox_v1
+
+train_manifest: /site-local/AFR/inputs/manifests/AFR_train.csv
+validation_manifest: /site-local/AFR/inputs/manifests/AFR_validation.csv
+reference: /site-local/AFR/inputs/reference/GRCh38.fa
+parabricks_reference: /site-local/AFR/inputs/reference/GRCh38_pb.fa
+reference_fai: /site-local/AFR/inputs/reference/GRCh38.fa.fai
+example_info: /site-local/AFR/inputs/checkpoints/wgs_pretrained/model.example_info.json
+dv_config: /site-local/AFR/inputs/training_config/dv_config.py
+base_checkpoint_index: /site-local/AFR/inputs/checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.index
+base_checkpoint_data: /site-local/AFR/inputs/checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.data-00000-of-00001
+checkpoint_schema: /site-local/AFR/inputs/checkpoints/wgs_pretrained/federated_schema.json
+
+# These files must be filtered to AFR only. The assignment table contains this
+# site's samples, off-site parent IDs are removed, and the relatedness table is
+# redacted to local edges; the JSON is
+# exactly {"status": "PASS", "relatedness_violation_count": 0} after audit.
+silo_assignments: /site-local/AFR/inputs/audits/cohort_v1/cohort_assignments.site_local.tsv
+relatedness_audit: /site-local/AFR/inputs/audits/cohort_v1/relatedness_audit.site_local.tsv
+silo_diagnostics: /site-local/AFR/inputs/audits/cohort_v1/cohort_diagnostics.site_local.json
+
+runtime:
+  make_examples_image: /site-local/AFR/runtime/images/pb_train_4.3.2-1.sif
+  training_image: /site-local/AFR/runtime/images/deepvariant_1.10.0-gpu.sif
+  samtools_executable: /site-local/AFR/runtime/bin/samtools
+  singularity_executable: /site-local/AFR/runtime/bin/singularity_wrapper
+  shuffle_python: /site-local/AFR/runtime/dv_shuffle/bin/python
+  shuffle_script: /site-local/AFR/runtime/deepvariant/r1.10/shuffle_tfrecords_beam.py

@@ -1,0 +1,146 @@
+# Keep these roots and credentials in site-local deployment configuration.
+# This template contains no private input paths.
+# Stage the pinned shuffle script and dv_shuffle interpreter under each
+# runtime_allowlist_root. singularity_wrapper must be a site-local executable
+# wrapper that invokes the approved Cannon Singularity binary.
+sites:
+  AFR:
+    input_allowlist_root: /site-local/AFR/inputs
+    output_allowlist_root: /site-local/AFR/experiments/wes_deepvariant_fedprox_v1/sites/AFR
+    experiment_root: /site-local/AFR/experiments/wes_deepvariant_fedprox_v1
+    shared_checkpoint_root: /site-local/AFR/shared-global-models/wes_deepvariant_fedprox_v1
+    runtime_allowlist_root: /site-local/AFR/runtime
+    train_manifest: /site-local/AFR/inputs/manifests/AFR_train.csv
+    validation_manifest: /site-local/AFR/inputs/manifests/AFR_validation.csv
+    reference: /site-local/AFR/inputs/reference/GRCh38.fa
+    parabricks_reference: /site-local/AFR/inputs/reference/GRCh38_pb.fa
+    reference_fai: /site-local/AFR/inputs/reference/GRCh38.fa.fai
+    example_info: /site-local/AFR/inputs/checkpoints/wgs_pretrained/model.example_info.json
+    dv_config: /site-local/AFR/inputs/training_config/dv_config.py
+    base_checkpoint_index: /site-local/AFR/inputs/checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.index
+    base_checkpoint_data: /site-local/AFR/inputs/checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.data-00000-of-00001
+    checkpoint_schema: /site-local/AFR/inputs/checkpoints/wgs_pretrained/federated_schema.json
+    silo_assignments: /site-local/AFR/inputs/audits/cohort_v1/cohort_assignments.site_local.tsv
+    relatedness_audit: /site-local/AFR/inputs/audits/cohort_v1/relatedness_audit.site_local.tsv
+    silo_diagnostics: /site-local/AFR/inputs/audits/cohort_v1/cohort_diagnostics.site_local.json
+    federation_config: /project/repo/workflows/deepvariant_federated/config/federation.yaml
+    workflow_entrypoint: /project/repo/workflows/deepvariant_federated/dv_federated_pipeline.nf
+    runtime:
+      make_examples_image: /site-local/AFR/runtime/pb_train_4.3.2-1.sif
+      training_image: /site-local/AFR/runtime/deepvariant_1.10.0-gpu.sif
+      samtools_executable: /site-local/AFR/runtime/bin/samtools
+      singularity_executable: /site-local/AFR/runtime/bin/singularity_wrapper
+      shuffle_python: /site-local/AFR/runtime/dv_shuffle/bin/python
+      shuffle_script: /site-local/AFR/runtime/deepvariant/r1.10/shuffle_tfrecords_beam.py
+  AMR:
+    input_allowlist_root: /site-local/AMR/inputs
+    output_allowlist_root: /site-local/AMR/experiments/wes_deepvariant_fedprox_v1/sites/AMR
+    experiment_root: /site-local/AMR/experiments/wes_deepvariant_fedprox_v1
+    shared_checkpoint_root: /site-local/AMR/shared-global-models/wes_deepvariant_fedprox_v1
+    runtime_allowlist_root: /site-local/AMR/runtime
+    train_manifest: /site-local/AMR/inputs/manifests/AMR_train.csv
+    validation_manifest: /site-local/AMR/inputs/manifests/AMR_validation.csv
+    reference: /site-local/AMR/inputs/reference/GRCh38.fa
+    parabricks_reference: /site-local/AMR/inputs/reference/GRCh38_pb.fa
+    reference_fai: /site-local/AMR/inputs/reference/GRCh38.fa.fai
+    example_info: /site-local/AMR/inputs/checkpoints/wgs_pretrained/model.example_info.json
+    dv_config: /site-local/AMR/inputs/training_config/dv_config.py
+    base_checkpoint_index: /site-local/AMR/inputs/checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.index
+    base_checkpoint_data: /site-local/AMR/inputs/checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.data-00000-of-00001
+    checkpoint_schema: /site-local/AMR/inputs/checkpoints/wgs_pretrained/federated_schema.json
+    silo_assignments: /site-local/AMR/inputs/audits/cohort_v1/cohort_assignments.site_local.tsv
+    relatedness_audit: /site-local/AMR/inputs/audits/cohort_v1/relatedness_audit.site_local.tsv
+    silo_diagnostics: /site-local/AMR/inputs/audits/cohort_v1/cohort_diagnostics.site_local.json
+    federation_config: /project/repo/workflows/deepvariant_federated/config/federation.yaml
+    workflow_entrypoint: /project/repo/workflows/deepvariant_federated/dv_federated_pipeline.nf
+    runtime:
+      make_examples_image: /site-local/AMR/runtime/pb_train_4.3.2-1.sif
+      training_image: /site-local/AMR/runtime/deepvariant_1.10.0-gpu.sif
+      samtools_executable: /site-local/AMR/runtime/bin/samtools
+      singularity_executable: /site-local/AMR/runtime/bin/singularity_wrapper
+      shuffle_python: /site-local/AMR/runtime/dv_shuffle/bin/python
+      shuffle_script: /site-local/AMR/runtime/deepvariant/r1.10/shuffle_tfrecords_beam.py
+  EAS:
+    input_allowlist_root: /site-local/EAS/inputs
+    output_allowlist_root: /site-local/EAS/experiments/wes_deepvariant_fedprox_v1/sites/EAS
+    experiment_root: /site-local/EAS/experiments/wes_deepvariant_fedprox_v1
+    shared_checkpoint_root: /site-local/EAS/shared-global-models/wes_deepvariant_fedprox_v1
+    runtime_allowlist_root: /site-local/EAS/runtime
+    train_manifest: /site-local/EAS/inputs/manifests/EAS_train.csv
+    validation_manifest: /site-local/EAS/inputs/manifests/EAS_validation.csv
+    reference: /site-local/EAS/inputs/reference/GRCh38.fa
+    parabricks_reference: /site-local/EAS/inputs/reference/GRCh38_pb.fa
+    reference_fai: /site-local/EAS/inputs/reference/GRCh38.fa.fai
+    example_info: /site-local/EAS/inputs/checkpoints/wgs_pretrained/model.example_info.json
+    dv_config: /site-local/EAS/inputs/training_config/dv_config.py
+    base_checkpoint_index: /site-local/EAS/inputs/checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.index
+    base_checkpoint_data: /site-local/EAS/inputs/checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.data-00000-of-00001
+    checkpoint_schema: /site-local/EAS/inputs/checkpoints/wgs_pretrained/federated_schema.json
+    silo_assignments: /site-local/EAS/inputs/audits/cohort_v1/cohort_assignments.site_local.tsv
+    relatedness_audit: /site-local/EAS/inputs/audits/cohort_v1/relatedness_audit.site_local.tsv
+    silo_diagnostics: /site-local/EAS/inputs/audits/cohort_v1/cohort_diagnostics.site_local.json
+    federation_config: /project/repo/workflows/deepvariant_federated/config/federation.yaml
+    workflow_entrypoint: /project/repo/workflows/deepvariant_federated/dv_federated_pipeline.nf
+    runtime:
+      make_examples_image: /site-local/EAS/runtime/pb_train_4.3.2-1.sif
+      training_image: /site-local/EAS/runtime/deepvariant_1.10.0-gpu.sif
+      samtools_executable: /site-local/EAS/runtime/bin/samtools
+      singularity_executable: /site-local/EAS/runtime/bin/singularity_wrapper
+      shuffle_python: /site-local/EAS/runtime/dv_shuffle/bin/python
+      shuffle_script: /site-local/EAS/runtime/deepvariant/r1.10/shuffle_tfrecords_beam.py
+  EUR:
+    input_allowlist_root: /site-local/EUR/inputs
+    output_allowlist_root: /site-local/EUR/experiments/wes_deepvariant_fedprox_v1/sites/EUR
+    experiment_root: /site-local/EUR/experiments/wes_deepvariant_fedprox_v1
+    shared_checkpoint_root: /site-local/EUR/shared-global-models/wes_deepvariant_fedprox_v1
+    runtime_allowlist_root: /site-local/EUR/runtime
+    train_manifest: /site-local/EUR/inputs/manifests/EUR_train.csv
+    validation_manifest: /site-local/EUR/inputs/manifests/EUR_validation.csv
+    reference: /site-local/EUR/inputs/reference/GRCh38.fa
+    parabricks_reference: /site-local/EUR/inputs/reference/GRCh38_pb.fa
+    reference_fai: /site-local/EUR/inputs/reference/GRCh38.fa.fai
+    example_info: /site-local/EUR/inputs/checkpoints/wgs_pretrained/model.example_info.json
+    dv_config: /site-local/EUR/inputs/training_config/dv_config.py
+    base_checkpoint_index: /site-local/EUR/inputs/checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.index
+    base_checkpoint_data: /site-local/EUR/inputs/checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.data-00000-of-00001
+    checkpoint_schema: /site-local/EUR/inputs/checkpoints/wgs_pretrained/federated_schema.json
+    silo_assignments: /site-local/EUR/inputs/audits/cohort_v1/cohort_assignments.site_local.tsv
+    relatedness_audit: /site-local/EUR/inputs/audits/cohort_v1/relatedness_audit.site_local.tsv
+    silo_diagnostics: /site-local/EUR/inputs/audits/cohort_v1/cohort_diagnostics.site_local.json
+    federation_config: /project/repo/workflows/deepvariant_federated/config/federation.yaml
+    workflow_entrypoint: /project/repo/workflows/deepvariant_federated/dv_federated_pipeline.nf
+    runtime:
+      make_examples_image: /site-local/EUR/runtime/pb_train_4.3.2-1.sif
+      training_image: /site-local/EUR/runtime/deepvariant_1.10.0-gpu.sif
+      samtools_executable: /site-local/EUR/runtime/bin/samtools
+      singularity_executable: /site-local/EUR/runtime/bin/singularity_wrapper
+      shuffle_python: /site-local/EUR/runtime/dv_shuffle/bin/python
+      shuffle_script: /site-local/EUR/runtime/deepvariant/r1.10/shuffle_tfrecords_beam.py
+  SAS:
+    input_allowlist_root: /site-local/SAS/inputs
+    output_allowlist_root: /site-local/SAS/experiments/wes_deepvariant_fedprox_v1/sites/SAS
+    experiment_root: /site-local/SAS/experiments/wes_deepvariant_fedprox_v1
+    shared_checkpoint_root: /site-local/SAS/shared-global-models/wes_deepvariant_fedprox_v1
+    runtime_allowlist_root: /site-local/SAS/runtime
+    train_manifest: /site-local/SAS/inputs/manifests/SAS_train.csv
+    validation_manifest: /site-local/SAS/inputs/manifests/SAS_validation.csv
+    reference: /site-local/SAS/inputs/reference/GRCh38.fa
+    parabricks_reference: /site-local/SAS/inputs/reference/GRCh38_pb.fa
+    reference_fai: /site-local/SAS/inputs/reference/GRCh38.fa.fai
+    example_info: /site-local/SAS/inputs/checkpoints/wgs_pretrained/model.example_info.json
+    dv_config: /site-local/SAS/inputs/training_config/dv_config.py
+    base_checkpoint_index: /site-local/SAS/inputs/checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.index
+    base_checkpoint_data: /site-local/SAS/inputs/checkpoints/wgs_pretrained/deepvariant.wgs.ckpt.data-00000-of-00001
+    checkpoint_schema: /site-local/SAS/inputs/checkpoints/wgs_pretrained/federated_schema.json
+    silo_assignments: /site-local/SAS/inputs/audits/cohort_v1/cohort_assignments.site_local.tsv
+    relatedness_audit: /site-local/SAS/inputs/audits/cohort_v1/relatedness_audit.site_local.tsv
+    silo_diagnostics: /site-local/SAS/inputs/audits/cohort_v1/cohort_diagnostics.site_local.json
+    federation_config: /project/repo/workflows/deepvariant_federated/config/federation.yaml
+    workflow_entrypoint: /project/repo/workflows/deepvariant_federated/dv_federated_pipeline.nf
+    runtime:
+      make_examples_image: /site-local/SAS/runtime/pb_train_4.3.2-1.sif
+      training_image: /site-local/SAS/runtime/deepvariant_1.10.0-gpu.sif
+      samtools_executable: /site-local/SAS/runtime/bin/samtools
+      singularity_executable: /site-local/SAS/runtime/bin/singularity_wrapper
+      shuffle_python: /site-local/SAS/runtime/dv_shuffle/bin/python
+      shuffle_script: /site-local/SAS/runtime/deepvariant/r1.10/shuffle_tfrecords_beam.py

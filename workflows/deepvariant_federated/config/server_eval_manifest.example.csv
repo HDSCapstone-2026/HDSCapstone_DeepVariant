@@ -1,0 +1,1 @@
+sample_id,individual_id,family_id,site_id,region,split,data_source_id,reference_build,capture_kit,target_bed,cram_path,cram_index_path,truth_vcf,truth_vcf_index,confident_bed

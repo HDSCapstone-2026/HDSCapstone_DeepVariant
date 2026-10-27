@@ -1,5 +1,13 @@
 # Population-enriched siloing strategy
 
+> **1KGP WES pilot:** do not use this generic tool's default 70/10/20
+> train/validation/test assignment. The pilot first holds out a family-safe
+> 20% test partition, then splits the remaining 80% into 60% central
+> pretraining and 40% federated data. The centralized comparator uses the full
+> 80% development pool. No client receives test data. Use
+> `workflows/deepvariant_federated/scripts/build_1kgp_cohort_assignments.py`
+> and `build_1kgp_manifests.py` for that experiment.
+
 This document defines how the federated silos are constructed and which data-distribution criteria are controlled or reported. The objective is to create silos that are relatively homogeneous within a silo and heterogeneous across silos, with ancestry as the primary intentional source of heterogeneity.
 
 ## Silo definition

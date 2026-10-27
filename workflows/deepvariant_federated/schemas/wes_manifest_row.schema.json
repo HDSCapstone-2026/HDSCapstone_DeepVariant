@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/deepvariant-federated/wes-manifest-row.schema.json",
+  "title": "1KGP WES DeepVariant manifest row",
+  "type": "object",
+  "required": [
+    "sample_id", "individual_id", "family_id", "site_id", "region", "split",
+    "data_source_id", "reference_build", "capture_kit", "target_bed", "cram_path",
+    "cram_index_path", "truth_vcf", "truth_vcf_index", "confident_bed"
+  ],
+  "properties": {
+    "sample_id": {"type": "string", "minLength": 1},
+    "individual_id": {"type": "string", "minLength": 1},
+    "family_id": {"type": "string", "minLength": 1},
+    "site_id": {"enum": ["", "CENTRAL", "AFR", "AMR", "EAS", "EUR", "SAS"]},
+    "region": {"type": "string", "pattern": "^(chr)?([1-9]|1[0-9]):[1-9][0-9]*-[1-9][0-9]*$"},
+    "split": {"enum": ["train", "validation", "server_eval_test"]},
+    "data_source_id": {"type": "string", "minLength": 1},
+    "reference_build": {"const": "GRCh38"},
+    "capture_kit": {"type": "string", "minLength": 1},
+    "target_bed": {"type": "string", "minLength": 1},
+    "cram_path": {"type": "string", "minLength": 1},
+    "cram_index_path": {"type": "string", "minLength": 1},
+    "truth_vcf": {"type": "string", "minLength": 1},
+    "truth_vcf_index": {"type": "string", "minLength": 1},
+    "confident_bed": {"type": "string", "minLength": 1}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"split": {"enum": ["train", "validation"]}}},
+      "then": {"properties": {"site_id": {"enum": ["CENTRAL", "AFR", "AMR", "EAS", "EUR", "SAS"]}}}
+    },
+    {
+      "if": {"properties": {"split": {"const": "server_eval_test"}}},
+      "then": {"properties": {"site_id": {"enum": ["", "CENTRAL"]}}}
+    }
+  ],
+  "additionalProperties": true
+}
