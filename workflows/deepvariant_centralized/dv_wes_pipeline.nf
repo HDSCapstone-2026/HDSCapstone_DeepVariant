@@ -656,11 +656,58 @@ def kgExomeUrl(s) {
 }
 
 // ---- WHOLE COHORT PROCESSES -------------------------------------------
+process FetchCram {
+    tag { samp_id }
+
+    input:
+    tuple val(samp_id), path(targets_bed)
+    path ref
+    path ref_fai
+
+    output:
+    tuple val(samp_id), path("${samp_id}.target.cram"), path("${samp_id}.target.cram.crai")
+
+    script:
+    def is_giab = samp_id ==~ /HG00[1-7]/
+    def url = is_giab ? "${params.giab_bam_base}/${samp_id}${params.giab_bam_suffix}" : kgExomeUrl(samp_id)
+    def ext = url.endsWith('.cram') ? 'cram' : 'bam'
+    def SAM = "singularity exec -B /n ${projectDir}/containers/samtools_latest.sif"
+    """
+    N=8
+    S=\$(curl -sSIL "${url}" | awk 'tolower(\$1)=="content-length:"{s=\$2+0} END{print s+0}')
+    [ "\$S" -gt 0 ] || { echo "no Content-Length for ${url}" >&2; exit 1; }
+
+    # 8 byte ranges in parallel; wait on each one so a failed part fails the task
+    pids=()
+    for i in \$(seq 0 \$((N-1))); do
+        a=\$(( i*S/N )); b=\$(( (i+1)*S/N - 1 ))
+        curl -sS --fail --retry 5 --retry-delay 30 -r \$a-\$b -o part\$i "${url}" &
+        pids+=(\$!)
+    done
+    for p in "\${pids[@]}"; do wait \$p; done
+
+    # every part must be exactly its range size
+    for i in \$(seq 0 \$((N-1))); do
+        a=\$(( i*S/N )); b=\$(( (i+1)*S/N - 1 ))
+        [ \$(stat -c%s part\$i) -eq \$(( b-a+1 )) ] || { echo "part\$i wrong size" >&2; exit 1; }
+    done
+    cat \$(for i in \$(seq 0 \$((N-1))); do echo part\$i; done) > in.${ext} && rm -f part*
+    [ \$(stat -c%s in.${ext}) -eq \$S ]
+
+    # keep on-target reads only; decoding every target block also catches corrupt blocks
+    ${SAM} samtools index -@ ${task.cpus} in.${ext}
+    ${SAM} samtools view -C -@ ${task.cpus} -T ${ref} -L ${targets_bed} -o ${samp_id}.target.cram in.${ext}
+    ${SAM} samtools index ${samp_id}.target.cram
+    ${SAM} samtools quickcheck ${samp_id}.target.cram
+    rm -f in.${ext} in.${ext}.*
+    """
+}
+
 process StreamMakeExamples {
     tag { "${samp_id}_${split}" }
 
     input:
-    tuple val(samp_id), val(split), val(region), path(truth_vcf), path(truth_vcf_tbi), path(confident_bed), path(targets_bed)
+    tuple val(samp_id), path(cram), path(crai), val(split), val(region), path(truth_vcf), path(truth_vcf_tbi), path(confident_bed), path(targets_bed)
     path ref
     path ref_fai
     path pb_ref
@@ -671,12 +718,11 @@ process StreamMakeExamples {
     tuple val(samp_id), val(split), path("${samp_id}_${split}.tfrecord-*.gz"), path("example_info.json")
 
     script:
-    def url = kgExomeUrl(samp_id)            // the same lookup StreamCRAM uses for 1KGP samples
     def SAM = "singularity exec -B /n ${projectDir}/containers/samtools_latest.sif"
     def PB  = "singularity exec --nv -B /n ${projectDir}/containers/pb_train_4.3.2-1.sif"
     """
     export SINGULARITYENV_SSL_CERT_FILE=${params.cert_path} SINGULARITYENV_CURL_CA_BUNDLE=${params.cert_path}
-    ${SAM} samtools view -b -@ ${task.cpus} -T ${ref} -o reads.bam ${url}
+    ${SAM} samtools view -b -@ ${task.cpus} -T ${ref} -o reads.bam ${cram}
     ${SAM} samtools index -@ ${task.cpus} reads.bam
 
     ${PB} pbrun make_examples \\
@@ -698,7 +744,7 @@ process StreamCall {
     publishDir { "${params.outdir}/${samp_id}" }, mode: 'copy', pattern: '*[!g].vcf.gz*'
 
     input:
-    tuple val(samp_id), val(region), path(targets_bed), path(engine)
+    tuple val(samp_id), path(cram), path(crai), val(region), path(targets_bed), path(engine)
     path ref
     path ref_fai
     path pb_ref
@@ -710,13 +756,11 @@ process StreamCall {
           path("${samp_id}_stock.g.vcf.gz"), path("${samp_id}_finetuned.g.vcf.gz")
 
     script:
-    def is_giab = samp_id ==~ /HG00[1-7]/
-    def url = is_giab ? "${params.giab_bam_base}/${samp_id}${params.giab_bam_suffix}" : kgExomeUrl(samp_id)
     def SAM = "singularity exec -B /n ${projectDir}/containers/samtools_latest.sif"
     def PB  = "singularity exec --nv -B /n ${projectDir}/containers/parabricks_4.7.1-1.sif"
     """
     export SINGULARITYENV_SSL_CERT_FILE=${params.cert_path} SINGULARITYENV_CURL_CA_BUNDLE=${params.cert_path}
-    ${SAM} samtools view -b -@ ${task.cpus} -T ${ref} -o reads.bam ${url}
+    ${SAM} samtools view -b -@ ${task.cpus} -T ${ref} -o reads.bam ${cram}
     ${SAM} samtools index -@ ${task.cpus} reads.bam
 
     ${PB} pbrun deepvariant \\
@@ -793,6 +837,15 @@ workflow {
     targets_ch     = RegionBed(all_regions_ch, capture_bed_ch.first())
     targets_keyed  = targets_ch.map { s, r, tbed -> tuple("${s}_${r}".toString(), tbed) }
 
+    // ---- download each sample once (CPU) -------------------------------------------------
+    fetch_input = training_samples_ch.map { s, split, r -> tuple(s, r) }
+        .mix(samples_ch)
+        .unique()
+        .map { s, r -> tuple("${s}_${r}".toString(), s) }
+        .join(targets_keyed)
+        .map { k, s, tbed -> tuple(s, tbed) }
+    crams = FetchCram(fetch_input, ref_ch.first(), ref_fai_ch.first())     // (s, cram, crai)
+
     label_regions = training_samples_ch.map { s, split, r -> tuple(s, r) }
         .mix(samples_ch.filter { s, r -> !(s ==~ /HG00[1-7]/) })      // 1KGP test samples need labels too
         .unique()
@@ -805,6 +858,8 @@ workflow {
         .join(truth_keyed)
         .join(targets_keyed)
         .map { k, s, split, r, tvcf, ttbi, cbed, tbed -> tuple(s, split, r, tvcf, ttbi, cbed, tbed) }
+        .combine(crams, by: 0)
+        .map { s, split, r, tvcf, ttbi, cbed, tbed, cram, crai -> tuple(s, cram, crai, split, r, tvcf, ttbi, cbed, tbed) }
 
     examples_out = StreamMakeExamples(train_input,
         ref_ch.first(), ref_fai_ch.first(), pb_ref_ch.first(), pb_ref_fai_ch.first(), example_info_ch.first())
@@ -838,6 +893,8 @@ workflow {
         .map { s, r -> tuple("${s}_${r}".toString(), s, r) }
         .join(targets_keyed)
         .map { k, s, r, tbed -> tuple(s, r, tbed) }
+        .combine(crams, by: 0)
+        .map { s, r, tbed, cram, crai -> tuple(s, cram, crai, r, tbed) }
         .combine(engines.map { tag, eng -> eng })
 
     called = StreamCall(call_input, ref_ch.first(), ref_fai_ch.first(), pb_ref_ch.first(), pb_ref_fai_ch.first())
