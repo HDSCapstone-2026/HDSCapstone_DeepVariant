@@ -13,6 +13,7 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 from datetime import datetime, timezone
 
@@ -147,8 +148,16 @@ def main() -> int:
 
     project_root = Path(__file__).resolve().parents[3]
     exporter = Path(__file__).with_name("export_global_model.py").resolve(strict=True)
-    with tempfile.TemporaryDirectory(prefix="dv-checkpoint-gate-", dir=scratch_root) as name:
+    # Cannon scratch can be backed by a shared filesystem where directory
+    # entries may remain visible briefly after the container process exits.
+    # A cleanup race must not discard completed validation evidence. Keep
+    # cleanup best-effort, and report the path if the temporary files remain.
+    work_path: Path | None = None
+    with tempfile.TemporaryDirectory(
+        prefix="dv-checkpoint-gate-", dir=scratch_root, ignore_cleanup_errors=True
+    ) as name:
         work = Path(name).resolve(strict=True)
+        work_path = work
         train_zip = work / "train.zip"
         saved_model = work / "saved_model"
         source_root = work / "deepvariant_source"
@@ -246,6 +255,13 @@ print(json.dumps({'input_name': input_name, 'input_shape': spec.shape.as_list(),
                 "savedmodel_smoke": smoke_record, "inference_log_sha256": sha256(work / "inference.log"),
             })},
         }
+
+    if work_path is not None and work_path.exists():
+        print(
+            f"WARNING: checkpoint checks completed, but temporary files remain at {work_path}; "
+            "remove them after confirming the evidence record was written.",
+            file=sys.stderr,
+        )
 
     evidence_path = args.evidence_output.expanduser().resolve(strict=False) if args.evidence_output else (
         scratch_root / "checkpoint_gate_evidence" / f"{manifest.get('checkpoint_id', 'candidate')}-{manifest['payload_sha256'][:16]}.json"
