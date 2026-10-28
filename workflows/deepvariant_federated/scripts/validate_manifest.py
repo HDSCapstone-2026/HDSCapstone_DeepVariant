@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 from collections import defaultdict
 from pathlib import Path
@@ -12,7 +13,14 @@ import re
 import sys
 
 REQUIRED = {"sample_id", "individual_id", "region", "split", "data_source_id", "reference_build",
-            "capture_kit", "target_bed", "cram_path", "cram_index_path", "truth_vcf", "truth_vcf_index", "confident_bed"}
+            "capture_kit", "target_bed", "cram_path", "cram_index_path", "truth_vcf", "truth_vcf_index", "confident_bed",
+            "target_bed_sha256", "cram_sha256", "cram_index_sha256", "truth_vcf_sha256",
+            "truth_vcf_index_sha256", "confident_bed_sha256"}
+CHECKSUM_COLUMNS = {
+    "target_bed": "target_bed_sha256", "cram_path": "cram_sha256",
+    "cram_index_path": "cram_index_sha256", "truth_vcf": "truth_vcf_sha256",
+    "truth_vcf_index": "truth_vcf_index_sha256", "confident_bed": "confident_bed_sha256",
+}
 ALLOWED_SPLITS = {"train", "validation", "server_eval_test"}
 REGION = re.compile(r"^([^:\s]+):(\d+)-(\d+)$")
 
@@ -39,6 +47,14 @@ def read_fai(path: Path) -> dict[str, int]:
                 raise ValueError(f"duplicate reference contig: {name}")
             lengths[name] = length
     return lengths
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def interval(region: str, lengths: dict[str, int], supported_contigs: set[str]) -> tuple[str, int, int]:
@@ -124,6 +140,7 @@ def validate_manifest(manifest: Path, fai: Path, *, purpose: str, expected_build
     from federated_variant_calling.deepvariant_federated.config import load_federated_config
     config = load_federated_config(config_path.expanduser().resolve(strict=True))
     supported_contigs = set(config["cohort"]["supported_contigs"])
+    role_counts = config["cohort"]["role_counts"]
     missing_contigs = supported_contigs - set(lengths)
     if missing_contigs:
         raise ValueError(f"configured supported contigs are missing from reference FAI: {sorted(missing_contigs)}")
@@ -143,11 +160,12 @@ def validate_manifest(manifest: Path, fai: Path, *, purpose: str, expected_build
     manifest_split = next(iter(manifest_splits))
     unique_samples = {row.get("sample_id", "").strip() for row in rows}
     if purpose in {"central", "central_baseline"}:
-        expected_people = {"train": 30, "validation": 20}.get(manifest_split)
+        expected_people = role_counts.get(manifest_split)
         if expected_people is None or len(unique_samples) != expected_people:
             raise ValueError(f"central {manifest_split!r} manifest must contain exactly {expected_people} people")
-    if purpose == "server" and (manifest_split != "server_eval_test" or len(unique_samples) != 20):
-        raise ValueError("server manifest must contain exactly the 20 locked server_eval_test people")
+    expected_test_people = role_counts["server_eval_test"]
+    if purpose == "server" and (manifest_split != "server_eval_test" or len(unique_samples) != expected_test_people):
+        raise ValueError(f"server manifest must contain exactly {expected_test_people} locked server_eval_test people")
 
     if not silo_assignments or not relatedness_audit or not silo_diagnostics:
         raise ValueError("silo assignments, relatedness audit, and silo diagnostics are required")
@@ -166,6 +184,14 @@ def validate_manifest(manifest: Path, fai: Path, *, purpose: str, expected_build
     assignment_by_sample = {row["sample_id"]: row for row in assignments}
     if len(assignment_by_sample) != len(assignments):
         raise ValueError("silo assignment table contains duplicate sample IDs")
+    if purpose != "client" and len(assignment_by_sample) != config["cohort"]["roster_size"]:
+        raise ValueError(f"silo assignment table must contain exactly {config['cohort']['roster_size']} samples")
+    assignment_role_counts = {
+        role: sum(row.get("cohort_role") == role for row in assignments)
+        for role in ("train", "validation", "server_eval_test")
+    }
+    if purpose != "client" and assignment_role_counts != role_counts:
+        raise ValueError(f"silo assignment role counts differ from config: {assignment_role_counts}; expected {role_counts}")
     if purpose == "client":
         foreign_assignments = sorted({normalize_site(row.get("silo_id", "")) for row in assignments
                                       if normalize_site(row.get("silo_id", "")) != expected_site_id})
@@ -174,6 +200,27 @@ def validate_manifest(manifest: Path, fai: Path, *, purpose: str, expected_build
                 "client silo assignment audit contains rows for other sites; "
                 "provide a site-local, redacted audit file"
             )
+        expected_site_samples = {
+            row["sample_id"] for row in assignments
+            if row.get("site_id") == expected_site_id and row.get("cohort_role") == manifest_split
+        }
+        if unique_samples != expected_site_samples:
+            raise ValueError(
+                f"client {expected_site_id} {manifest_split} manifest must contain exactly its assigned "
+                f"{len(expected_site_samples)} people"
+            )
+    elif purpose in {"central", "central_baseline"}:
+        expected_central_samples = {
+            row["sample_id"] for row in assignments if row.get("cohort_role") == manifest_split
+        }
+        if unique_samples != expected_central_samples:
+            raise ValueError(f"central {manifest_split} manifest does not match the full assigned cohort role")
+    elif purpose == "server":
+        expected_server_samples = {
+            row["sample_id"] for row in assignments if row.get("cohort_role") == "server_eval_test"
+        }
+        if unique_samples != expected_server_samples:
+            raise ValueError("server manifest does not match the full assigned locked-test cohort")
     audit_rows = read_table(relatedness_audit)
     if audit_rows and "status" not in audit_rows[0]:
         raise ValueError("relatedness audit must contain a status column")
@@ -197,6 +244,7 @@ def validate_manifest(manifest: Path, fai: Path, *, purpose: str, expected_build
         raise ValueError("population silo diagnostics do not report a passing family/relatedness audit")
 
     seen = set()
+    checksum_cache: dict[Path, str] = {}
     participants: dict[str, set[str]] = defaultdict(set)
     families: dict[str, set[str]] = defaultdict(set)
     intervals_by_individual: dict[str, list[tuple[str, int, int, str]]] = defaultdict(list)
@@ -265,6 +313,13 @@ def validate_manifest(manifest: Path, fai: Path, *, purpose: str, expected_build
                 raise ValueError(f"line {line_no}: {key} escapes the input allowlist")
             if not path.is_file():
                 raise ValueError(f"line {line_no}: {key} does not exist: {path}")
+            expected_hash = row[CHECKSUM_COLUMNS[key]].lower()
+            if len(expected_hash) != 64 or any(char not in "0123456789abcdef" for char in expected_hash):
+                raise ValueError(f"line {line_no}: {CHECKSUM_COLUMNS[key]} must be a SHA-256 digest")
+            if path not in checksum_cache:
+                checksum_cache[path] = sha256_file(path)
+            if checksum_cache[path] != expected_hash:
+                raise ValueError(f"line {line_no}: checksum mismatch for {key}: {path}")
         target_bed = _resolved(manifest.parent, row["target_bed"])
         if not bed_covers_region(target_bed, contig, start, end):
             raise ValueError(f"line {line_no}: region is not fully covered by the declared WES target BED")

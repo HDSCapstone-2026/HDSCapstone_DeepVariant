@@ -20,6 +20,10 @@ import sys
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent.parent.parent / "federated_variant_calling" / "src"))
 from federated_variant_calling.schemas import path_is_within
+from federated_variant_calling.deepvariant_federated.config import (
+    canonical_config_hash,
+    load_federated_config,
+)
 
 
 def digest_file(path: Path) -> str:
@@ -58,6 +62,8 @@ def safe_component(value: str) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--benchmark-manifest", required=True, type=Path)
+    ap.add_argument("--config", required=True, type=Path,
+                    help="selected federation YAML; determines the locked-test cohort size")
     ap.add_argument("--model-vcfs", required=True, type=Path)
     ap.add_argument("--split", choices=("server_eval_test",), required=True)
     ap.add_argument("--reference", required=True, type=Path)
@@ -85,6 +91,12 @@ def main() -> int:
     artifact_root = args.artifact_allowlist_root.resolve(strict=False)
     benchmark_root = args.benchmark_input_allowlist_root.resolve(strict=False)
     out_root = args.output_root.resolve(strict=False)
+    federation_config_path = args.config.expanduser().resolve(strict=True)
+    if not path_is_within(federation_config_path, benchmark_root):
+        raise SystemExit("federation config escapes the server benchmark input allowlist")
+    federation_config = load_federated_config(federation_config_path)
+    if canonical_config_hash(federation_config) != args.config_hash:
+        raise SystemExit("evaluation config hash does not match the selected federation config")
     if not path_is_within(out_root, artifact_root):
         raise SystemExit("evaluation output escapes the server artifact allowlist")
     benchmark_manifest_path = args.benchmark_manifest.resolve(strict=False)
@@ -110,7 +122,7 @@ def main() -> int:
                             "--purpose", "server", "--reference-build", args.reference_build,
                             "--silo-assignments", str(args.silo_assignments),
                             "--relatedness-audit", str(args.relatedness_audit), "--silo-diagnostics", str(args.silo_diagnostics),
-                            "--input-allowlist-root", str(benchmark_root)],
+                            "--input-allowlist-root", str(benchmark_root), "--config", str(federation_config_path)],
                            capture_output=True, text=True)
     if check.returncode:
         raise SystemExit(check.stderr.strip() or "server benchmark manifest validation failed")

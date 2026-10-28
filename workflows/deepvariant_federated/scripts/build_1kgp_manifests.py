@@ -10,20 +10,30 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 from pathlib import Path
+import sys
 
 SITES = ("AFR", "AMR", "EAS", "EUR", "SAS")
 ROOT_OWNERS = {"central": "CENTRAL_BASELINE", "test": "SERVER_EVAL"}
 INVENTORY_COLUMNS = {
     "sample_id", "region", "data_source_id", "reference_build", "capture_kit",
     "target_bed", "cram_path", "cram_index_path", "truth_vcf", "truth_vcf_index", "confident_bed",
+    "target_bed_sha256", "cram_sha256", "cram_index_sha256", "truth_vcf_sha256",
+    "truth_vcf_index_sha256", "confident_bed_sha256",
 }
 PATH_COLUMNS = ("target_bed", "cram_path", "cram_index_path", "truth_vcf", "truth_vcf_index", "confident_bed")
+CHECKSUM_COLUMNS = {
+    "target_bed": "target_bed_sha256", "cram_path": "cram_sha256",
+    "cram_index_path": "cram_index_sha256", "truth_vcf": "truth_vcf_sha256",
+    "truth_vcf_index": "truth_vcf_index_sha256", "confident_bed": "confident_bed_sha256",
+}
 OUTPUT_FIELDS = [
     "sample_id", "individual_id", "family_id", "site_id", "region", "split", "data_source_id",
     "reference_build", "capture_kit", "target_bed", "cram_path", "cram_index_path",
-    "truth_vcf", "truth_vcf_index", "confident_bed",
+    "truth_vcf", "truth_vcf_index", "confident_bed", "target_bed_sha256", "cram_sha256",
+    "cram_index_sha256", "truth_vcf_sha256", "truth_vcf_index_sha256", "confident_bed_sha256",
 ]
 
 
@@ -44,11 +54,20 @@ def within(path: Path, root: Path) -> bool:
         return False
 
 
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def inventory_rows(path: Path, root: Path, label: str) -> list[dict[str, str]]:
     rows = read_table(path)
     if not rows or INVENTORY_COLUMNS - set(rows[0]):
         raise ValueError(f"{label} inventory requires columns: {sorted(INVENTORY_COLUMNS)}")
     seen: set[tuple[str, str]] = set()
+    checksum_cache: dict[Path, str] = {}
     for line_no, row in enumerate(rows, 2):
         key = (row["sample_id"], row["region"])
         if not all(key) or key in seen:
@@ -63,6 +82,13 @@ def inventory_rows(path: Path, root: Path, label: str) -> list[dict[str, str]]:
                 raise ValueError(f"{label} inventory line {line_no}: {column} must be an absolute staged path")
             if not within(candidate, root) or not candidate.is_file():
                 raise ValueError(f"{label} inventory line {line_no}: {column} is missing or outside {root}")
+            expected_hash = row.get(CHECKSUM_COLUMNS[column], "").lower()
+            if len(expected_hash) != 64 or any(char not in "0123456789abcdef" for char in expected_hash):
+                raise ValueError(f"{label} inventory line {line_no}: {CHECKSUM_COLUMNS[column]} must be a SHA-256 digest")
+            if candidate not in checksum_cache:
+                checksum_cache[candidate] = sha256(candidate)
+            if checksum_cache[candidate] != expected_hash:
+                raise ValueError(f"{label} inventory line {line_no}: checksum mismatch for {column}: {candidate}")
     return rows
 
 
@@ -85,21 +111,30 @@ def main() -> int:
                     help="contains one path-bearing TSV per site: AFR.tsv, AMR.tsv, EAS.tsv, EUR.tsv, SAS.tsv")
     ap.add_argument("--test-inventory", required=True, type=Path,
                     help="locked-test sample-region rows whose paths are staged under SERVER_EVAL")
+    ap.add_argument("--config", type=Path,
+                    default=Path(__file__).resolve().parents[1] / "config" / "federation.yaml",
+                    help="validated federation config defining cohort role counts")
     args = ap.parse_args()
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "federated_variant_calling" / "src"))
+    from federated_variant_calling.deepvariant_federated.config import load_federated_config
+    config = load_federated_config(args.config.expanduser().resolve(strict=True))
+    role_counts = config["cohort"]["role_counts"]
+    expected_roster = int(config["cohort"]["roster_size"])
 
     assignments = read_table(args.assignments.expanduser().resolve(strict=True))
     required = {"sample_id", "individual_id", "family_id", "site_id", "cohort_role", "effective_split", "family_leakage_check"}
     if not assignments or required - set(assignments[0]):
         raise ValueError(f"assignment table requires columns: {sorted(required)}")
     by_sample = {row["sample_id"]: row for row in assignments}
-    if len(by_sample) != len(assignments) or len(assignments) != 70:
-        raise ValueError("assignments must contain exactly 70 unique samples")
+    if len(by_sample) != len(assignments) or len(assignments) != expected_roster:
+        raise ValueError(f"assignments must contain exactly {expected_roster} unique samples")
     if {row["cohort_role"] for row in assignments} - {"train", "validation", "server_eval_test"}:
         raise ValueError("assignment roles must be train, validation, or server_eval_test")
     expected_counts = {role: sum(row["cohort_role"] == role for row in assignments)
                        for role in ("train", "validation", "server_eval_test")}
-    if expected_counts != {"train": 30, "validation": 20, "server_eval_test": 20}:
-        raise ValueError(f"assignment role counts are not the exact 30/20/20 design: {expected_counts}")
+    if expected_counts != role_counts:
+        raise ValueError(f"assignment role counts differ from the selected config: {expected_counts}; expected {role_counts}")
 
     roots_file = args.storage_input_roots.expanduser().resolve(strict=True)
     roots = json.loads(roots_file.read_text(encoding="utf-8"))
@@ -128,14 +163,15 @@ def main() -> int:
     expected_test_samples = {sample for sample, row in by_sample.items()
                              if row["cohort_role"] == "server_eval_test"}
     if {row["sample_id"] for row in central_rows} != expected_development_samples:
-        raise ValueError("central inventory must contain exactly the pooled 50 train/validation samples")
+        expected_development_count = role_counts["train"] + role_counts["validation"]
+        raise ValueError(f"central inventory must contain exactly the pooled {expected_development_count} train/validation samples")
     for site in SITES:
         expected_site_samples = {sample for sample, row in by_sample.items()
                                  if row["cohort_role"] in {"train", "validation"} and row["site_id"] == site}
         if {row["sample_id"] for row in site_rows[site]} != expected_site_samples:
             raise ValueError(f"{site} inventory must contain exactly that site's assigned train/validation samples")
     if {row["sample_id"] for row in test_rows} != expected_test_samples:
-        raise ValueError("server-evaluation inventory must contain exactly the 20 locked-test samples")
+        raise ValueError(f"server-evaluation inventory must contain exactly the {role_counts['server_eval_test']} locked-test samples")
 
     central_keys: set[tuple[str, str, str]] = set()
     site_keys: set[tuple[str, str, str]] = set()

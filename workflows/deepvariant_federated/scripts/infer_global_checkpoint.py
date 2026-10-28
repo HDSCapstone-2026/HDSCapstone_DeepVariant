@@ -23,6 +23,10 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "federated_variant_calling" / "src"))
 
 from federated_variant_calling.schemas import path_is_within
+from federated_variant_calling.deepvariant_federated.config import (
+    canonical_config_hash,
+    load_federated_config,
+)
 
 
 def digest(path: Path) -> str:
@@ -83,7 +87,7 @@ def main() -> int:
     cfg = yaml.safe_load(runtime_path.read_text(encoding="utf-8"))
     required = {
         "input_allowlist_root", "artifact_allowlist_root", "runtime_allowlist_root", "output_root",
-        "benchmark_manifest", "reference", "parabricks_reference", "reference_fai", "sdf", "example_info", "checkpoint_schema",
+        "federation_config", "benchmark_manifest", "reference", "parabricks_reference", "reference_fai", "sdf", "example_info", "checkpoint_schema",
         "stock_bundle", "centralized_finetuned_bundle", "base_checkpoint_index", "base_checkpoint_data",
         "silo_assignments", "relatedness_audit", "silo_diagnostics", "samtools",
         "bcftools", "singularity", "training_image", "parabricks_image", "tensorrt_image",
@@ -103,13 +107,16 @@ def main() -> int:
     schema_path = Path(cfg["checkpoint_schema"]).expanduser().resolve(strict=True)
     if not path_is_within(schema_path, input_root):
         raise SystemExit("checkpoint schema escapes server input allowlist")
-    for name in ("benchmark_manifest", "reference", "parabricks_reference", "reference_fai", "sdf", "example_info",
+    for name in ("federation_config", "benchmark_manifest", "reference", "parabricks_reference", "reference_fai", "sdf", "example_info",
                  "base_checkpoint_index", "base_checkpoint_data",
                  "stock_bundle", "silo_assignments", "relatedness_audit", "silo_diagnostics"):
         path = Path(cfg[name]).expanduser().resolve(strict=True)
         if not path_is_within(path, input_root):
             raise SystemExit(f"server evaluation input {name} escapes its allowlist")
         cfg[name] = str(path)
+    federation_config = load_federated_config(cfg["federation_config"])
+    if canonical_config_hash(federation_config) != args.config_hash:
+        raise SystemExit("evaluation config hash does not match the selected federation config")
     centralized_bundle = Path(cfg["centralized_finetuned_bundle"]).expanduser().resolve(strict=True)
     if not path_is_within(centralized_bundle, artifact_root):
         raise SystemExit("centralized fine-tuned bundle escapes server artifact allowlist")
@@ -130,6 +137,7 @@ def main() -> int:
         "--fai", cfg["reference_fai"], "--reference-build", str(cfg["reference_build"]),
         "--silo-assignments", cfg["silo_assignments"], "--relatedness-audit", cfg["relatedness_audit"],
         "--silo-diagnostics", cfg["silo_diagnostics"], "--input-allowlist-root", str(input_root),
+        "--config", cfg["federation_config"],
     ], capture_output=True, text=True, check=False)
     if check.returncode:
         raise SystemExit(check.stderr.strip() or "locked evaluation manifest validation failed")
@@ -294,6 +302,7 @@ def main() -> int:
                    "--hap-version", "0.3.14", "--config-hash", args.config_hash,
                    "--silo-assignments", cfg["silo_assignments"], "--relatedness-audit", cfg["relatedness_audit"],
                    "--silo-diagnostics", cfg["silo_diagnostics"], "--python-executable", cfg["happy_python"]]
+    hap_command.extend(["--config", cfg["federation_config"]])
     eval_log = run_root / "hap.py_controller.log"
     run(hap_command, log=eval_log)
     model_ids = [entry[0] for entry in model_bundles]

@@ -4,6 +4,8 @@ input_allowlist_root: /server/inputs
 artifact_allowlist_root: /server/experiment/wes_deepvariant_fedprox_v1/artifacts
 runtime_allowlist_root: /server/runtime
 output_root: /server/experiment/wes_deepvariant_fedprox_v1/artifacts/evaluation
+# Must be the same config used for the Flower server and config_hash.
+federation_config: /server/inputs/federation.yaml
 benchmark_manifest: /server/inputs/manifests/server_eval_test.csv
 reference_build: GRCh38
 reference: /server/inputs/reference/GRCh38.fa

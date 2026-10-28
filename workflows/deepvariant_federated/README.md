@@ -14,6 +14,33 @@ cohort or storage snapshots are staged, and the checkpoint, FedProx, Flower
 lifecycle, and Cannon ACL evidence gates remain unvalidated. The local code
 changes do not substitute for those data and runtime gates.
 
+## Separate 35-sample stage pilot
+
+`config/federation.stage35.yaml` is a separate configuration for the currently
+assembled stage roster: 25 train (5 per silo), 5 validation (1 per silo), and
+5 central-only test (1 per superpopulation). It does not replace the 70-person
+30/20/20 experiment. `wes_cohort` in the centralized Nextflow config uses the
+matching pooled 25-train/5-tune manifest. The matching site assignment CSVs
+contain sample IDs only; they are not executable inputs.
+
+On Cannon, first create a verified metadata table and a complete pairwise
+relatedness table for the 35 roster members. Run
+`scripts/audit_stage35_assignments.py` to preserve the fixed assignments while
+rejecting any related family component that crosses train/validation/test or
+client-site boundaries. Then run
+`scripts/create_stage35_inventory_templates.py`, populate each owner-specific
+inventory with staged absolute paths, sample-specific target/callable intervals,
+and file SHA-256 values, and run `scripts/build_1kgp_manifests.py --config
+config/federation.stage35.yaml`. The builder enforces the configured 25/5/5
+counts, disjoint roots, file existence, and hashes. It writes path-bearing
+manifests only into the designated central, site, and server roots.
+
+The stage pilot is not ready to train until those data/audit steps pass. The WES
+checkpoint was absent from the Cannon path checked by the operator; stage and
+validate it before the checkpoint gate. The FedProx hook is still marked
+`implemented`, the checkpoint gate remains `blocked`, and Flower lifecycle,
+server inference/hap.py, and Cannon access-control gates remain separate.
+
 ## Target comparison
 
 Use 70 eligible, uniquely identified 1KGP individuals, selected only after

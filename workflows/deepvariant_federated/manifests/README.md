@@ -38,7 +38,8 @@ inventory has one row per sample/region and these columns:
 - build/assay: `reference_build`, `capture_kit`, `target_bed`;
 - WES reads: `cram_path`, `cram_index_path`;
 - matched WGS labels: `truth_vcf`, `truth_vcf_index`;
-- callable evidence: `confident_bed`.
+- callable evidence: `confident_bed`;
+- lowercase SHA-256 columns for every target, CRAM/index, truth VCF/index, and confident BED.
 
 The region must be the intersection of the sample's capture targets, matched
 WGS callable/confident regions, and configured supported contigs. The current
@@ -69,6 +70,25 @@ The generated manifest files are:
 - central: `centralized_train.csv`, `centralized_validation.csv`;
 - each site: `<SITE>_train.csv`, `<SITE>_validation.csv`;
 - server evaluator: `server_eval_test.csv`.
+
+## Separate stage-35 roster
+
+The full protocol above remains 70 people (30/20/20). A distinct 35-person
+stage pilot is available under `stage35_population_enriched/` and uses
+`../config/federation.stage35.yaml`: five train, one validation, and one test
+person per superpopulation (25/5/5 overall). The committed CSVs are provisional
+sample assignments. They contain no verified family metadata or usable file
+paths. On Cannon, audit the fixed assignment against complete pedigree and
+pairwise relatedness evidence with `scripts/audit_stage35_assignments.py`;
+generate blank owner-specific inventories with
+`scripts/create_stage35_inventory_templates.py`; populate them from the staged
+central, site, and server roots; then build manifests with the same builder and
+`--config workflows/deepvariant_federated/config/federation.stage35.yaml`.
+
+`build_1kgp_manifests.py` validates cohort counts from the selected config and
+checks each staged file's SHA-256 against the inventory before writing final
+manifests. The builder does not accept the sample-only provisional CSVs as
+audited assignments or blank inventory templates as runnable manifests.
 
 Run `scripts/filter_site_cohort_audits.py` to make site-local redacted
 assignment/relatedness audit bundles. For every manifest, invoke

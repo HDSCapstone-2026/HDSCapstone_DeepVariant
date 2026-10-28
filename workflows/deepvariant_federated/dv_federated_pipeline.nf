@@ -277,6 +277,7 @@ process ServerHappyEvaluation {
     cpus { params.evaluation_threads }
     input:
     path config_marker
+    path federation_config
     path benchmark_manifest
     path model_vcfs
     path reference
@@ -299,6 +300,7 @@ process ServerHappyEvaluation {
     test -s ${config_marker}
     python3 ${projectDir}/scripts/run_server_evaluation.py \
       --benchmark-manifest ${benchmark_manifest} \
+      --config ${federation_config} \
       --model-vcfs ${model_vcfs} \
       --split ${split} \
       --reference ${reference} \
@@ -435,6 +437,7 @@ workflow {
         if (missing) error "missing server evaluation parameters: ${missing.join(', ')}"
         ServerHappyEvaluation(
             validated,
+            Channel.fromPath(params.federation_config, checkIfExists: true),
             Channel.fromPath(params.server_eval_manifest, checkIfExists: true),
             Channel.fromPath(params.model_vcfs, checkIfExists: true),
             Channel.fromPath(params.reference, checkIfExists: true),

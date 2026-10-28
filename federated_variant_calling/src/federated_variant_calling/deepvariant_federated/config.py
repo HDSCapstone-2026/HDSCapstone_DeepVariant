@@ -30,6 +30,11 @@ EXPECTED_KEYS = {
     "storage": {"experiment_root", "scratch_root"},
 }
 
+COHORT_DESIGNS = {
+    (70, (30, 20, 20)): ("1kgp_wes_matched_wgs_30_20_20_v1", "wes_deepvariant_fedprox_v1"),
+    (35, (25, 5, 5)): ("1kgp_wes_matched_wgs_stage35_v1", "wes_deepvariant_fedprox_stage35_v1"),
+}
+
 
 def validate_federated_config(config: Any) -> dict[str, Any]:
     if not isinstance(config, dict) or set(config) != set(EXPECTED_KEYS):
@@ -106,12 +111,20 @@ def validate_federated_config(config: Any) -> dict[str, Any]:
     if cohort["source"] != "1kgp_wes_matched_wgs":
         raise ContractError("cohort.source must be 1kgp_wes_matched_wgs")
 
-    if cohort["roster_size"] != 70:
-        raise ContractError("cohort.roster_size must be exactly 70 for the pilot")
     role_counts = cohort["role_counts"]
-    if (not isinstance(role_counts, dict)
-            or role_counts != {"train": 30, "validation": 20, "server_eval_test": 20}):
-        raise ContractError("cohort.role_counts must be train=30, validation=20, server_eval_test=20")
+    roles = ("train", "validation", "server_eval_test")
+    if (not isinstance(role_counts, dict) or set(role_counts) != set(roles)
+            or any(not isinstance(role_counts[role], int) or isinstance(role_counts[role], bool)
+                   or role_counts[role] < 1 for role in roles)):
+        raise ContractError("cohort.role_counts must contain positive integer train, validation, and server_eval_test counts")
+    design = (cohort["roster_size"], tuple(role_counts[role] for role in roles))
+    if design not in COHORT_DESIGNS:
+        raise ContractError("only the 70-person 30/20/20 protocol and 35-person stage pilot 25/5/5 protocol are supported")
+    expected_manifest, expected_experiment_id = COHORT_DESIGNS[design]
+    if config["data"]["manifest_version"] != expected_manifest:
+        raise ContractError("data.manifest_version does not match the selected cohort design")
+    if exp["id"] != expected_experiment_id:
+        raise ContractError("experiment.id does not match the selected cohort design")
     if sum(role_counts.values()) != cohort["roster_size"]:
         raise ContractError("cohort role counts must equal the frozen roster size")
     if cohort["hg001_policy"] != "reserve_relatedness_component_in_test_or_exclude_before_roster_freeze":
