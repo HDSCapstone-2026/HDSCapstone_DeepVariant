@@ -37,24 +37,6 @@ def canonical_hash(schema: dict) -> str:
                                      separators=(",", ":")).encode()).hexdigest()
 
 
-def resolve_checkpoint_name(model_name: str, checkpoint_shapes: dict[str, list[int]],
-                            shape: list[int]) -> str:
-    suffixes = (
-        f"/{model_name}/.ATTRIBUTES/VARIABLE_VALUE",
-        f"/{model_name}",
-        f"{model_name}/.ATTRIBUTES/VARIABLE_VALUE",
-        model_name,
-    )
-    matches = [name for name, checkpoint_shape in checkpoint_shapes.items()
-               if checkpoint_shape == shape and any(name.endswith(suffix) for suffix in suffixes)]
-    if len(matches) != 1:
-        raise SystemExit(
-            f"cannot map model variable {model_name!r} shape={shape} to one checkpoint tensor; "
-            f"found {matches}. Do not guess by shape or filename."
-        )
-    return matches[0]
-
-
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--checkpoint-prefix", required=True, type=Path)
@@ -135,29 +117,61 @@ def main() -> int:
     reader = tf.train.load_checkpoint(str(prefix))
     checkpoint_shapes = reader.get_variable_to_shape_map()
 
+    # TensorFlow's object-based checkpoint uses Keras trackable paths such as
+    # layer_with_weights-0/kernel, while DeepVariant exposes names such as
+    # conv2d/kernel. Map by the model's weighted-layer order and variable leaf
+    # name, then require exact restored-value equality for every model tensor.
+    # This fails closed if the model/checkpoint ordering contract ever changes.
+    source_by_model_name = {}
+    checkpoint_variable_names = set()
+    weighted_layers = [layer for layer in model.layers if layer.weights]
+    for layer_index, layer in enumerate(weighted_layers):
+        for variable in layer.weights:
+            model_name = getattr(variable, "path", variable.name).split(":")[0]
+            variable_leaf = model_name.rsplit("/", 1)[-1]
+            source_name = (
+                f"layer_with_weights-{layer_index}/{variable_leaf}/.ATTRIBUTES/VARIABLE_VALUE"
+            )
+            if source_name not in checkpoint_shapes:
+                raise SystemExit(
+                    f"checkpoint is missing trackable tensor {source_name!r} "
+                    f"for model variable {model_name!r}"
+                )
+            if model_name in source_by_model_name or source_name in checkpoint_variable_names:
+                raise SystemExit(f"duplicate checkpoint/model variable mapping for {model_name!r}")
+            source_shape = checkpoint_shapes[source_name]
+            variable_shape = [int(value) for value in variable.shape]
+            dtype = variable.dtype.name
+            if source_shape != variable_shape:
+                raise SystemExit(
+                    f"checkpoint shape mismatch for {model_name}: {source_shape} != {variable_shape}"
+                )
+            source_value = np.asarray(reader.get_tensor(source_name))
+            variable_value = np.asarray(variable.numpy())
+            if (str(source_value.dtype) != dtype or not np.isfinite(source_value).all()
+                    or not np.array_equal(source_value, variable_value)):
+                raise SystemExit(
+                    f"trackable checkpoint tensor does not exactly restore model variable {model_name}; "
+                    "restore/mapping contract remains blocked"
+                )
+            source_by_model_name[model_name] = source_name
+            checkpoint_variable_names.add(source_name)
+
     variables = []
     model_variables = [
         ("trainable_weight", variable) for variable in model.trainable_variables
     ] + [
         ("non_trainable_model_state", variable) for variable in model.non_trainable_variables
     ]
-    source_by_model_name = {}
     for variable_class, variable in model_variables:
         model_name = getattr(variable, "path", variable.name).split(":")[0]
         variable_shape = [int(value) for value in variable.shape]
         dtype = variable.dtype.name
         if variable.dtype != tf.float32 and variable.dtype != tf.float16 and variable.dtype != tf.bfloat16:
             raise SystemExit(f"unsupported non-floating DeepVariant model variable: {model_name} ({dtype})")
-        source_name = resolve_checkpoint_name(model_name, checkpoint_shapes, variable_shape)
-        source_value = np.asarray(reader.get_tensor(source_name))
-        if (list(source_value.shape) != variable_shape or str(source_value.dtype) != dtype
-                or not np.isfinite(source_value).all()
-                or not np.array_equal(source_value, np.asarray(variable.numpy()))):
-            raise SystemExit(
-                f"checkpoint tensor does not exactly restore model variable {model_name}; "
-                "restore/mapping contract remains blocked"
-            )
-        source_by_model_name[model_name] = source_name
+        source_name = source_by_model_name.get(model_name)
+        if source_name is None:
+            raise SystemExit(f"model variable was not mapped from the checkpoint: {model_name}")
         prefix_name = "trainable" if variable_class == "trainable_weight" else "state"
         variables.append({
             "name": f"{prefix_name}/{model_name}",
@@ -194,6 +208,7 @@ def main() -> int:
         "channel_list": [str(value) for value in channels],
         "example_info_sha256": sha256(example_info_path),
         "initial_checkpoint_files": checkpoint_file_hashes,
+        "checkpoint_variable_mapping": "keras_trackable_weighted_layer_order_exact_value_v1",
         "variables": variables,
         "excluded_variable_classes": [
             "optimizer_slots", "global_step", "training_metrics", "checkpoint_bookkeeping",
