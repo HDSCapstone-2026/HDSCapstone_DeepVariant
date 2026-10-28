@@ -2,15 +2,22 @@
 set -euo pipefail
 
 # ===== Fill in for your account =====
-SCRATCH_DIR="/home/ubuntu/workspace/dv_central"                 # e.g. /n/netscratch/<lab>/Lab/<user>/dv_central (large outputs; home is capped at 100 GB)
-CONDA_SH="$HOME/miniforge3/etc/profile.d/conda.sh"              
+P="HDSCapstone_DeepVariant/workflows/deepvariant_centralized"
+SCRATCH_DIR="/home/ubuntu/workspace/$P" 
+CONDA_SH="/home/ubuntu/workspace/miniforge3/etc/profile.d/conda.sh"          
 # ====================================
 [[ -n "$SCRATCH_DIR" ]] || { echo "Set SCRATCH_DIR at the top of environment_setup.sh" >&2; exit 1; }
 mkdir -p "$SCRATCH_DIR"
+cd "$SCRATCH_DIR"
 
 source "$CONDA_SH"
 
-mkdir -p ./refs ./containers ./certs ./bin ./src/wes ./training_config ./giab_truth ./checkpoints/wgs_pretrained ./checkpoints/wes_pretrained
+export APPTAINER_CACHEDIR=$SCRATCH_DIR/cache/apptainer SINGULARITY_CACHEDIR=$SCRATCH_DIR/cache/apptainer
+export NXF_TEMP=$SCRATCH_DIR/cache/nxf_tmp
+mkdir -p $APPTAINER_CACHEDIR $NXF_TEMP
+ENVS=$(conda info --base)/envs          # Miniforge puts envs here, not ~/.conda/envs
+
+mkdir -p $SCRATCH_DIR/refs $SCRATCH_DIR/containers $SCRATCH_DIR/certs $SCRATCH_DIR/bin $SCRATCH_DIR/src/wes $SCRATCH_DIR/training_config $SCRATCH_DIR/giab_truth $SCRATCH_DIR/checkpoints/wgs_pretrained $SCRATCH_DIR/checkpoints/wes_pretrained
 
 # Pull containers
 pull() { [[ -f ./containers/$1 ]] && echo "$1 present - skipping." || singularity pull ./containers/$1 $2; }
@@ -25,11 +32,6 @@ pull parabricks_4.7.1-1.sif    docker://nvcr.io/nvidia/clara/clara-parabricks:4.
 pull pb_train_4.3.2-1.sif      docker://nvcr.io/nvidia/clara/deepvariant_train:4.3.2-1
 pull tensorrt_10.14.sif        docker://nvcr.io/nvidia/tensorrt:26.01-py3     # must report TensorRT 10.14.x (BuildPbEngine checks)
 pull glnexus_v1.4.3.sif        docker://ghcr.io/dnanexus-rnd/glnexus:v1.4.3
-
-export APPTAINER_CACHEDIR=$SCRATCH_DIR/cache/apptainer SINGULARITY_CACHEDIR=$SCRATCH_DIR/cache/apptainer
-export NXF_TEMP=$SCRATCH_DIR/cache/nxf_tmp
-mkdir -p $APPTAINER_CACHEDIR $NXF_TEMP
-ENVS=$(conda info --base)/envs          # Miniforge puts envs here, not ~/.conda/envs
 
 # tf2onnx env; pin tensorflow to the version inside the DV container so the SavedModel loads cleanly
 if ! conda info --envs | grep -q dv_onnx; then

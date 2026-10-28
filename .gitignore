@@ -31,3 +31,13 @@ happy_output/
 logs/
 giab_truth/
 certs/
+
+workflows/deepvariant_centralized/containers/
+workflows/deepvariant_centralized/refs/
+workflows/deepvariant_centralized/checkpoints/
+workflows/deepvariant_centralized/giab_truth/
+workflows/deepvariant_centralized/1kg_labels/
+workflows/deepvariant_centralized/cache/
+workflows/deepvariant_centralized/work*/
+workflows/deepvariant_centralized/results*/
+workflows/deepvariant_centralized/.nextflow*
