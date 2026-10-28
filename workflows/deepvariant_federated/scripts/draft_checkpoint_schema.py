@@ -112,7 +112,15 @@ def main() -> int:
             archive.extractall(source_root)
     except zipfile.BadZipFile as exc:
         raise SystemExit(f"invalid DeepVariant source archive in pinned image: {train_zip}") from exc
-    sys.path.insert(0, str(source_root))
+    modeling_files = list(source_root.rglob("deepvariant/keras_modeling.py"))
+    if len(modeling_files) != 1:
+        raise SystemExit(
+            "expected one DeepVariant keras_modeling.py in train.zip, "
+            f"found {len(modeling_files)}"
+        )
+    # Bazel packages sources below runfiles/com_google_deepvariant; put that
+    # workspace root on sys.path so both deepvariant and third_party imports resolve.
+    sys.path.insert(0, str(modeling_files[0].parent.parent))
     try:
         from deepvariant import keras_modeling
     except ModuleNotFoundError as exc:

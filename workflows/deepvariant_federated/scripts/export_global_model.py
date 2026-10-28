@@ -74,7 +74,15 @@ def main() -> int:
             if target != root and root not in target.parents:
                 raise SystemExit(f"unsafe path in DeepVariant source ZIP: {member.filename}")
         archive.extractall(source)
-    sys.path.insert(0, str(source))
+    modeling_files = list(source.rglob("deepvariant/keras_modeling.py"))
+    if len(modeling_files) != 1:
+        raise SystemExit(
+            "expected one DeepVariant keras_modeling.py in train.zip, "
+            f"found {len(modeling_files)}"
+        )
+    # Bazel packages sources below runfiles/com_google_deepvariant; put that
+    # workspace root on sys.path so both deepvariant and third_party imports resolve.
+    sys.path.insert(0, str(modeling_files[0].parent.parent))
     from deepvariant import keras_modeling  # pylint: disable=g-import-not-at-top
 
     example = json.loads(args.example_info.read_text(encoding="utf-8"))
