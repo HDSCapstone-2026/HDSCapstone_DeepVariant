@@ -9,10 +9,15 @@ Flower aggregation, TensorFlow restore, or inference is safe.
 from __future__ import annotations
 
 import argparse
+import atexit
 import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
+import sys
+import tempfile
+import zipfile
 
 import numpy as np
 
@@ -88,7 +93,33 @@ def main() -> int:
         raise SystemExit("example_info.json must declare a valid 3-D shape and non-empty channel list")
 
     import tensorflow as tf
-    from deepvariant import keras_modeling
+
+    # The official DeepVariant release image ships its Python source inside
+    # train.zip rather than as an importable `deepvariant` site package.
+    # Extract it as validate_global_checkpoint.py/export_global_model.py do.
+    train_zip = Path("/opt/deepvariant/bin/train.zip")
+    if not train_zip.is_file():
+        raise SystemExit(f"pinned DeepVariant image is missing its training source archive: {train_zip}")
+    source_root = Path(tempfile.mkdtemp(prefix="dv-schema-source-"))
+    atexit.register(shutil.rmtree, source_root, ignore_errors=True)
+    try:
+        with zipfile.ZipFile(train_zip) as archive:
+            root = source_root.resolve()
+            for member in archive.infolist():
+                target = (source_root / member.filename).resolve()
+                if target != root and root not in target.parents:
+                    raise SystemExit(f"unsafe path in DeepVariant source ZIP: {member.filename}")
+            archive.extractall(source_root)
+    except zipfile.BadZipFile as exc:
+        raise SystemExit(f"invalid DeepVariant source archive in pinned image: {train_zip}") from exc
+    sys.path.insert(0, str(source_root))
+    try:
+        from deepvariant import keras_modeling
+    except ModuleNotFoundError as exc:
+        raise SystemExit(
+            "could not import DeepVariant Python source from the pinned image's train.zip; "
+            f"missing module: {exc.name}"
+        ) from exc
 
     model = keras_modeling.inceptionv3(
         input_shape=shape, weights=str(prefix), init_backbone_with_imagenet=False,
