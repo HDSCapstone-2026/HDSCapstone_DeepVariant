@@ -193,7 +193,7 @@ process ShuffleExamples {
     def nonempty = (tfrecords instanceof List ? tfrecords : [tfrecords]).findAll {it.size() > 1000}
     def input_list = nonempty.join(',')
     """
-    source /n/sw/Miniforge3-26.1.0-0/etc/profile.d/conda.sh
+    source ${params.conda_sh}
     conda activate dv_shuffle
 
     python3 ${projectDir}/src/shuffle_tfrecords_beam.py \\
@@ -336,7 +336,7 @@ process ConvertOnnx {
 
     script:
     """
-    source /n/sw/Miniforge3-26.1.0-0/etc/profile.d/conda.sh
+    source ${params.conda_sh}
     conda activate dv_onnx
 
     # Match NVIDIA's stock engine: input "input_1" [128,100,221,7], output "classification" [128,3]
@@ -607,7 +607,7 @@ process HapPyEval {
 
     script:
     """
-    source /n/sw/Miniforge3-26.1.0-0/etc/profile.d/conda.sh
+    source ${params.conda_sh}
     conda activate happy_eval
 
     hap.py \\
@@ -636,7 +636,7 @@ process ROCplot {
 
     script:
     """
-    source /n/sw/Miniforge3-26.1.0-0/etc/profile.d/conda.sh
+    source ${params.conda_sh}
     conda activate happy_eval
 
     python ${roc_plot_script} ${samp_id}_${model_tag}_happy_eval.roc.all.csv.gz ${samp_id}_${model_tag}_roc.png
