@@ -108,7 +108,7 @@ build_sdf() {
         return
     fi
     echo "Building vcfeval SDF template (this can take a while)..."
-    HAPPY_ENV_BIN=$(dirname "$(find $ENVS/happy_eval -maxdepth 2 -name "rtg" -type f 2>/dev/null | head -1)")
+    HAPPY_ENV_BIN=$ENVS/happy_eval/bin
     "${HAPPY_ENV_BIN}/rtg" format -o ./refs/GRCh38_full.sdf ./refs/GRCh38_full.fa
 }
 

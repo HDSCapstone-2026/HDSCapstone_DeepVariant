@@ -41,3 +41,6 @@ workflows/deepvariant_centralized/cache/
 workflows/deepvariant_centralized/work*/
 workflows/deepvariant_centralized/results*/
 workflows/deepvariant_centralized/.nextflow*
+workflows/deepvariant_centralized/bin
+workflows/deepvariant_centralized/setup.log
+workflows/deepvariant_centralized/training_config
