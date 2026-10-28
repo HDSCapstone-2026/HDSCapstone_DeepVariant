@@ -37,15 +37,16 @@ def main() -> int:
     args = parser.parse_args()
 
     assignment_fields, assignments = read_tsv(args.assignments)
-    required = {"sample_id", "site_id", "cohort_partition", "effective_split", "family_leakage_check"}
+    required = {"sample_id", "site_id", "cohort_role", "effective_split", "family_leakage_check"}
     if not assignments or required - set(assignment_fields):
         raise ValueError(f"assignment TSV requires columns: {sorted(required)}")
     site_rows = [row for row in assignments if row["site_id"] == args.site_id]
     if not site_rows:
         raise ValueError(f"no assignment rows found for site {args.site_id}")
-    if any(row["cohort_partition"] != "federated" or row["effective_split"] not in {"train", "validation"}
+    if any(row.get("cohort_role") not in {"train", "validation"}
+           or row["effective_split"] not in {"train", "validation"}
            or row["family_leakage_check"] != "PASS" for row in site_rows):
-        raise ValueError("site assignments contain a non-federated, test, or failed family row")
+        raise ValueError("site assignments contain a test or failed family row")
     sample_ids = {row["sample_id"] for row in site_rows}
     if {row["effective_split"] for row in site_rows} != {"train", "validation"}:
         raise ValueError(f"site {args.site_id} must have nonempty train and validation family components")
@@ -62,8 +63,8 @@ def main() -> int:
     local_edges = [row for row in relatedness_rows
                    if row.get(left_col) in sample_ids and row.get(right_col) in sample_ids]
     global_diagnostics = json.loads(args.diagnostics.read_text(encoding="utf-8"))
-    if (global_diagnostics.get("status") != "PASS"
-            or int(global_diagnostics.get("relatedness_violation_count", -1)) != 0):
+    violation_count = sum(row.get("status") == "VIOLATION" for row in relatedness_rows)
+    if global_diagnostics.get("status") != "PASS" or violation_count:
         raise ValueError("global cohort diagnostics are not a passing family audit")
 
     output = args.output_dir.resolve(strict=False)

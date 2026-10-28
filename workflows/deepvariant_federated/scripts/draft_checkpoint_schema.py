@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draft a DeepVariant 1.10 tensor schema from the staged WGS checkpoint.
+"""Draft a DeepVariant 1.10 tensor schema from the staged official WES checkpoint.
 
 Run inside the pinned DeepVariant 1.10 container. This script deliberately
 produces a blocked schema: successful name/shape discovery is not evidence that

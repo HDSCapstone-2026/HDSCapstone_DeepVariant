@@ -33,7 +33,7 @@ def main() -> int:
     ap.add_argument("--schema", required=True, type=Path)
     ap.add_argument("--example-info", required=True, type=Path)
     ap.add_argument("--base-checkpoint-prefix", required=True, type=Path,
-                     help="central WGS checkpoint used to restore unchanged DeepVariant model state")
+                     help="official DeepVariant 1.10.0 WES checkpoint used to restore unchanged model state")
     ap.add_argument("--train-zip", required=True, type=Path)
     ap.add_argument("--source-root", required=True, type=Path)
     ap.add_argument("--output", required=True, type=Path)

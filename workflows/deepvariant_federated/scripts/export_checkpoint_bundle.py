@@ -124,7 +124,7 @@ def main() -> int:
             paired = item.get("paired_trainable_name")
             if paired not in trainable_by_schema_name:
                 raise SystemExit(f"EMA variable {name} has no paired trainable schema entry")
-            # The initial WGS model has no learned optimizer EMA. Initialize its
+            # The official initial WES model has no learned optimizer EMA. Initialize its
             # inference state from the same pretrained model; later rounds
             # receive and aggregate actual local DeepVariant EMA weights.
             source_name = trainable_by_schema_name[paired].get(

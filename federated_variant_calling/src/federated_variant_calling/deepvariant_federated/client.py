@@ -12,6 +12,9 @@ import math
 import os
 from pathlib import Path
 import re
+import socket
+import stat
+import time
 import uuid
 from typing import Any
 
@@ -19,6 +22,7 @@ import numpy as np
 import yaml
 
 from ..adapters.deepvariant_site_controller import DeepVariantSiteControllerAdapter
+from ..monitoring.events import utc_now
 from .config import (
     canonical_config_hash as _federated_config_hash,
     load_federated_config,
@@ -55,6 +59,132 @@ def _within(path: Path, root: Path) -> bool:
         return True
     except ValueError:
         return False
+
+
+def _validate_client_storage_access(site_id: str, input_root: Path, runtime_root: Path,
+                                    roots_map_path: str | Path) -> dict[str, Any]:
+    """Inspect storage isolation and return a report without discarding failures."""
+    report: dict[str, Any] = {
+        "status": "failed", "checked_at_unix": time.time(),
+        "hostname": socket.gethostname(), "effective_uid": os.geteuid(),
+        "foreign_roots": {}, "errors": [],
+    }
+    try:
+        roots_file = _file(roots_map_path, "storage input roots map", runtime_root)
+    except (ContractError, OSError) as exc:
+        report["errors"].append(str(exc))
+        return report
+    report["roots_map_sha256"] = sha256_file(roots_file)
+    try:
+        mapping = json.loads(roots_file.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError) as exc:
+        report["errors"].append(f"storage input roots map is invalid or unreadable: {exc}")
+        return report
+    expected = set(SILO_IDS) | {"CENTRAL_BASELINE", "SERVER_EVAL"}
+    if not isinstance(mapping, dict) or set(mapping) != expected:
+        report["errors"].append(
+            "storage input roots map must list CENTRAL_BASELINE, SERVER_EVAL, and all five sites"
+        )
+        return report
+
+    roots: dict[str, Path] = {}
+    for owner, raw_root in mapping.items():
+        if not isinstance(raw_root, str) or not raw_root or not Path(raw_root).is_absolute():
+            report["errors"].append(f"{owner} storage input root must be an absolute path")
+            continue
+        roots[owner] = Path(raw_root).expanduser().resolve(strict=False)
+    if report["errors"]:
+        return report
+    if roots[site_id] != input_root.resolve(strict=True):
+        report["errors"].append("client input allowlist does not match its site entry in the storage roots map")
+
+    names = list(roots)
+    for index, left_name in enumerate(names):
+        for right_name in names[index + 1:]:
+            left, right = roots[left_name], roots[right_name]
+            if _within(left, right) or _within(right, left):
+                report["errors"].append(f"storage input roots overlap for {left_name} and {right_name}")
+
+    for owner, root in roots.items():
+        if owner == site_id:
+            continue
+        try:
+            mode = root.stat().st_mode
+        except FileNotFoundError:
+            if owner == "SERVER_EVAL":
+                report["errors"].append(
+                    "SERVER_EVAL input root must be provisioned before client startup "
+                    "so its access boundary can be checked"
+                )
+            report["foreign_roots"][owner] = "not_visible"
+            continue
+        except PermissionError:
+            report["foreign_roots"][owner] = "traversal_denied"
+            continue
+        if not stat.S_ISDIR(mode):
+            report["errors"].append(f"foreign storage input root ({owner}) is not a directory")
+            report["foreign_roots"][owner] = "invalid_root"
+            continue
+        if os.access(root, os.X_OK):
+            report["errors"].append(
+                f"client {site_id} can traverse another allocation's input root ({owner}); "
+                "use filesystem ACLs or a contained client mount"
+            )
+            report["foreign_roots"][owner] = "traversable"
+        else:
+            report["foreign_roots"][owner] = "traversal_denied"
+
+    report["status"] = "failed" if report["errors"] else "passed"
+    return report
+
+
+def _record_storage_preflight_failure(
+    *, experiment_root: Path, output_site_root: Path, site_id: str, round_id: int,
+    experiment_id: str, config_hash: str, round_start_checkpoint_id: str, mu: float,
+    local_epochs: int, optimizer: str, learning_rate: float, report: dict[str, Any],
+) -> Path:
+    """Persist a failed storage check as an immutable attempt before rejecting it."""
+    attempt_id = f"flower_preflight_{uuid.uuid4().hex}"
+    attempt_root = create_attempt(
+        experiment_root, site_id, round_id, attempt_id,
+        site_allowlist_root=output_site_root,
+        request={
+            "experiment_id": experiment_id,
+            "config_hash": config_hash,
+            "round_start_checkpoint_id": round_start_checkpoint_id,
+            "mu": mu,
+            "preflight_only": True,
+            "storage_access_check": report,
+        },
+    )
+    error = "client storage input-root access preflight failed"
+    request_record = json.loads((attempt_root / "request.json").read_text(encoding="utf-8"))
+    write_terminal_status(attempt_root, {
+        "status": "failed", "experiment_id": experiment_id, "site_id": site_id,
+        "round_id": round_id, "attempt_id": attempt_id, "config_hash": config_hash,
+        "started_at": request_record["created_at"], "finished_at": utc_now(),
+        "input_hashes": ({"storage_roots_map": report["roots_map_sha256"]}
+                         if report.get("roots_map_sha256") else {}),
+        "workflow_id": None, "slurm_job_id": None, "exit_status": None,
+        "round_start_checkpoint_id": round_start_checkpoint_id,
+        "checkpoint_id": None, "checkpoint_sha256": None,
+        "eligible_examples": 0, "mu": mu, "local_epochs": local_epochs,
+        "local_steps": 0, "optimizer": optimizer, "learning_rate": learning_rate,
+        "train_metrics": {}, "validation_metrics": {}, "update_norm": None,
+        "error": error, "stage": "storage_access_preflight",
+        "storage_access_check": report,
+    })
+    metrics_path = attempt_root / "metrics.json"
+    temp_metrics = metrics_path.with_name(f".{metrics_path.name}.{attempt_id}.tmp")
+    temp_metrics.write_text(json.dumps({
+        "metric_type": "client_training", "status": "not_run",
+        "experiment_id": experiment_id, "site_id": site_id, "round_id": round_id,
+        "attempt_id": attempt_id, "config_hash": config_hash,
+        "round_start_checkpoint_id": round_start_checkpoint_id, "mu": mu,
+        "storage_access_check": report, "metrics": {}, "error": error,
+    }, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    temp_metrics.replace(metrics_path)
+    return attempt_root
 
 
 def _load_schema(path: Path) -> tuple[dict[str, Any], list[dict[str, Any]], str]:
@@ -191,6 +321,25 @@ def run_deepvariant_fedprox_client(
     experiment_root = Path(local_cfg["experiment_root"]).expanduser().resolve(strict=False)
     if output_site_root != (experiment_root / "sites" / trusted_site_id).resolve(strict=False):
         raise ContractError("site output allowlist must equal experiment_root/sites/<trusted site>")
+    model_id = _safe_id(fit_config.get("round_start_checkpoint_id"))
+    experiment_id = fed_config["experiment"]["id"]
+    storage_access_check = _validate_client_storage_access(
+        trusted_site_id, input_root, runtime_root, local_cfg.get("storage_input_roots_file")
+    )
+    if storage_access_check["status"] != "passed":
+        failed_attempt_root = _record_storage_preflight_failure(
+            experiment_root=experiment_root, output_site_root=output_site_root,
+            site_id=trusted_site_id, round_id=round_id, experiment_id=experiment_id,
+            config_hash=expected_hash, round_start_checkpoint_id=model_id, mu=mu,
+            local_epochs=int(fit_config["local_epochs"]),
+            optimizer=str(fit_config["optimizer"]),
+            learning_rate=float(fit_config["learning_rate"]),
+            report=storage_access_check,
+        )
+        raise ContractError(
+            "client storage access preflight failed; failure report persisted at "
+            f"{failed_attempt_root / 'request.json'}"
+        )
     schema_path = _file(local_cfg.get("checkpoint_schema"), "checkpoint schema", input_root)
     schema, variables, schema_hash = _load_schema(schema_path)
     dv_config = _file(local_cfg.get("dv_config"), "dv_config.py", input_root)
@@ -203,8 +352,6 @@ def run_deepvariant_fedprox_client(
     expected_names = [item["name"] for item in variables]
     if fit_config.get("variable_names_json") != json.dumps(expected_names, separators=(",", ":")):
         raise ContractError("Flower requested variable names differ from the checkpoint schema")
-    model_id = _safe_id(fit_config.get("round_start_checkpoint_id"))
-    experiment_id = fed_config["experiment"]["id"]
     round_bundle = _write_round_start_bundle(arrays, schema=schema, variables=variables,
                                              schema_hash=schema_hash, site_config=local_cfg,
                                              site_id=trusted_site_id, experiment_id=experiment_id,
@@ -250,6 +397,7 @@ def run_deepvariant_fedprox_client(
                                   request={
                                       "experiment_id": experiment_id, "config_hash": expected_hash,
                                       "round_start_checkpoint_id": model_id, "mu": mu,
+                                      "storage_access_check": storage_access_check,
                                       "local_epochs": int(fit_config["local_epochs"]),
                                       "optimizer": str(fit_config["optimizer"]),
                                       "learning_rate": float(fit_config["learning_rate"]),

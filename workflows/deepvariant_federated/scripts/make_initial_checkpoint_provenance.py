@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create the immutable provenance record for the centralized WGS seed."""
+"""Create provenance for the official DeepVariant 1.10.0 WES seed."""
 
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ def main() -> int:
         "round_id": 0,
         "eligible_examples": 0,
         "mu": None,
-        "seed_source": "centralized_wgs_pretrained_checkpoint",
+        "seed_source": "official_deepvariant_1.10.0_wes",
     }
     output = args.output.expanduser().resolve(strict=False)
     if output.exists():

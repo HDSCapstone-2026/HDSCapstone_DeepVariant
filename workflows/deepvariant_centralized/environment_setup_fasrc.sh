@@ -168,7 +168,6 @@ if [[ "${DOWNLOAD_1KG_LABELS:-0}" == 1 ]]; then
     mkdir -p $KG_LABELS
     R=https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000_genomes_project/release/20190312_biallelic_SNV_and_INDEL
     for c in $(seq 1 22); do
-        [[ $c == 20 ]] && continue                     # chr20 is the test chromosome, never trained on
         f=ALL.chr$c.shapeit2_integrated_snvindels_v2a_27022019.GRCh38.phased.vcf.gz
         wget -q -c -P $KG_LABELS $R/$f $R/$f.tbi
     done
@@ -181,10 +180,6 @@ fi
 
 DV_CONFIG_URL="https://raw.githubusercontent.com/google/deepvariant/refs/heads/r1.10/deepvariant/dv_config.py"
 SHUFFLE_URL="https://raw.githubusercontent.com/google/deepvariant/refs/heads/r1.10/tools/shuffle_tfrecords_beam.py"
-WGS_CKPT_IDX="https://storage.googleapis.com/download/storage/v1/b/deepvariant/o/models%2FDeepVariant%2F1.10.0%2Fcheckpoints%2Fwgs%2Fdeepvariant.wgs.ckpt.index?generation=1770670458842646&alt=media"
-EXAMPLE_INFO="https://storage.googleapis.com/download/storage/v1/b/deepvariant/o/models%2FDeepVariant%2F1.10.0%2Fcheckpoints%2Fwgs%2Fmodel.example_info.json?generation=1770670458828807&alt=media"
-
-
 if [[ ! -f training_config/dv_config.py ]]; then
     curl -L -o training_config/dv_config.py "$DV_CONFIG_URL"
 else
@@ -225,6 +220,16 @@ fetch_ckpt() {   # $1 = wgs or wes, $2 = destination folder
 }
 fetch_ckpt wgs ./checkpoints/wgs_pretrained
 fetch_ckpt wes ./checkpoints/wes_pretrained
+
+WES_CKPT_DIR=./checkpoints/wes_pretrained
+WES_CKPT_INDEX="$WES_CKPT_DIR/deepvariant.wes.ckpt.index"
+WES_EXAMPLE_INFO="$WES_CKPT_DIR/model.example_info.json"
+[[ -s "$WES_CKPT_INDEX" ]] || { echo "ERROR: official WES checkpoint index is missing" >&2; exit 1; }
+compgen -G "$WES_CKPT_DIR/deepvariant.wes.ckpt.data-*" >/dev/null \
+    || { echo "ERROR: official WES checkpoint data shard is missing" >&2; exit 1; }
+[[ -s "$WES_EXAMPLE_INFO" ]] || { echo "ERROR: WES model.example_info.json is missing" >&2; exit 1; }
+sha256sum "$WES_CKPT_INDEX" "$WES_CKPT_DIR"/deepvariant.wes.ckpt.data-* \
+    "$WES_EXAMPLE_INFO" training_config/dv_config.py > "$WES_CKPT_DIR/SHA256SUMS.local"
 
 echo "Pretrained WGS and WES checkpoints ready."
 

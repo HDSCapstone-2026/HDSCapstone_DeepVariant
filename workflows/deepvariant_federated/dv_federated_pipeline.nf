@@ -39,6 +39,7 @@ process PrepareTrainingDatasets {
     cpus { params.prep_threads }
     input:
     path config_marker
+    path federation_config
     path train_manifest
     path validation_manifest
     path reference
@@ -69,11 +70,13 @@ process PrepareTrainingDatasets {
     python3 ${projectDir}/scripts/validate_manifest.py ${train_manifest} --purpose ${manifest_purpose} \\
       --fai ${reference_fai} --reference-build ${reference_build} --expected-site-id ${site_id} \\
       --silo-assignments ${silo_assignments} --relatedness-audit ${relatedness_audit} \\
-      --silo-diagnostics ${silo_diagnostics} --input-allowlist-root ${input_allowlist_root}
+      --silo-diagnostics ${silo_diagnostics} --input-allowlist-root ${input_allowlist_root} \\
+      --config ${federation_config}
     python3 ${projectDir}/scripts/validate_manifest.py ${validation_manifest} --purpose ${manifest_purpose} \\
       --fai ${reference_fai} --reference-build ${reference_build} --expected-site-id ${site_id} \\
       --silo-assignments ${silo_assignments} --relatedness-audit ${relatedness_audit} \\
-      --silo-diagnostics ${silo_diagnostics} --input-allowlist-root ${input_allowlist_root}
+      --silo-diagnostics ${silo_diagnostics} --input-allowlist-root ${input_allowlist_root} \\
+      --config ${federation_config}
     python3 ${projectDir}/scripts/build_site_datasets.py \\
       --train-manifest ${train_manifest} --validation-manifest ${validation_manifest} \\
       --reference ${reference} --parabricks-reference ${parabricks_reference} \\
@@ -97,6 +100,7 @@ process DeepVariantCentralWesTrain {
     path base_checkpoint_index
     path base_checkpoint_data
     path dv_config
+    val storage_input_roots_file
     val central_site_id
     val attempt_id
     val central_attempt_root
@@ -106,6 +110,10 @@ process DeepVariantCentralWesTrain {
     val learning_rate
     val batch_size
     val local_epochs
+    val optimizer
+    val momentum
+    val use_ema
+    val ema_momentum
     val central_model_role
 
     output:
@@ -127,6 +135,7 @@ process DeepVariantCentralWesTrain {
     fi
     python3 ${projectDir}/scripts/validate_central_training_paths.py \\
       --input-root ${params.input_allowlist_root} --runtime-root ${params.runtime_allowlist_root} \\
+      --storage-input-roots-file "${storage_input_roots_file}" \\
       --attempt-root ${central_attempt_root} --output-root ${central_output_root} \\
       --dv-config ${dv_config} --checkpoint-index ${base_checkpoint_index} \\
       --checkpoint-data ${base_checkpoint_data} --make-examples-image ${params.make_examples_image} \\
@@ -145,11 +154,13 @@ process DeepVariantCentralWesTrain {
       --name CENTRAL_validation --tfrecord-pattern "\$(pwd)/${tune_datasets}/tune.shuffled*.tfrecord.gz"
     ${singularity_executable} exec --nv --bind \$(pwd):\$(pwd),${projectDir}:${projectDir} ${training_image} \\
       /opt/deepvariant/bin/train \\
-        --config=${dv_config}:wgs \\
+        --config=${dv_config}:exome \\
         --config.init_checkpoint=\$(pwd)/\${CHECKPOINT_PREFIX} \\
         --config.train_dataset_pbtxt=\$(pwd)/train_local.dataset_config.pbtxt \\
         --config.tune_dataset_pbtxt=\$(pwd)/tune_local.dataset_config.pbtxt \\
         --config.learning_rate=${learning_rate} --config.batch_size=${batch_size} \\
+        --config.optimizer=${optimizer} --config.momentum=${momentum} \\
+        --config.use_ema=${use_ema} --config.ema_momentum=${ema_momentum} \\
         --config.num_epochs=${local_epochs} --experiment_dir=\$(pwd)
     cp -R checkpoints/. central_training_outputs/
     cp train_local.dataset_config.pbtxt central_training_outputs/train.dataset_config.pbtxt
@@ -227,7 +238,7 @@ process DeepVariantFedProxTrain {
     ${singularity_executable} exec --nv --bind \$(pwd):\$(pwd),${projectDir}:${projectDir} ${training_image} \\
       env PYTHONPATH=\$(pwd)/deepvariant_source/source \\
       python3 \$(pwd)/deepvariant_source/source/deepvariant/train.py \\
-        --config=${dv_config}:wgs \\
+        --config=${dv_config}:exome \\
         --config.init_checkpoint=\$(pwd)/\${CHECKPOINT_PREFIX} \\
         --config.train_dataset_pbtxt=\$(pwd)/train_local.dataset_config.pbtxt \\
         --config.tune_dataset_pbtxt=\$(pwd)/tune_local.dataset_config.pbtxt \\
@@ -314,13 +325,14 @@ workflow {
     config_ch = Channel.fromPath(params.federation_config, checkIfExists: true)
     validated = ValidateFederatedConfig(config_ch)
 
-    if (params.action in ['central_train', 'central_baseline_train', 'central_pretrain']) {
-        centralManifestPurpose = params.action == 'central_pretrain' ? 'central' : 'central_baseline'
-        centralModelRole = params.action == 'central_pretrain' ? 'hybrid_central_pretrain' : 'centralized_80pct_baseline'
+    if (params.action == 'central_baseline_train') {
+        centralManifestPurpose = 'central_baseline'
+        centralModelRole = 'centralized_30_train_baseline'
         required = ['central_attempt_root', 'central_output_root', 'train_manifest', 'validation_manifest',
                     'reference', 'parabricks_reference', 'reference_fai', 'example_info', 'dv_config',
                     'input_allowlist_root', 'runtime_allowlist_root', 'silo_assignments',
                     'relatedness_audit', 'silo_diagnostics', 'base_checkpoint_index', 'base_checkpoint_data',
+                    'storage_input_roots_file',
                     'make_examples_image', 'training_image', 'samtools_executable', 'reference_build',
                     'singularity_executable', 'shuffle_python', 'shuffle_script']
         missing = required.findAll { name -> !params.containsKey(name) || params[name] == null }
@@ -329,6 +341,7 @@ workflow {
             error 'central_attempt_root and central_output_root are required for isolated central training'
         training_inputs = PrepareTrainingDatasets(
             validated,
+            Channel.fromPath(params.federation_config, checkIfExists: true),
             Channel.fromPath(params.train_manifest, checkIfExists: true),
             Channel.fromPath(params.validation_manifest, checkIfExists: true),
             Channel.fromPath(params.reference, checkIfExists: true),
@@ -349,11 +362,15 @@ workflow {
             Channel.fromPath(params.base_checkpoint_index, checkIfExists: true),
             Channel.fromPath(params.base_checkpoint_data, checkIfExists: true),
             Channel.fromPath(params.dv_config, checkIfExists: true),
+            Channel.value(params.storage_input_roots_file),
             Channel.value('CENTRAL'), Channel.value(params.attempt_id ?: 'central-baseline'),
             Channel.value(params.central_attempt_root), Channel.value(params.central_output_root),
             Channel.value(params.training_image),
             Channel.value(params.singularity_executable), Channel.value(params.learning_rate ?: 0.0001),
-            Channel.value(params.batch_size ?: 1024), Channel.value(params.local_epochs ?: 10),
+            Channel.value(params.batch_size ?: 1024), Channel.value(params.local_epochs ?: 2),
+            Channel.value(params.optimizer ?: 'sgd'), Channel.value(params.momentum ?: 0.9),
+            Channel.value(params.use_ema == null ? true : params.use_ema),
+            Channel.value(params.ema_momentum ?: 0.99),
             Channel.value(centralModelRole)
         )
     } else if (params.action == 'train') {
@@ -378,6 +395,7 @@ workflow {
         )
         site_inputs = PrepareTrainingDatasets(
             gate,
+            Channel.fromPath(params.federation_config, checkIfExists: true),
             Channel.fromPath(params.train_manifest, checkIfExists: true),
             Channel.fromPath(params.validation_manifest, checkIfExists: true),
             Channel.fromPath(params.reference, checkIfExists: true),
@@ -402,7 +420,7 @@ workflow {
             Channel.value(params.site_id), Channel.value(params.round_id), Channel.value(params.attempt_id),
             Channel.value(params.attempt_root), Channel.value(params.experiment_id), Channel.value(params.config_hash),
             Channel.value(params.round_start_checkpoint_id), Channel.value(params.mu),
-            Channel.value(params.local_epochs ?: 10), Channel.value(params.batch_size ?: 1024),
+            Channel.value(params.local_epochs ?: 1), Channel.value(params.batch_size ?: 1024),
             Channel.value(params.learning_rate ?: 0.0001), Channel.value(params.optimizer ?: 'sgd'),
             Channel.value(params.momentum ?: 0.9), Channel.value(params.use_ema ?: true),
             Channel.value(params.ema_momentum ?: 0.99), Channel.value(params.training_image),
@@ -434,6 +452,6 @@ workflow {
             Channel.fromPath(params.silo_diagnostics, checkIfExists: true)
         )
     } else if (params.action != 'preflight') {
-        error "action must be preflight, central_baseline_train, central_pretrain, train, or evaluate"
+        error "action must be preflight, central_baseline_train, train, or evaluate"
     }
 }

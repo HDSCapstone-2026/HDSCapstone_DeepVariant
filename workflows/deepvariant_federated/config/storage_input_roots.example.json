@@ -1,0 +1,9 @@
+{
+  "CENTRAL_BASELINE": "/central-baseline/inputs",
+  "SERVER_EVAL": "/server-eval/inputs",
+  "AFR": "/site-local/AFR/inputs",
+  "AMR": "/site-local/AMR/inputs",
+  "EAS": "/site-local/EAS/inputs",
+  "EUR": "/site-local/EUR/inputs",
+  "SAS": "/site-local/SAS/inputs"
+}

@@ -26,17 +26,17 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--checkpoint-id")
-    parser.add_argument("--model-id", default="centralized_finetuned")
-    parser.add_argument("--model-role", default="centralized_80pct_baseline",
-                        choices=("centralized_80pct_baseline", "hybrid_central_pretrain"))
-    parser.add_argument("--source-checkpoint-id", default="centralized-wgs-pretrained-v1")
+    parser.add_argument("--model-id", default="centralized_30_train_baseline")
+    parser.add_argument("--model-role", default="centralized_30_train_baseline",
+                        choices=("centralized_30_train_baseline",))
+    parser.add_argument("--source-checkpoint-id", default="official-deepvariant-1.10.0-wes")
     parser.add_argument("--training-manifest", type=Path, required=True)
     parser.add_argument("--validation-manifest", type=Path, required=True)
     parser.add_argument("--training-dataset-config", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     checkpoint_id = args.checkpoint_id or (
-        "centralized-finetuned-v1" if args.model_id == "centralized_finetuned"
+        "centralized-finetuned-30-train-v1" if args.model_id == "centralized_30_train_baseline"
         else f"{args.model_id}-v1"
     )
     config = load_federated_config(args.config.expanduser().resolve(strict=True))

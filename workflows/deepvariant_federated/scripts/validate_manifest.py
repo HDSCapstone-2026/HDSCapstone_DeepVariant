@@ -13,7 +13,7 @@ import sys
 
 REQUIRED = {"sample_id", "individual_id", "region", "split", "data_source_id", "reference_build",
             "capture_kit", "target_bed", "cram_path", "cram_index_path", "truth_vcf", "truth_vcf_index", "confident_bed"}
-ALLOWED_SPLITS = {"train", "validation", "server_eval_validation", "server_eval_test"}
+ALLOWED_SPLITS = {"train", "validation", "server_eval_test"}
 REGION = re.compile(r"^([^:\s]+):(\d+)-(\d+)$")
 
 
@@ -41,7 +41,7 @@ def read_fai(path: Path) -> dict[str, int]:
     return lengths
 
 
-def interval(region: str, lengths: dict[str, int]) -> tuple[str, int, int]:
+def interval(region: str, lengths: dict[str, int], supported_contigs: set[str]) -> tuple[str, int, int]:
     match = REGION.fullmatch(region)
     if not match:
         raise ValueError(f"region must use contig:start-end syntax: {region}")
@@ -51,9 +51,8 @@ def interval(region: str, lengths: dict[str, int]) -> tuple[str, int, int]:
         raise ValueError(f"region contig absent from reference: {contig}")
     if start < 1 or end < start or end > lengths[contig]:
         raise ValueError(f"region is outside reference bounds: {region}")
-    chromosome = contig.removeprefix("chr")
-    if chromosome not in {str(value) for value in range(1, 20)}:
-        raise ValueError(f"region is outside the configured chr1-chr19 pilot scope: {region}")
+    if contig not in supported_contigs:
+        raise ValueError(f"region contig is outside the configured supported-contig list: {region}")
     return contig, start, end
 
 
@@ -101,7 +100,7 @@ def normalize_site(value: str) -> str:
 def validate_manifest(manifest: Path, fai: Path, *, purpose: str, expected_build: str | None = None,
                       silo_assignments: Path | None = None, relatedness_audit: Path | None = None,
                       silo_diagnostics: Path | None = None, input_allowlist_root: Path | None = None,
-                      expected_site_id: str | None = None) -> int:
+                      expected_site_id: str | None = None, config_path: Path | None = None) -> int:
     training_purposes = {"client", "central", "central_baseline"}
     if purpose not in training_purposes | {"server"}:
         raise ValueError("purpose must be client, central, central_baseline, or server")
@@ -119,6 +118,15 @@ def validate_manifest(manifest: Path, fai: Path, *, purpose: str, expected_build
     if not path_is_within(fai, input_root):
         raise ValueError("reference FAI escapes the input allowlist")
     lengths = read_fai(fai)
+    if config_path is None:
+        config_path = Path(__file__).resolve().parents[1] / "config" / "federation.yaml"
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "federated_variant_calling" / "src"))
+    from federated_variant_calling.deepvariant_federated.config import load_federated_config
+    config = load_federated_config(config_path.expanduser().resolve(strict=True))
+    supported_contigs = set(config["cohort"]["supported_contigs"])
+    missing_contigs = supported_contigs - set(lengths)
+    if missing_contigs:
+        raise ValueError(f"configured supported contigs are missing from reference FAI: {sorted(missing_contigs)}")
     delimiter = "\t" if manifest.suffix.lower() in {".tsv", ".txt"} else ","
     with manifest.open(newline="", encoding="utf-8-sig") as handle:
         reader = csv.DictReader(handle, delimiter=delimiter)
@@ -129,6 +137,17 @@ def validate_manifest(manifest: Path, fai: Path, *, purpose: str, expected_build
         rows = list(reader)
     if not rows:
         raise ValueError("manifest contains no data rows")
+    manifest_splits = {(row.get("split") or "").strip() for row in rows}
+    if len(manifest_splits) != 1:
+        raise ValueError("each manifest must contain exactly one cohort role")
+    manifest_split = next(iter(manifest_splits))
+    unique_samples = {row.get("sample_id", "").strip() for row in rows}
+    if purpose in {"central", "central_baseline"}:
+        expected_people = {"train": 30, "validation": 20}.get(manifest_split)
+        if expected_people is None or len(unique_samples) != expected_people:
+            raise ValueError(f"central {manifest_split!r} manifest must contain exactly {expected_people} people")
+    if purpose == "server" and (manifest_split != "server_eval_test" or len(unique_samples) != 20):
+        raise ValueError("server manifest must contain exactly the 20 locked server_eval_test people")
 
     if not silo_assignments or not relatedness_audit or not silo_diagnostics:
         raise ValueError("silo assignments, relatedness audit, and silo diagnostics are required")
@@ -181,7 +200,7 @@ def validate_manifest(manifest: Path, fai: Path, *, purpose: str, expected_build
     participants: dict[str, set[str]] = defaultdict(set)
     families: dict[str, set[str]] = defaultdict(set)
     intervals_by_individual: dict[str, list[tuple[str, int, int, str]]] = defaultdict(list)
-    server_splits = {"server_eval_validation", "server_eval_test"}
+    server_splits = {"server_eval_test"}
     client_splits = {"train", "validation"}
     for line_no, row in enumerate(rows, 2):
         row = {key: (value or "").strip() for key, value in row.items()}
@@ -200,19 +219,14 @@ def validate_manifest(manifest: Path, fai: Path, *, purpose: str, expected_build
         assignment = assignment_by_sample.get(row["sample_id"])
         if assignment is None:
             raise ValueError(f"line {line_no}: sample is absent from audited population silo assignments")
-        if purpose == "client" and (assignment["cohort_partition"] != "federated"
+        if purpose == "client" and (assignment["cohort_role"] not in {"train", "validation"}
                                      or assignment["site_id"] != expected_site_id):
-            raise ValueError(f"line {line_no}: client sample is not in its assigned federated site")
-        if purpose == "central" and (assignment["cohort_partition"] != "central"
-                                      or assignment["site_id"] != "CENTRAL"):
-            raise ValueError(f"line {line_no}: central sample is outside the central allocation")
-        if purpose == "central_baseline" and assignment["cohort_partition"] not in {"central", "federated"}:
-            raise ValueError(f"line {line_no}: centralized baseline sample is outside the 80% development pool")
-        if purpose == "server" and (assignment["cohort_partition"] != "test"
-                                     or assignment["cohort_role"] != "locked_test"):
-            raise ValueError(f"line {line_no}: server test sample is outside the top-level locked-test partition")
-        expected_split = {"train": "train", "validation": "validation",
-                          "server_eval_validation": "validation", "server_eval_test": "test"}[split]
+            raise ValueError(f"line {line_no}: client sample is not assigned to its site and train/validation role")
+        if purpose in {"central", "central_baseline"} and assignment["cohort_role"] not in {"train", "validation"}:
+            raise ValueError(f"line {line_no}: central baseline accepts only pooled train/validation roles")
+        if purpose == "server" and assignment["cohort_role"] != "server_eval_test":
+            raise ValueError(f"line {line_no}: server sample is outside the locked-test role")
+        expected_split = {"train": "train", "validation": "validation", "server_eval_test": "test"}[split]
         if assignment.get("effective_split") != expected_split:
             raise ValueError(f"line {line_no}: split disagrees with audited assignment for {row['sample_id']}")
         if assignment.get("family_leakage_check") != "PASS":
@@ -236,7 +250,7 @@ def validate_manifest(manifest: Path, fai: Path, *, purpose: str, expected_build
         if key in seen:
             raise ValueError(f"line {line_no}: duplicate sample-region-split row {key}")
         seen.add(key)
-        contig, start, end = interval(row["region"], lengths)
+        contig, start, end = interval(row["region"], lengths, supported_contigs)
         individual = row["individual_id"]
         if not individual:
             raise ValueError(f"line {line_no}: individual_id is required for leakage checks")
@@ -272,6 +286,8 @@ def validate_manifest(manifest: Path, fai: Path, *, purpose: str, expected_build
                 confidence_bases += bed_end - bed_start
         if confidence_bases == 0:
             raise ValueError(f"line {line_no}: confident BED has no bases in {row['region']}")
+        if not bed_covers_region(bed, contig, start, end):
+            raise ValueError(f"line {line_no}: region is not fully covered by matched WGS callable/confident intervals")
         if split in client_splits and not row.get("site_id", "").strip():
             raise ValueError(f"line {line_no}: client rows require site_id")
 
@@ -280,15 +296,11 @@ def validate_manifest(manifest: Path, fai: Path, *, purpose: str, expected_build
             raise ValueError(f"individual {individual} is present in client and server evaluation data")
         if "train" in splits and "validation" in splits:
             raise ValueError(f"individual {individual} is present in both train and validation")
-        if "server_eval_validation" in splits and "server_eval_test" in splits:
-            raise ValueError(f"individual {individual} is present in server validation and locked test")
     for family, splits in families.items():
         if client_splits.intersection(splits) and server_splits.intersection(splits):
             raise ValueError(f"family {family} crosses client and server evaluation splits")
         if "train" in splits and "validation" in splits:
             raise ValueError(f"family {family} crosses client train and validation")
-        if "server_eval_validation" in splits and "server_eval_test" in splits:
-            raise ValueError(f"family {family} crosses server validation and locked test")
 
     for individual, intervals in intervals_by_individual.items():
         for i, (contig_a, start_a, end_a, split_a) in enumerate(intervals):
@@ -311,13 +323,14 @@ def main(argv=None) -> int:
     parser.add_argument("--silo-diagnostics", type=Path, required=True)
     parser.add_argument("--input-allowlist-root", type=Path, required=True)
     parser.add_argument("--expected-site-id", help="bind a client to its site, or a central training manifest to CENTRAL")
+    parser.add_argument("--config", type=Path, help="federation config supplying supported contigs")
     args = parser.parse_args(argv)
     try:
         count = validate_manifest(args.manifest, args.fai, purpose=args.purpose,
                                   expected_build=args.reference_build, silo_assignments=args.silo_assignments,
                                   relatedness_audit=args.relatedness_audit, silo_diagnostics=args.silo_diagnostics,
                                   input_allowlist_root=args.input_allowlist_root,
-                                  expected_site_id=args.expected_site_id)
+                                  expected_site_id=args.expected_site_id, config_path=args.config)
     except (OSError, ValueError) as exc:
         print(f"manifest validation failed: {exc}", file=sys.stderr)
         return 2

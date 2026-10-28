@@ -18,43 +18,44 @@
     "population": {"type": "string", "minLength": 1},
     "superpopulation": {"enum": ["AFR", "AMR", "EAS", "EUR", "SAS"]},
     "family_group_id": {"type": "string", "pattern": "^family_[a-f0-9]{16}$"},
-    "cohort_partition": {"enum": ["central", "federated", "test"]},
+    "cohort_partition": {"enum": ["train", "validation", "server_eval_test"]},
     "silo_id": {"type": "string", "pattern": "^(CENTRAL|silo_(AFR|AMR|EAS|EUR|SAS))$"},
     "site_id": {"enum": ["CENTRAL", "AFR", "AMR", "EAS", "EUR", "SAS"]},
-    "cohort_role": {"enum": ["train", "validation", "locked_test"]},
+    "cohort_role": {"enum": ["train", "validation", "server_eval_test"]},
     "effective_split": {"enum": ["train", "validation", "test"]},
     "family_leakage_check": {"const": "PASS"},
     "assignment_seed": {"type": "integer"}
   },
   "allOf": [
     {
-      "if": {"properties": {"cohort_partition": {"const": "central"}}},
+      "if": {"properties": {"cohort_partition": {"const": "train"}}},
       "then": {
         "properties": {
-          "silo_id": {"const": "CENTRAL"},
-          "site_id": {"const": "CENTRAL"},
-          "cohort_role": {"enum": ["train", "validation"]},
-          "effective_split": {"enum": ["train", "validation"]}
-        }
-      }
-    },
-    {
-      "if": {"properties": {"cohort_partition": {"const": "federated"}}},
-      "then": {
-        "properties": {
+          "cohort_role": {"const": "train"},
+          "effective_split": {"const": "train"},
           "silo_id": {"pattern": "^silo_(AFR|AMR|EAS|EUR|SAS)$"},
-          "site_id": {"enum": ["AFR", "AMR", "EAS", "EUR", "SAS"]},
-          "cohort_role": {"enum": ["train", "validation"]}
+          "site_id": {"enum": ["AFR", "AMR", "EAS", "EUR", "SAS"]}
         }
       }
     },
     {
-      "if": {"properties": {"cohort_partition": {"const": "test"}}},
+      "if": {"properties": {"cohort_partition": {"const": "validation"}}},
+      "then": {
+        "properties": {
+          "cohort_role": {"const": "validation"},
+          "effective_split": {"const": "validation"},
+          "silo_id": {"pattern": "^silo_(AFR|AMR|EAS|EUR|SAS)$"},
+          "site_id": {"enum": ["AFR", "AMR", "EAS", "EUR", "SAS"]}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"cohort_partition": {"const": "server_eval_test"}}},
       "then": {
         "properties": {
           "silo_id": {"const": "CENTRAL"},
           "site_id": {"const": "CENTRAL"},
-          "cohort_role": {"const": "locked_test"},
+          "cohort_role": {"const": "server_eval_test"},
           "effective_split": {"const": "test"}
         }
       }
