@@ -97,6 +97,13 @@ if [[ ! -x "$HAPPY_HAP/bin/hap.py" || ! -x "$HAPPY_HAP/bin/rtg" ]]; then
   "$RUNTIME/bin/micromamba" create -y -p "$HAPPY_HAP" -c conda-forge -c bioconda \
     python=2.7 hap.py=0.3.14 rtg-tools
 fi
+cat > "$RUNTIME/bin/hap.py" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH="$HAPPY_HAP/bin:\$PATH"
+exec "$HAPPY_HAP/bin/python" "$HAPPY_HAP/bin/hap.py" "\$@"
+EOF
+chmod 755 "$RUNTIME/bin/hap.py"
 RTG_CFG="$(find "$HAPPY_HAP" -name rtg.cfg -type f -print -quit 2>/dev/null || true)"
 if [[ -n "$RTG_CFG" ]] && ! grep -q '^RTG_MEM=' "$RTG_CFG"; then
   printf '\nRTG_MEM=12G\n' >> "$RTG_CFG"
