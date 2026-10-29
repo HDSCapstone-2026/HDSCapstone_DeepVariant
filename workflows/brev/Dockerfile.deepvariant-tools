@@ -1,0 +1,11 @@
+# CPU-side tools used by the pinned DeepVariant 1.10 WES pipeline. Build both
+# named targets with DV_TF_VERSION read from google/deepvariant:1.10.0-gpu.
+FROM python:3.10-slim AS tensorflow_base
+ARG DV_TF_VERSION=2.15.1
+RUN python -m pip install --no-cache-dir "tensorflow-cpu==${DV_TF_VERSION}"
+
+FROM tensorflow_base AS shuffle
+RUN python -m pip install --no-cache-dir "apache-beam[tfrecord]" "protobuf<5"
+
+FROM tensorflow_base AS onnx
+RUN python -m pip install --no-cache-dir "tf2onnx==1.16.1" "onnx==1.16.2"

@@ -142,7 +142,7 @@ process Pb_MakeExamples {
     tuple val(samp_id), val(split), val(region), path(bam_file), path(bai_file), path(truth_vcf), path(truth_vcf_tbi), path(confident_bed), path(targets_bed)
     path ref
     path ref_fai
-    path example_info_template
+    path example_info
 
     output:
     tuple val(samp_id), val(split), path("${samp_id}_${split}_${region.replace(':','_')}.tfrecord-*.gz"), path("example_info.json")
@@ -171,7 +171,7 @@ process Pb_MakeExamples {
     --disable-use-window-selector-model \\
     --channel-insert-size
 
-    cp ${example_info_template} example_info.json
+    cp ${example_info} example_info.json
     
     # makes sure no bad shards are saved silently
     for s in *.tfrecord-*.gz; do gzip -t "\$s"; done
@@ -713,7 +713,7 @@ process StreamMakeExamples {
     path ref_fai
     path pb_ref
     path pb_ref_fai
-    path example_info_template
+    path example_info
 
     output:
     tuple val(samp_id), val(split), path("${samp_id}_${split}.tfrecord-*.gz"), path("example_info.json")
@@ -734,7 +734,7 @@ process StreamMakeExamples {
         --num-gpus 1 --num-streams-per-gpu 2 --num-cpu-threads-per-stream ${(task.cpus / 2) as int} \\
         --disable-use-window-selector-model --channel-insert-size
 
-    cp ${example_info_template} example_info.json
+    cp ${example_info} example_info.json
     for s in *.tfrecord-*.gz; do gzip -t "\$s"; done
     rm -f reads.bam reads.bam.bai
     """
@@ -824,7 +824,8 @@ workflow {
     ref_fai_ch      = Channel.fromPath(params.ref_fai_path)
     pb_ref_ch       = Channel.fromPath(params.pb_ref_path)
     pb_ref_fai_ch   = Channel.fromPath(params.pb_ref_fai_path)
-    example_info_ch = Channel.fromPath("${projectDir}/src/example_info_template.json")
+    // Example-generation and export metadata must match the official WES seed.
+    example_info_ch = Channel.fromPath("${params.ckpt_dir}/model.example_info.json", checkIfExists: true)
     capture_bed_ch  = Channel.fromPath(params.capture_bed)
     training_confident_bed_ch = Channel.fromPath(params.training_confident_bed)
 

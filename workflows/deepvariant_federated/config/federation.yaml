@@ -15,8 +15,8 @@ execution:
   orchestrator_timeout_seconds: null
   job_timeout_seconds: null
 training:
-  # DeepVariant r1.10 WGS defaults; centralized runner overrides batch/LR below.
-  local_epochs: 10
+  # One local pass per client in each of two rounds; verify actual steps/examples.
+  local_epochs: 1
   batch_size: 1024
   learning_rate: 0.0001
   optimizer: sgd
@@ -31,33 +31,24 @@ runtime:
 data:
   # 1KGP WES reads with matched 1KGP high-coverage WGS genotype labels.
   # The actual sample inventory, capture metadata, and paths are not staged.
-  manifest_version: 1kgp_wes_matched_wgs_chr1_19_candidate_v2
+  manifest_version: 1kgp_wes_matched_wgs_30_20_20_v1
   reference_build: GRCh38
   capture_kit: sample_specific_1kgp_exome_library_metadata
 cohort:
   source: 1kgp_wes_matched_wgs
-  development_fraction: 0.80
-  test_fraction: 0.20
-  # These are fractions within the 80% development pool: 60% central
-  # pretraining and 40% federated training. The baseline uses all development.
-  central_fraction: 0.60
-  federated_fraction: 0.40
-  # Validation is carved out inside each allocation. Both arms therefore use
-  # approximately 72% of all eligible samples for optimizer updates and 8% for
-  # validation, while the same family-disjoint 20% remains locked for testing.
-  central_roles:
-    train: 0.90
-    validation: 0.10
-  client_roles:
-    train: 0.90
-    validation: 0.10
-  cross_population_mix_fraction: 0.20
-  chromosomes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+  roster_size: 70
+  role_counts: {train: 30, validation: 20, server_eval_test: 20}
+  family_audit_policy: required
+  hg001_policy: reserve_relatedness_component_in_test_or_exclude_before_roster_freeze
+  supported_contigs: [chr1, chr2, chr3, chr4, chr5, chr6, chr7, chr8, chr9, chr10, chr11, chr12, chr13, chr14, chr15, chr16, chr17, chr18, chr19, chr20, chr21, chr22]
+  sex_chromosome_policy: exclude_unless_sample_specific_support_is_validated
+  validation_policy: fixed_final_checkpoint_monitoring_only
 checkpoint:
   schema_version: "1.0.0"
   gate_status: blocked
+  initialization_role: official_deepvariant_1.10.0_wes
 evaluation:
-  # Pooled validation from the 80% development pool for the centralized arm.
+  # Centralized validation on the same 20 people assigned across the clients.
   validation_manifest: /server/allowlisted/path/centralized_validation.csv
   # Family-disjoint 20% 1KGP test set; used only for final locked evaluation.
   test_manifest: /server/allowlisted/path/server_eval_test.csv

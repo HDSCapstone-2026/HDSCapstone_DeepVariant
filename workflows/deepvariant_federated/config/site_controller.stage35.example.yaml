@@ -1,0 +1,46 @@
+# Copy to private site-local storage and replace every placeholder.
+# Each copy must contain only one site's file paths and filtered audit records.
+# Its input root must not be a shared parent of another site's, the central
+# baseline's, or locked-test inputs. Enforce read denial at the filesystem/container boundary.
+site_id: AFR
+allow_unisolated_cannon_smoke: false
+federation_config: /project/repository/workflows/deepvariant_federated/config/federation.stage35.yaml
+workflow_entrypoint: /project/repository/workflows/deepvariant_federated/dv_federated_pipeline.nf
+
+input_allowlist_root: /site-local/AFR/stage35/inputs
+runtime_allowlist_root: /site-local/AFR/stage35/runtime
+storage_input_roots_file: /site-local/AFR/stage35/runtime/storage_input_roots.json
+# Copy config/storage_input_roots.stage35.example.json here, replacing all roots with
+# private deployment paths, including SERVER_EVAL. Clients fail if a visible
+# foreign root is traversable. Provision its final ACL before starting clients;
+# keep locked-test data unstaged until both trained models are frozen.
+experiment_root: /site-local/AFR/stage35/experiments/wes_deepvariant_fedprox_stage35_v1
+output_allowlist_root: /site-local/AFR/stage35/experiments/wes_deepvariant_fedprox_stage35_v1/sites/AFR
+shared_checkpoint_root: /site-local/AFR/stage35/shared-global-models/wes_deepvariant_fedprox_stage35_v1
+
+train_manifest: /site-local/AFR/stage35/inputs/manifests/AFR_train.csv
+validation_manifest: /site-local/AFR/stage35/inputs/manifests/AFR_validation.csv
+reference: /site-local/AFR/stage35/inputs/reference/GRCh38.fa
+parabricks_reference: /site-local/AFR/stage35/inputs/reference/GRCh38_pb.fa
+reference_fai: /site-local/AFR/stage35/inputs/reference/GRCh38.fa.fai
+example_info: /site-local/AFR/stage35/inputs/checkpoints/wes_pretrained/model.example_info.json
+dv_config: /site-local/AFR/stage35/inputs/training_config/dv_config.py
+base_checkpoint_index: /site-local/AFR/stage35/inputs/checkpoints/wes_pretrained/deepvariant.wes.ckpt.index
+base_checkpoint_data: /site-local/AFR/stage35/inputs/checkpoints/wes_pretrained/deepvariant.wes.ckpt.data-00000-of-00001
+checkpoint_schema: /site-local/AFR/stage35/inputs/checkpoints/wes_pretrained/federated_schema.json
+
+# These files must be filtered to AFR only. The assignment table contains this
+# site's samples, off-site parent IDs are removed, and the relatedness table is
+# redacted to local edges; the JSON is
+# exactly {"status": "PASS", "relatedness_violation_count": 0} after audit.
+silo_assignments: /site-local/AFR/stage35/inputs/audits/cohort_v1/cohort_assignments.site_local.tsv
+relatedness_audit: /site-local/AFR/stage35/inputs/audits/cohort_v1/relatedness_audit.site_local.tsv
+silo_diagnostics: /site-local/AFR/stage35/inputs/audits/cohort_v1/cohort_diagnostics.site_local.json
+
+runtime:
+  make_examples_image: /site-local/AFR/stage35/runtime/images/pb_train_4.3.2-1.sif
+  training_image: /site-local/AFR/stage35/runtime/images/deepvariant_1.10.0-gpu.sif
+  samtools_executable: /site-local/AFR/stage35/runtime/bin/samtools
+  singularity_executable: /site-local/AFR/stage35/runtime/bin/singularity_wrapper
+  shuffle_python: /site-local/AFR/stage35/runtime/dv_shuffle/bin/python
+  shuffle_script: /site-local/AFR/stage35/runtime/deepvariant/r1.10/shuffle_tfrecords_beam.py

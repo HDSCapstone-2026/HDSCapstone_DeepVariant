@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draft a DeepVariant 1.10 tensor schema from the staged WGS checkpoint.
+"""Draft a DeepVariant 1.10 tensor schema from the staged official WES checkpoint.
 
 Run inside the pinned DeepVariant 1.10 container. This script deliberately
 produces a blocked schema: successful name/shape discovery is not evidence that
@@ -9,10 +9,15 @@ Flower aggregation, TensorFlow restore, or inference is safe.
 from __future__ import annotations
 
 import argparse
+import atexit
 import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
+import sys
+import tempfile
+import zipfile
 
 import numpy as np
 
@@ -30,24 +35,6 @@ def canonical_hash(schema: dict) -> str:
                 if key not in {"schema_hash", "compatibility_gate"}}
     return hashlib.sha256(json.dumps(material, sort_keys=True,
                                      separators=(",", ":")).encode()).hexdigest()
-
-
-def resolve_checkpoint_name(model_name: str, checkpoint_shapes: dict[str, list[int]],
-                            shape: list[int]) -> str:
-    suffixes = (
-        f"/{model_name}/.ATTRIBUTES/VARIABLE_VALUE",
-        f"/{model_name}",
-        f"{model_name}/.ATTRIBUTES/VARIABLE_VALUE",
-        model_name,
-    )
-    matches = [name for name, checkpoint_shape in checkpoint_shapes.items()
-               if checkpoint_shape == shape and any(name.endswith(suffix) for suffix in suffixes)]
-    if len(matches) != 1:
-        raise SystemExit(
-            f"cannot map model variable {model_name!r} shape={shape} to one checkpoint tensor; "
-            f"found {matches}. Do not guess by shape or filename."
-        )
-    return matches[0]
 
 
 def main() -> int:
@@ -88,7 +75,41 @@ def main() -> int:
         raise SystemExit("example_info.json must declare a valid 3-D shape and non-empty channel list")
 
     import tensorflow as tf
-    from deepvariant import keras_modeling
+
+    # The official DeepVariant release image ships its Python source inside
+    # train.zip rather than as an importable `deepvariant` site package.
+    # Extract it as validate_global_checkpoint.py/export_global_model.py do.
+    train_zip = Path("/opt/deepvariant/bin/train.zip")
+    if not train_zip.is_file():
+        raise SystemExit(f"pinned DeepVariant image is missing its training source archive: {train_zip}")
+    source_root = Path(tempfile.mkdtemp(prefix="dv-schema-source-"))
+    atexit.register(shutil.rmtree, source_root, ignore_errors=True)
+    try:
+        with zipfile.ZipFile(train_zip) as archive:
+            root = source_root.resolve()
+            for member in archive.infolist():
+                target = (source_root / member.filename).resolve()
+                if target != root and root not in target.parents:
+                    raise SystemExit(f"unsafe path in DeepVariant source ZIP: {member.filename}")
+            archive.extractall(source_root)
+    except zipfile.BadZipFile as exc:
+        raise SystemExit(f"invalid DeepVariant source archive in pinned image: {train_zip}") from exc
+    modeling_files = list(source_root.rglob("deepvariant/keras_modeling.py"))
+    if len(modeling_files) != 1:
+        raise SystemExit(
+            "expected one DeepVariant keras_modeling.py in train.zip, "
+            f"found {len(modeling_files)}"
+        )
+    # Bazel packages sources below runfiles/com_google_deepvariant; put that
+    # workspace root on sys.path so both deepvariant and third_party imports resolve.
+    sys.path.insert(0, str(modeling_files[0].parent.parent))
+    try:
+        from deepvariant import keras_modeling
+    except ModuleNotFoundError as exc:
+        raise SystemExit(
+            "could not import DeepVariant Python source from the pinned image's train.zip; "
+            f"missing module: {exc.name}"
+        ) from exc
 
     model = keras_modeling.inceptionv3(
         input_shape=shape, weights=str(prefix), init_backbone_with_imagenet=False,
@@ -96,29 +117,61 @@ def main() -> int:
     reader = tf.train.load_checkpoint(str(prefix))
     checkpoint_shapes = reader.get_variable_to_shape_map()
 
+    # TensorFlow's object-based checkpoint uses Keras trackable paths such as
+    # layer_with_weights-0/kernel, while DeepVariant exposes names such as
+    # conv2d/kernel. Map by the model's weighted-layer order and variable leaf
+    # name, then require exact restored-value equality for every model tensor.
+    # This fails closed if the model/checkpoint ordering contract ever changes.
+    source_by_model_name = {}
+    checkpoint_variable_names = set()
+    weighted_layers = [layer for layer in model.layers if layer.weights]
+    for layer_index, layer in enumerate(weighted_layers):
+        for variable in layer.weights:
+            model_name = getattr(variable, "path", variable.name).split(":")[0]
+            variable_leaf = model_name.rsplit("/", 1)[-1]
+            source_name = (
+                f"layer_with_weights-{layer_index}/{variable_leaf}/.ATTRIBUTES/VARIABLE_VALUE"
+            )
+            if source_name not in checkpoint_shapes:
+                raise SystemExit(
+                    f"checkpoint is missing trackable tensor {source_name!r} "
+                    f"for model variable {model_name!r}"
+                )
+            if model_name in source_by_model_name or source_name in checkpoint_variable_names:
+                raise SystemExit(f"duplicate checkpoint/model variable mapping for {model_name!r}")
+            source_shape = checkpoint_shapes[source_name]
+            variable_shape = [int(value) for value in variable.shape]
+            dtype = variable.dtype.name
+            if source_shape != variable_shape:
+                raise SystemExit(
+                    f"checkpoint shape mismatch for {model_name}: {source_shape} != {variable_shape}"
+                )
+            source_value = np.asarray(reader.get_tensor(source_name))
+            variable_value = np.asarray(variable.numpy())
+            if (str(source_value.dtype) != dtype or not np.isfinite(source_value).all()
+                    or not np.array_equal(source_value, variable_value)):
+                raise SystemExit(
+                    f"trackable checkpoint tensor does not exactly restore model variable {model_name}; "
+                    "restore/mapping contract remains blocked"
+                )
+            source_by_model_name[model_name] = source_name
+            checkpoint_variable_names.add(source_name)
+
     variables = []
     model_variables = [
         ("trainable_weight", variable) for variable in model.trainable_variables
     ] + [
         ("non_trainable_model_state", variable) for variable in model.non_trainable_variables
     ]
-    source_by_model_name = {}
     for variable_class, variable in model_variables:
         model_name = getattr(variable, "path", variable.name).split(":")[0]
         variable_shape = [int(value) for value in variable.shape]
         dtype = variable.dtype.name
         if variable.dtype != tf.float32 and variable.dtype != tf.float16 and variable.dtype != tf.bfloat16:
             raise SystemExit(f"unsupported non-floating DeepVariant model variable: {model_name} ({dtype})")
-        source_name = resolve_checkpoint_name(model_name, checkpoint_shapes, variable_shape)
-        source_value = np.asarray(reader.get_tensor(source_name))
-        if (list(source_value.shape) != variable_shape or str(source_value.dtype) != dtype
-                or not np.isfinite(source_value).all()
-                or not np.array_equal(source_value, np.asarray(variable.numpy()))):
-            raise SystemExit(
-                f"checkpoint tensor does not exactly restore model variable {model_name}; "
-                "restore/mapping contract remains blocked"
-            )
-        source_by_model_name[model_name] = source_name
+        source_name = source_by_model_name.get(model_name)
+        if source_name is None:
+            raise SystemExit(f"model variable was not mapped from the checkpoint: {model_name}")
         prefix_name = "trainable" if variable_class == "trainable_weight" else "state"
         variables.append({
             "name": f"{prefix_name}/{model_name}",
@@ -155,6 +208,7 @@ def main() -> int:
         "channel_list": [str(value) for value in channels],
         "example_info_sha256": sha256(example_info_path),
         "initial_checkpoint_files": checkpoint_file_hashes,
+        "checkpoint_variable_mapping": "keras_trackable_weighted_layer_order_exact_value_v1",
         "variables": variables,
         "excluded_variable_classes": [
             "optimizer_slots", "global_step", "training_metrics", "checkpoint_bookkeeping",

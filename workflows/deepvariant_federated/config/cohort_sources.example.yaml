@@ -1,99 +1,47 @@
-# Public data source plan. Descriptive only: no private paths/checksums here.
-cohort_version: 1kgp_wes_matched_30x_wgs_chr1_19_candidate_v2
-status: candidate_not_staged_or_audited
-source_design:
-  exome_reads: 1KGP exome CRAMs with sample-level capture metadata
-  genotype_labels: matched 1KGP high-coverage WGS genotype VCFs
-  label_use: training, validation, and held-out test comparator, assigned by individual/family partition
-  reference_build: GRCh38
-  chromosome_scope: chr1-chr19
-  client_test_data: forbidden
-  giab_hg001: not_used_in_this_1kgp_cohort_design
-  test_interpretation: WES-to-WGS genotype concordance; not independent truth accuracy
-reference:
-  fasta_source: workflows/deepvariant_centralized/environment_setup.sh
-  compatibility_rule: exact centralized GRCh38 full-analysis reference and matching Parabricks reference
-sources:
-  exome_collection: https://www.internationalgenome.org/data-portal/data-collection/1000genomes/
-  phase3_alignment_index: https://www.internationalgenome.org/announcements/official-release-phase3-alignment-data-available-2013-05-25/
-  grch38_exome_release: https://www.internationalgenome.org/announcements/grch38-alignments-exome-and-high-coverage-1000-genomes-data-2015-12-16/
-  high_coverage_release: https://www.internationalgenome.org/announcements/3202-samples-at-high-coverage-from-NYGC/
-  high_coverage_callsets: https://www.internationalgenome.org/data-portal/data-collection/1000genomes_30x
-  high_coverage_genotype_vcf_directory: ftp://ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000G_2504_high_coverage/working/20201028_3202_raw_GT_with_annot/
-  high_coverage_phased_vcf_directory: ftp://ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000G_2504_high_coverage/working/20201028_3202_phased/
-  sample_metadata: https://www.internationalgenome.org/faq/where-can-i-find-a-list-of-the-sequencing-and-analysis-done-for-each-individual/
-eligibility:
-  rule: >-
-    Include a sample only when its WES CRAM/CRAI and matched 30x WGS genotype
-    call are available, the sample identity is verified, and reference,
-    population, family, capture-kit, target, and callable-region metadata pass audit.
-  required_per_sample_metadata:
-    - sample_id
-    - individual_id
-    - family_id
-    - father_id
-    - mother_id
-    - population
-    - superpopulation
-    - exome_alignment_url
-    - exome_alignment_checksum
-    - alignment_reference
-    - sequencing_center
-    - run_or_library_id
-    - capture_kit_vendor
-    - capture_kit_name
-    - capture_kit_version
-    - target_bed_url
-    - target_bed_checksum
-    - target_bed_reference
-    - matched_label_vcf_url
-    - matched_label_vcf_checksum
-    - callable_mask_url
-    - callable_mask_checksum
-  label_preparation: extract matched sample genotype from the 30x multi-sample VCF and restrict to capture-target/callable intersections on chr1-chr19
-  family_safety: require pedigree parent references and a non-empty audited close-relatedness edge file; keep connected family components in one allocation and one role
-partition:
-  locked_test_fraction_of_eligible_cohort: 0.20
-  development_fraction_of_eligible_cohort: 0.80
-  central_seed_fraction_of_development_pool: 0.60
-  federated_fraction_of_development_pool: 0.40
-  central_roles_within_central_allocation:
-    train: 0.90
-    validation: 0.10
-  client_roles_within_each_silo:
-    train: 0.90
-    validation: 0.10
-  central_distribution: stratify assignment to preserve the eligible cohort superpopulation proportions
-  federated_silos: [AFR, AMR, EAS, EUR, SAS]
-  population_enrichment: match family components to their primary superpopulation, with configured deterministic cross-population mixing
-  family_groups_indivisible: true
-  rounding: achieved sample fractions can differ from targets because families cannot be split
-central_training:
-  centralized_comparator_reads: all development-pool 1KGP WES CRAMs (80% of eligible cohort)
-  hybrid_pretraining_reads: central_train 1KGP WES CRAMs only (60% of development pool; 48% of eligible cohort)
-  labels: matched 1KGP 30x WGS calls
-  centralized_comparator_validation: pooled development validation role
-  hybrid_pretraining_validation: central_validation only
-  test_manifest_available_to_training: false
-federated_training:
-  reads: site-local 1KGP WES CRAMs only
-  labels: matched 1KGP 30x WGS calls
-  validation: local validation only
-  test_manifest_available_to_training: false
-server_eval_test:
-  source: locked family-disjoint 20% of eligible 1KGP WES samples, selected before development allocation
-  reads: held-out 1KGP WES CRAMs
-  comparator: matched held-out 1KGP 30x WGS genotype VCF
-  region_rule: exact sample-specific capture target intersected with callable/confident WGS regions and chr1-chr19
-  timing: stock baseline and final federated model after round two; no test-based tuning or round selection
-required_audits:
-  - eligible sample/file inventory and checksums
-  - WES-to-WGS sample identity matches
-  - capture-kit and target BED provenance per exome library
-  - GRCh38 contig and CRAM/VCF index compatibility
-  - chromosome 1-19 target/callable interval intersections
-  - population assignment and non-empty pedigree/relatedness audit
-  - family-level 80/20 development/test and 60/40 central/federated development split audit
-  - development-pool superpopulation distribution comparison against eligible cohort
-  - client-local train/validation manifests with no test role
-  - central locked test manifest absent from all training configurations
+cohort_version: 1kgp_wes_matched_30x_wgs_30_20_20_v1
+interpretation: WES-to-WGS genotype concordance; WGS calls are not independent truth
+cohort:
+  roster_size: 70
+  roles:
+    train: 30
+    validation: 20
+    server_eval_test: 20
+  allowed_role_names: [train, validation, server_eval_test]
+  population_silos: [AFR, AMR, EAS, EUR, SAS]
+  supported_autosomes: [chr1, chr2, chr3, chr4, chr5, chr6, chr7, chr8, chr9, chr10, chr11, chr12, chr13, chr14, chr15, chr16, chr17, chr18, chr19, chr20, chr21, chr22]
+  sex_chromosome_policy: exclude unless sample-specific WES targets, WGS labels, and reference support are audited
+  relatedness_policy: connected family components are indivisible across train, validation, and test
+  hg001_policy: reserve the full relatedness component in test if feasible; otherwise exclude it before freezing the roster
+  population_assignment: superpopulation-enriched site assignment for train and validation; no sample duplication
+  counts_must_be_exact: true
+inputs:
+  wes_reads: indexed sample-specific GRCh38 1KGP exome CRAM/CRAI
+  comparator_labels: matched sample genotype from 1KGP high-coverage GRCh38 WGS VCF/CSI
+  per_sample_regions: capture target intersected with WGS callable/confident regions and supported reference contigs
+  required_audits:
+    - sample identity and WES/WGS match
+    - CRAM, index, VCF, VCF index, target, and callable-region checksums
+    - capture kit and target provenance for every WES library
+    - pedigree and nonempty audited relatedness graph
+    - complete supported-contig intersection for every sample
+    - family-disjoint exact role assignment and five site allocations
+storage:
+  path_bearing_inventories_are_separate_by_root: true
+  roots: [CENTRAL_BASELINE, AFR, AMR, EAS, EUR, SAS, SERVER_EVAL]
+  central_inputs: pooled train and validation samples only
+  site_inputs: only that site's train and validation samples
+  server_eval_inputs: locked test samples only; unavailable to client controllers
+training:
+  centralized_baseline: official WES checkpoint fine-tuned on pooled 30 training samples
+  federated_arm: same immutable official WES checkpoint initializes each round-zero client model
+  validation_policy: fixed final checkpoint monitoring only; no early stopping or test-based selection
+  federated_local_epochs_per_round: 1
+  federated_rounds: 2
+  centralized_epoch_target: 2, pending measured optimizer-step and eligible-example parity
+  fedprox_mu: 0.01
+evaluation:
+  models: [untouched_official_wes_seed, centralized_30_train_baseline, final_federated_round_2]
+  samples: same locked 20-person test set for every model
+  inference: run each model from its validated checkpoint bundle on held-out WES reads
+  metrics: PASS SNP/INDEL precision, recall, F1, and counts per sample; ALL metrics secondary
+  uncertainty: paired sample-level resampling, with population strata and label-source limits

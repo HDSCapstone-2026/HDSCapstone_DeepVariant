@@ -6,14 +6,16 @@
   "required": [
     "sample_id", "individual_id", "family_id", "site_id", "region", "split",
     "data_source_id", "reference_build", "capture_kit", "target_bed", "cram_path",
-    "cram_index_path", "truth_vcf", "truth_vcf_index", "confident_bed"
+    "cram_index_path", "truth_vcf", "truth_vcf_index", "confident_bed",
+    "target_bed_sha256", "cram_sha256", "cram_index_sha256", "truth_vcf_sha256",
+    "truth_vcf_index_sha256", "confident_bed_sha256"
   ],
   "properties": {
     "sample_id": {"type": "string", "minLength": 1},
     "individual_id": {"type": "string", "minLength": 1},
     "family_id": {"type": "string", "minLength": 1},
     "site_id": {"enum": ["", "CENTRAL", "AFR", "AMR", "EAS", "EUR", "SAS"]},
-    "region": {"type": "string", "pattern": "^(chr)?([1-9]|1[0-9]):[1-9][0-9]*-[1-9][0-9]*$"},
+    "region": {"type": "string", "pattern": "^(chr)?([1-9]|1[0-9]|2[0-2]):[1-9][0-9]*-[1-9][0-9]*$"},
     "split": {"enum": ["train", "validation", "server_eval_test"]},
     "data_source_id": {"type": "string", "minLength": 1},
     "reference_build": {"const": "GRCh38"},
@@ -23,7 +25,13 @@
     "cram_index_path": {"type": "string", "minLength": 1},
     "truth_vcf": {"type": "string", "minLength": 1},
     "truth_vcf_index": {"type": "string", "minLength": 1},
-    "confident_bed": {"type": "string", "minLength": 1}
+    "confident_bed": {"type": "string", "minLength": 1},
+    "target_bed_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "cram_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "cram_index_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "truth_vcf_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "truth_vcf_index_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "confident_bed_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
   },
   "allOf": [
     {

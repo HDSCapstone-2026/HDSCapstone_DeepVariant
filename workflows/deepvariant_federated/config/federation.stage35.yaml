@@ -1,0 +1,61 @@
+# Separate stage pilot. This does not replace the full 70-person protocol.
+# Replace all storage/evaluation placeholders in a private copy before use.
+experiment:
+  id: wes_deepvariant_fedprox_stage35_v1
+  seed: 42
+federation:
+  sites: [AFR, AMR, EAS, EUR, SAS]
+  rounds: 2
+  min_clients: 5
+  strategy: fedprox
+  aggregation: weighted_mean
+  mu: 0.01
+  quorum_policy: fail_round
+execution:
+  profile: testing
+  orchestrator_timeout_seconds: null
+  job_timeout_seconds: null
+training:
+  local_epochs: 1
+  batch_size: 1024
+  learning_rate: 0.0001
+  optimizer: sgd
+  momentum: 0.9
+  use_ema: true
+  ema_momentum: 0.99
+  fedprox_hook_status: implemented
+runtime:
+  make_examples_image: nvcr.io/nvidia/clara/deepvariant_train:4.3.2-1
+  training_image: google/deepvariant:1.10.0-gpu
+  calling_image: nvcr.io/nvidia/clara/clara-parabricks:4.7.1-1
+data:
+  manifest_version: 1kgp_wes_matched_wgs_stage35_v1
+  reference_build: GRCh38
+  # Stage-35 software E2E reuses the shared centralized wes_cohort Agilent BED.
+  # This is an explicit unverified assumption, not sample-specific kit evidence.
+  capture_kit: centralized_wes_profile_agilent_default_unverified
+cohort:
+  source: 1kgp_wes_matched_wgs
+  roster_size: 35
+  role_counts: {train: 25, validation: 5, server_eval_test: 5}
+  # Explicitly records the user's decision to proceed without pedigree/relatedness screening.
+  # This does not mean the split is family-safe; reports must retain this limitation.
+  family_audit_policy: waived_unverified
+  hg001_policy: not_verified_family_audit_waived
+  supported_contigs: [chr1, chr2, chr3, chr4, chr5, chr6, chr7, chr8, chr9, chr10, chr11, chr12, chr13, chr14, chr15, chr16, chr17, chr18, chr19, chr20, chr21, chr22]
+  sex_chromosome_policy: exclude_unless_sample_specific_support_is_validated
+  validation_policy: fixed_final_checkpoint_monitoring_only
+checkpoint:
+  schema_version: "1.0.0"
+  gate_status: blocked
+  initialization_role: official_deepvariant_1.10.0_wes
+evaluation:
+  # Replace with the actual server-side summary path for the five client-held validation samples.
+  validation_manifest: /STAGE35_PRIVATE_ROOT/validation/validation_summary.json
+  test_manifest: /STAGE35_SERVER_EVAL_ROOT/manifests/server_eval_test.csv
+  eval_every_round: false
+  happy_version: "0.3.14"
+  engine: vcfeval
+storage:
+  experiment_root: /STAGE35_PRIVATE_ROOT/experiments/wes_deepvariant_fedprox_stage35_v1
+  scratch_root: /STAGE35_SCRATCH_ROOT/wes_deepvariant_fedprox_stage35_v1

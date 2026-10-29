@@ -20,6 +20,8 @@ def build_fedprox_strategy(
     proxy_site_allowlist: dict[str, str],
     checkpoint_committer,
     checkpoint_evaluator=None,
+    allow_untrusted_site_claims: bool = False,
+    untrusted_identity_source: str = "single_host_smoke",
 ):
     """Build a guarded Flower FedAvg server strategy for FedProx clients.
 
@@ -68,12 +70,19 @@ def build_fedprox_strategy(
     sites = tuple(federation.get("sites", federation.get("silos", ())))
     if not sites or len(sites) != len(set(sites)) or any(site not in SILO_IDS for site in sites):
         raise ContractError("FedProx strategy requires unique configured site IDs")
-    if (not isinstance(proxy_site_allowlist, dict) or not proxy_site_allowlist
-            or any(not isinstance(proxy_id, str) or not proxy_id.strip() for proxy_id in proxy_site_allowlist)
-            or any(not isinstance(site_id, str) or site_id not in sites for site_id in proxy_site_allowlist.values())
-            or len(set(proxy_site_allowlist.values())) != len(proxy_site_allowlist)
-            or set(proxy_site_allowlist.values()) != set(sites)):
-        raise ContractError("proxy_site_allowlist must bind exactly one trusted Flower proxy identity to each configured site")
+    invalid_proxy_map = (
+        not isinstance(proxy_site_allowlist, dict)
+        or any(not isinstance(proxy_id, str) or not proxy_id.strip() for proxy_id in proxy_site_allowlist)
+        or any(not isinstance(site_id, str) or site_id not in sites for site_id in proxy_site_allowlist.values())
+        or len(set(proxy_site_allowlist.values())) != len(proxy_site_allowlist)
+    )
+    if (invalid_proxy_map or (allow_untrusted_site_claims and bool(proxy_site_allowlist))
+            or (not allow_untrusted_site_claims and set(proxy_site_allowlist.values()) != set(sites))):
+        raise ContractError("proxy_site_allowlist must bind exactly one Flower proxy identity to each configured site")
+    if allow_untrusted_site_claims and proxy_site_allowlist:
+        raise ContractError("dynamic single-host identity mode requires an empty proxy_site_allowlist")
+    if untrusted_identity_source not in {"cannon_smoke", "brev_e2e", "single_host_smoke"}:
+        raise ContractError("unsupported untrusted single-host identity source")
     min_clients = int(federation.get("min_clients", federation.get("minimum_participants", len(sites))))
     if min_clients < 1 or min_clients > len(sites):
         raise ContractError("invalid FedProx quorum")
@@ -145,9 +154,22 @@ def build_fedprox_strategy(
             for proxy, fit_result in results:
                 metrics = fit_result.metrics
                 proxy_id = getattr(proxy, "cid", None)
-                if not isinstance(proxy_id, str) or proxy_id not in proxy_site_allowlist:
+                if not isinstance(proxy_id, str):
+                    raise ContractError("Flower response has no proxy identity")
+                site_id = proxy_site_allowlist.get(proxy_id)
+                if site_id is None and allow_untrusted_site_claims:
+                    # Flower assigns legacy proxy IDs at connection time. In
+                    # an explicitly opted-in single-host software smoke only,
+                    # bind the first client claim to its connection ID and
+                    # retain that mapping for later rounds. This is not a
+                    # production or privacy-preserving identity check.
+                    claimed_site = metrics.get("site_id")
+                    if claimed_site not in sites or claimed_site in proxy_site_allowlist.values():
+                        raise ContractError("invalid or duplicate site claim in unisolated single-host smoke mode")
+                    site_id = str(claimed_site)
+                    proxy_site_allowlist[proxy_id] = site_id
+                if site_id is None:
                     raise ContractError("Flower response came from an unregistered proxy identity")
-                site_id = proxy_site_allowlist[proxy_id]
                 if metrics.get("site_id") != site_id:
                     raise ContractError(f"proxy identity is registered to {site_id}, but response claimed {metrics.get('site_id')!r}")
                 if site_id not in sites or site_id in accepted_sites:
@@ -213,6 +235,10 @@ def build_fedprox_strategy(
                 accepted_sites.append(site_id)
                 counts[site_id] = count
                 client_metrics.append({"site_id": site_id, "eligible_examples": count,
+                                       "site_identity_source": (
+                                           f"client_claim_unverified_{untrusted_identity_source}"
+                                           if allow_untrusted_site_claims else "proxy_allowlist"
+                                       ),
                                        "local_epochs": local_epochs, "local_steps": int(metrics["local_steps"]),
                                        "local_epochs_completed": completed_epochs,
                                        "optimizer": optimizer, "momentum": reported_momentum,
@@ -278,6 +304,8 @@ def start_fedprox_server(
     checkpoint_committer,
     checkpoint_evaluator=None,
     certificates: tuple[bytes, bytes, bytes] | None = None,
+    allow_untrusted_site_claims: bool = False,
+    untrusted_identity_source: str = "single_host_smoke",
 ):
     """Start Flower's legacy Server with the validated round timeout profile."""
     from .config import flower_round_timeout_seconds, validate_federated_config
@@ -292,6 +320,8 @@ def start_fedprox_server(
         proxy_site_allowlist=proxy_site_allowlist,
         checkpoint_committer=checkpoint_committer,
         checkpoint_evaluator=checkpoint_evaluator,
+        allow_untrusted_site_claims=allow_untrusted_site_claims,
+        untrusted_identity_source=untrusted_identity_source,
     )
     try:
         from flwr.server import ServerConfig, start_server

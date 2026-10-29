@@ -26,6 +26,7 @@ class DeepVariantSiteControllerAdapter(WorkflowAdapter):
         "local_epochs", "batch_size", "learning_rate", "optimizer", "momentum", "use_ema",
         "ema_momentum", "make_examples_image", "training_image", "samtools_executable",
         "singularity_executable", "shuffle_python", "shuffle_script", "reference_build",
+        "nextflow_threads",
     }
 
     def __init__(self, entrypoint: str | Path, config: str | Path, runner: NextflowRunner | None = None):
@@ -59,7 +60,7 @@ class DeepVariantSiteControllerAdapter(WorkflowAdapter):
             raise ContractError("federated Nextflow entrypoint or config is missing")
         config = load_federated_config(self.config_path)
         if config["checkpoint"]["gate_status"] != "validated" or config["training"]["fedprox_hook_status"] != "validated":
-            raise ContractError("DeepVariant checkpoint and FedProx trainer gates must be validated")
+            raise ContractError("DeepVariant checkpoint and FedProx compatibility gates must be validated")
         expected_timeout = workflow_job_timeout_seconds(config)
         if request.timeout_seconds != expected_timeout:
             raise ContractError("WorkflowRequest timeout must match the validated federated execution profile")
@@ -98,15 +99,23 @@ class DeepVariantSiteControllerAdapter(WorkflowAdapter):
                 str(self.entrypoint.parent / "nextflow.config")]
         if request.profile == "slurm":
             argv.extend(["-profile", "slurm"])
+        elif request.profile == "local":
+            brev_config = self.entrypoint.parent.parent / "brev" / "nextflow.config"
+            if not brev_config.is_file():
+                raise ContractError(f"Brev local resource config is missing: {brev_config}")
+            argv.extend(["-c", str(brev_config)])
         argv.extend(["-work-dir", str(work_dir), "--action", "train",
                      "--federation_config", str(self.config_path), "--output_root", str(attempt_root),
                      "--attempt_root", str(attempt_root), "--round_start_bundle", str(bundle_path),
                      "--shared_checkpoint_root", str(Path(shared_root).expanduser().resolve(strict=False))])
-        for name in sorted(self.allowed_params - {"attempt_id", "round_start_bundle", "shared_checkpoint_root"}):
+        for name in sorted(self.allowed_params - {"attempt_id", "round_start_bundle", "shared_checkpoint_root", "nextflow_threads"}):
             value = request.params.get(name)
             if value is None:
                 continue
             argv.extend([f"--{name}", str(value).lower() if isinstance(value, bool) else str(value)])
+        if request.profile == "local":
+            threads = request.params.get("nextflow_threads", 2)
+            argv.extend(["--prep_threads", str(threads), "--train_threads", str(threads)])
         command = NextflowCommand(
             argv=tuple(argv), work_dir=str(work_dir), stdout_path=str(logs_dir / "controller.stdout.log"),
             stderr_path=str(logs_dir / "controller.stderr.log"),

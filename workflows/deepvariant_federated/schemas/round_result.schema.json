@@ -37,6 +37,25 @@
     "stage": {"type": "string"},
     "round_start_bundle": {"type": "string"},
     "round_start_payload_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
-    "reasons": {"type": "array", "items": {"type": "string"}}
+    "reasons": {"type": "array", "items": {"type": "string"}},
+    "storage_access_check": {
+      "type": "object",
+      "required": ["status", "checked_at_unix", "hostname", "effective_uid", "foreign_roots", "errors"],
+      "properties": {
+        "status": {"enum": ["passed", "failed"]},
+        "checked_at_unix": {"type": "number"},
+        "hostname": {"type": "string"},
+        "effective_uid": {"type": "integer", "minimum": 0},
+        "roots_map_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "foreign_roots": {
+          "type": "object",
+          "additionalProperties": {
+            "enum": ["traversal_denied", "traversable", "not_visible", "invalid_root"]
+          }
+        },
+        "errors": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    }
   }
 }

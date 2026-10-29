@@ -7,6 +7,7 @@ import argparse
 import csv
 import json
 from pathlib import Path
+import sys
 
 SITES = {"AFR", "AMR", "EAS", "EUR", "SAS"}
 
@@ -33,19 +34,36 @@ def main() -> int:
     parser.add_argument("--assignments", required=True, type=Path)
     parser.add_argument("--relatedness-audit", required=True, type=Path)
     parser.add_argument("--diagnostics", required=True, type=Path)
+    parser.add_argument("--config", type=Path,
+                        help="required when the stage35 family audit was explicitly waived")
     parser.add_argument("--output-dir", required=True, type=Path)
     args = parser.parse_args()
 
     assignment_fields, assignments = read_tsv(args.assignments)
-    required = {"sample_id", "site_id", "cohort_partition", "effective_split", "family_leakage_check"}
+    required = {"sample_id", "site_id", "cohort_role", "effective_split", "family_leakage_check"}
     if not assignments or required - set(assignment_fields):
         raise ValueError(f"assignment TSV requires columns: {sorted(required)}")
     site_rows = [row for row in assignments if row["site_id"] == args.site_id]
     if not site_rows:
         raise ValueError(f"no assignment rows found for site {args.site_id}")
-    if any(row["cohort_partition"] != "federated" or row["effective_split"] not in {"train", "validation"}
-           or row["family_leakage_check"] != "PASS" for row in site_rows):
-        raise ValueError("site assignments contain a non-federated, test, or failed family row")
+    global_diagnostics = json.loads(args.diagnostics.read_text(encoding="utf-8"))
+    waived = global_diagnostics.get("status") == "NOT_AUDITED"
+    expected_family_status = "NOT_AUDITED" if waived else "PASS"
+    if waived:
+        if not args.config:
+            raise ValueError("--config is required to authorize a NOT_AUDITED stage35 record")
+        sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "federated_variant_calling" / "src"))
+        from federated_variant_calling.deepvariant_federated.config import load_federated_config
+        config = load_federated_config(args.config.expanduser().resolve(strict=True))
+        if config["cohort"].get("family_audit_policy") != "waived_unverified":
+            raise ValueError("selected config does not authorize the family-audit waiver")
+        if (global_diagnostics.get("family_audit_policy") != "waived_unverified"
+                or global_diagnostics.get("relatedness_violation_count") is not None):
+            raise ValueError("global diagnostics do not contain the expected explicit waiver record")
+    if any(row.get("cohort_role") not in {"train", "validation"}
+           or row["effective_split"] not in {"train", "validation"}
+           or row["family_leakage_check"] != expected_family_status for row in site_rows):
+        raise ValueError("site assignments contain a test or inconsistent family-audit status")
     sample_ids = {row["sample_id"] for row in site_rows}
     if {row["effective_split"] for row in site_rows} != {"train", "validation"}:
         raise ValueError(f"site {args.site_id} must have nonempty train and validation family components")
@@ -61,20 +79,26 @@ def main() -> int:
         raise ValueError("relatedness audit must contain pairwise sample IDs and status")
     local_edges = [row for row in relatedness_rows
                    if row.get(left_col) in sample_ids and row.get(right_col) in sample_ids]
-    global_diagnostics = json.loads(args.diagnostics.read_text(encoding="utf-8"))
-    if (global_diagnostics.get("status") != "PASS"
-            or int(global_diagnostics.get("relatedness_violation_count", -1)) != 0):
+    violation_count = sum(row.get("status") == "VIOLATION" for row in relatedness_rows)
+    if global_diagnostics.get("status") != expected_family_status or violation_count:
         raise ValueError("global cohort diagnostics are not a passing family audit")
+    if waived and relatedness_rows:
+        raise ValueError("waived family audit must not contain fabricated pair classifications")
 
     output = args.output_dir.resolve(strict=False)
     output.mkdir(parents=True, exist_ok=False)
     write_tsv(output / "cohort_assignments.site_local.tsv", assignment_fields, site_rows)
     write_tsv(output / "relatedness_audit.site_local.tsv", relatedness_fields, local_edges)
     (output / "cohort_diagnostics.site_local.json").write_text(
-        json.dumps({"status": "PASS", "relatedness_violation_count": 0}, indent=2) + "\n",
+        json.dumps(
+            ({"status": "NOT_AUDITED", "relatedness_violation_count": None,
+              "family_audit_policy": "waived_unverified"}
+             if waived else {"status": "PASS", "relatedness_violation_count": 0}),
+            indent=2,
+        ) + "\n",
         encoding="utf-8",
     )
-    print(f"wrote {len(site_rows)} site-local assignments and {len(local_edges)} relatedness edges for {args.site_id}")
+    print(f"wrote {len(site_rows)} site-local assignments and {len(local_edges)} relatedness rows for {args.site_id}; family status {expected_family_status}")
     return 0
 
 
