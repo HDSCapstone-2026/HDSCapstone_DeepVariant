@@ -31,15 +31,19 @@ need cut
 need sha256sum
 need sort
 need seq
-if ! python3 -c 'import venv' >/dev/null 2>&1; then
+VENV_PROBE="$PRIVATE_ROOT/.venv_probe"
+if ! python3 -m venv "$VENV_PROBE" >/dev/null 2>&1; then
+  rm -rf "$VENV_PROBE"
   if command -v sudo >/dev/null 2>&1; then
     sudo apt-get update
-    sudo apt-get install -y python3-venv
+    PYTHON_MINOR="$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
+    sudo apt-get install -y python3-venv "python${PYTHON_MINOR}-venv"
   else
     echo "python3-venv is required; install it before continuing." >&2
     exit 1
   fi
 fi
+rm -rf "$VENV_PROBE"
 if ! command -v wget >/dev/null 2>&1 || ! command -v openssl >/dev/null 2>&1; then
   if command -v sudo >/dev/null 2>&1; then
     sudo apt-get update
