@@ -72,29 +72,56 @@ def interval(region: str, lengths: dict[str, int], supported_contigs: set[str]) 
     return contig, start, end
 
 
-def bed_covers_region(path: Path, contig: str, start: int, end: int) -> bool:
-    intervals = []
+def read_bed_intervals(path: Path) -> dict[str, list[tuple[int, int]]]:
+    intervals: dict[str, list[tuple[int, int]]] = defaultdict(list)
     with path.open(encoding="utf-8") as handle:
         for line_no, line in enumerate(handle, 1):
             if not line.strip() or line.startswith(("#", "track", "browser")):
                 continue
             fields = line.rstrip("\n").split("\t")
             if len(fields) < 3:
-                raise ValueError(f"malformed target BED line {line_no}: {path}")
+                raise ValueError(f"malformed BED line {line_no}: {path}")
             bed_start, bed_end = int(fields[1]), int(fields[2])
             if bed_start < 0 or bed_end <= bed_start:
-                raise ValueError(f"invalid target BED coordinates line {line_no}: {path}")
-            if fields[0] == contig:
-                intervals.append((bed_start, bed_end))
-    intervals.sort()
-    merged = []
-    for bed_start, bed_end in intervals:
-        if merged and bed_start <= merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(merged[-1][1], bed_end))
-        else:
-            merged.append((bed_start, bed_end))
+                raise ValueError(f"invalid BED coordinates line {line_no}: {path}")
+            intervals[fields[0]].append((bed_start, bed_end))
+    merged_by_contig = {}
+    for bed_contig, contig_intervals in intervals.items():
+        merged = []
+        for bed_start, bed_end in sorted(contig_intervals):
+            if merged and bed_start <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], bed_end))
+            else:
+                merged.append((bed_start, bed_end))
+        merged_by_contig[bed_contig] = merged
+    return merged_by_contig
+
+
+def bed_is_region_limited(path: Path, contig: str, start: int, end: int) -> bool:
+    """Require all BED intervals to be inside the row's bounded execution window."""
+    intervals = read_bed_intervals(path)
+    if not intervals or set(intervals) != {contig}:
+        return False
     region_start, region_end = start - 1, end
-    return any(bed_start <= region_start and bed_end >= region_end for bed_start, bed_end in merged)
+    return all(region_start <= bed_start and bed_end <= region_end
+               for bed_start, bed_end in intervals[contig])
+
+
+def bed_overlaps_region(path: Path, contig: str, start: int, end: int) -> bool:
+    intervals = read_bed_intervals(path).get(contig, [])
+    region_start, region_end = start - 1, end
+    return any(bed_start < region_end and bed_end > region_start for bed_start, bed_end in intervals)
+
+
+def bed_covers_bed(container: Path, contained: Path) -> bool:
+    """Return whether every base in `contained` is covered by `container`."""
+    container_intervals = read_bed_intervals(container)
+    for contig, intervals in read_bed_intervals(contained).items():
+        available = container_intervals.get(contig, [])
+        for start, end in intervals:
+            if not any(outer_start <= start and outer_end >= end for outer_start, outer_end in available):
+                return False
+    return True
 
 
 def _resolved(manifest_dir: Path, value: str) -> Path:
@@ -334,28 +361,23 @@ def validate_manifest(manifest: Path, fai: Path, *, purpose: str, expected_build
             if checksum_cache[path] != expected_hash:
                 raise ValueError(f"line {line_no}: checksum mismatch for {key}: {path}")
         target_bed = _resolved(manifest.parent, row["target_bed"])
-        if not bed_covers_region(target_bed, contig, start, end):
-            raise ValueError(f"line {line_no}: region is not fully covered by the declared WES target BED")
-        # A region-limited call set must be scored with a BED already limited
-        # to that same interval. Reject genome-wide or off-target confident
-        # regions instead of silently inflating the false-negative count.
+        if not bed_is_region_limited(target_bed, contig, start, end):
+            raise ValueError(f"line {line_no}: target BED must contain only intervals inside {row['region']}")
+        if not bed_overlaps_region(target_bed, contig, start, end):
+            raise ValueError(f"line {line_no}: target BED has no captured bases in {row['region']}")
+        # Rows are bounded execution windows. The target and confident BEDs
+        # may contain gaps inside a window; every confident base must still be
+        # inside the sample's target BED and inside this window.
         bed = _resolved(manifest.parent, row["confident_bed"])
         confidence_bases = 0
-        with bed.open(encoding="utf-8") as bed_handle:
-            for bed_line_no, bed_line in enumerate(bed_handle, 1):
-                if not bed_line.strip() or bed_line.startswith("#") or bed_line.startswith("track"):
-                    continue
-                bed_fields = bed_line.rstrip("\n").split("\t")
-                if len(bed_fields) < 3:
-                    raise ValueError(f"line {line_no}: malformed confident BED line {bed_line_no}")
-                bed_contig, bed_start, bed_end = bed_fields[0], int(bed_fields[1]), int(bed_fields[2])
-                if bed_contig != contig or bed_start < start - 1 or bed_end > end or bed_end <= bed_start:
-                    raise ValueError(f"line {line_no}: confident BED is not restricted to {row['region']}")
-                confidence_bases += bed_end - bed_start
+        if not bed_is_region_limited(bed, contig, start, end):
+            raise ValueError(f"line {line_no}: confident BED is not restricted to {row['region']}")
+        for intervals in read_bed_intervals(bed).values():
+            confidence_bases += sum(bed_end - bed_start for bed_start, bed_end in intervals)
         if confidence_bases == 0:
             raise ValueError(f"line {line_no}: confident BED has no bases in {row['region']}")
-        if not bed_covers_region(bed, contig, start, end):
-            raise ValueError(f"line {line_no}: region is not fully covered by matched WGS callable/confident intervals")
+        if not bed_covers_bed(target_bed, bed):
+            raise ValueError(f"line {line_no}: confident BED extends outside the declared WES target")
         if split in client_splits and not row.get("site_id", "").strip():
             raise ValueError(f"line {line_no}: client rows require site_id")
 

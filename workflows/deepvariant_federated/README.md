@@ -18,22 +18,34 @@ changes do not substitute for those data and runtime gates.
 
 `config/federation.stage35.yaml` is a separate configuration for the currently
 assembled stage roster: 25 train (5 per silo), 5 validation (1 per silo), and
-5 central-only test (1 per superpopulation). It does not replace the 70-person
-30/20/20 experiment. `wes_cohort` in the centralized Nextflow config uses the
-matching pooled 25-train/5-tune manifest. The matching site assignment CSVs
-contain sample IDs only; they are not executable inputs.
+5 server-only test (1 per superpopulation). It does not replace the 70-person
+30/20/20 experiment. The centralized workflow's 25-train/5-tune manifest is a
+source for this roster, not a centralized training arm. The matching site
+assignment CSVs contain sample IDs only; they are not executable inputs.
 
 For this stage pilot, family/relatedness screening is explicitly waived.
 Generate a fixed-assignment ledger marked `NOT_AUDITED`; do not describe this
 roster as family-safe. The 70-person protocol still requires the full family
-audit. On Cannon, run `scripts/audit_stage35_assignments.py --skip-family-audit`
-with the stage35 config, then run
-`scripts/create_stage35_inventory_templates.py`, populate each owner-specific
-inventory with staged absolute paths, sample-specific target/callable intervals,
-and file SHA-256 values, and run `scripts/build_1kgp_manifests.py --config
-config/federation.stage35.yaml`. The builder enforces the configured 25/5/5
-counts, disjoint roots, file existence, and hashes. It writes path-bearing
-manifests only into the designated central, site, and server roots.
+audit. Follow
+[`manifests/stage35_population_enriched/README.md`](manifests/stage35_population_enriched/README.md)
+on Cannon: keep the fixed roster, then use either verified per-sample
+capture/callable metadata or the documented centralized-profile defaults for
+this software pilot. The default mode reuses the centralized Agilent capture
+BED and 1KGP exome BED for all 35 samples and marks them unverified; it does
+not establish actual per-sample capture, WGS callability, or WES/WGS identity.
+The full 70-person protocol still requires those audits. Then run the
+federated Nextflow pipeline with `--action stage35_inputs`, which reuses the
+centralized WES files as input references without modifying or running the
+centralized workflow. It writes to five site roots and one server-test root; it
+does not create a central-baseline copy or train/evaluate. The manifest builder checks
+the configured 25/5/5 counts, disjoint roots, file existence, and hashes. It
+writes 10 site manifests and one server test manifest. The stage-35 E2E
+evaluates the stock WES seed and final federated checkpoint; the centralized
+fine-tuned comparator is not part of this run. The evaluation action must pass
+`--required_models 'stock federated_final'`, matching the stage-35 evaluation
+runtime's `models_to_evaluate`. The staging utility does not
+verify biological WES/WGS identity or provision ACLs; those remain explicit
+data and Cannon deployment gates.
 
 The checkpoint gate has been promoted on Cannon after restore, round-trip, and
 inference checks. The full evidence JSON was written to temporary storage and
@@ -175,8 +187,10 @@ The following work remains before the full pilot:
 1. Stage the frozen 70-person roster and audited family graph. Run the exact
    assignment builder, then stop if it reports any infeasible family-safe
    role counts.
-2. Stage separate central, client, and test inventories under their assigned
-   roots. Validate sample-specific target/callable intervals, hashes,
+2. For stage-35, stage the centralized `wes_cohort` target/label intervals to
+   the five site roots and server-test root, with no central-baseline root, and
+   retain the unverified-assumption flag in the audit; for the full cohort,
+   stage verified sample-specific target/callable intervals. Validate hashes,
    provenance, exact sample-set equality, and zero test leakage. Validate
    client access denial against every foreign root under each Cannon identity.
 3. Stage and hash the official WES checkpoint, every shard, WES

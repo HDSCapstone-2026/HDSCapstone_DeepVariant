@@ -81,10 +81,14 @@ sample assignments. They contain no verified family metadata or usable file
 paths. The stage35 config explicitly waives family screening and records the
 roster as `NOT_AUDITED`; this is not a family-safety finding. On Cannon, retain
 the fixed roles using `scripts/audit_stage35_assignments.py --skip-family-audit`;
-generate blank owner-specific inventories with
+generate blank site and server-test inventories with
 `scripts/create_stage35_inventory_templates.py`; populate them from the staged
-central, site, and server roots; then build manifests with the same builder and
+site and server roots; then build manifests with the same builder and
 `--config workflows/deepvariant_federated/config/federation.stage35.yaml`.
+This federated-only E2E needs 10 client manifests and one server-test manifest.
+For a separate centralized comparator, add a `CENTRAL_BASELINE` root, generate
+the optional central template with `--include-central-baseline`, and pass its
+completed inventory as `--central-inventory`.
 
 `build_1kgp_manifests.py` validates cohort counts from the selected config and
 checks each staged file's SHA-256 against the inventory before writing final

@@ -4,6 +4,8 @@ input_allowlist_root: /server/inputs/stage35
 artifact_allowlist_root: /server/experiment/wes_deepvariant_fedprox_stage35_v1/artifacts
 runtime_allowlist_root: /server/runtime
 output_root: /server/experiment/wes_deepvariant_fedprox_stage35_v1/artifacts/evaluation
+# This E2E evaluates the stock WES seed and final federated checkpoint only.
+models_to_evaluate: [stock, federated_final]
 # Must match server_config.stage35.example.json and the Flower config hash.
 federation_config: /server/inputs/stage35/federation.stage35.yaml
 benchmark_manifest: /server/inputs/stage35/manifests/server_eval_test.csv
@@ -15,7 +17,6 @@ sdf: /server/inputs/stage35/reference/GRCh38_full.sdf
 example_info: /server/inputs/stage35/checkpoints/wes_pretrained/model.example_info.json
 checkpoint_schema: /server/inputs/stage35/checkpoints/wes_pretrained/federated_schema.json
 stock_bundle: /server/inputs/stage35/checkpoints/wes_pretrained/stock.bundle
-centralized_finetuned_bundle: /server/experiment/wes_deepvariant_fedprox_stage35_v1/artifacts/checkpoint_bundles/centralized_finetuned.bundle
 base_checkpoint_index: /server/inputs/stage35/checkpoints/wes_pretrained/deepvariant.wes.ckpt.index
 base_checkpoint_data: /server/inputs/stage35/checkpoints/wes_pretrained/deepvariant.wes.ckpt.data-00000-of-00001
 silo_assignments: /server/inputs/stage35/audits/cohort_assignments.tsv

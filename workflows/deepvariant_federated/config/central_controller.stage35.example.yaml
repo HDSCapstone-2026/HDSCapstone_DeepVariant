@@ -1,4 +1,5 @@
-# Target configuration for the separate stage-35 25/5/5 protocol; the current cohort
+# Optional centralized-comparator configuration for stage-35, not used by the
+# federated-only E2E. The current cohort
 # builder and training workflow still have documented gaps. Replace paths
 # privately and do not run until their gates pass.
 # This read-only input snapshot contains pooled train/validation only; do not

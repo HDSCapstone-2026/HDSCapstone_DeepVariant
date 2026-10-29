@@ -31,7 +31,9 @@ runtime:
 data:
   manifest_version: 1kgp_wes_matched_wgs_stage35_v1
   reference_build: GRCh38
-  capture_kit: sample_specific_1kgp_exome_library_metadata
+  # Stage-35 software E2E reuses the shared centralized wes_cohort Agilent BED.
+  # This is an explicit unverified assumption, not sample-specific kit evidence.
+  capture_kit: centralized_wes_profile_agilent_default_unverified
 cohort:
   source: 1kgp_wes_matched_wgs
   roster_size: 35

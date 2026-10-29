@@ -283,6 +283,7 @@ process ServerHappyEvaluation {
     path reference
     path reference_fai
     path sdf
+    val required_models
     val split
     val output_root
     val artifact_allowlist_root
@@ -296,11 +297,13 @@ process ServerHappyEvaluation {
     output:
     path "evaluation_${split}"
     script:
+    def requiredModelArgs = required_models.collect { it.toString() }.join(' ')
     """
     test -s ${config_marker}
     python3 ${projectDir}/scripts/run_server_evaluation.py \
       --benchmark-manifest ${benchmark_manifest} \
       --config ${federation_config} \
+      --required-models ${requiredModelArgs} \
       --model-vcfs ${model_vcfs} \
       --split ${split} \
       --reference ${reference} \
@@ -322,12 +325,101 @@ process ServerHappyEvaluation {
     """
 }
 
+process Stage35WesInputs {
+    tag 'stage35-wes-input-staging'
+    publishDir { params.stage35_output_dir }, mode: 'copy'
+    cpus { params.stage35_workers ?: 2 }
+    memory '32 GB'
+    time '48h'
+    errorStrategy 'terminate'
+
+    input:
+    path config_marker
+    path stager
+    path assignments
+    path capture_metadata
+    path storage_roots
+    path federation_config
+    path cram_map
+    path reference
+    path reference_fai
+    path parabricks_reference
+    path parabricks_reference_fai
+    path samtools_image
+    path bcftools_image
+    val label_pattern
+    val scratch_dir
+    val workers
+    val window_size
+    val singularity_bin
+    val python_bin
+    val container_bind
+
+    output:
+    path 'stage35_inventories'
+
+    script:
+    """
+    test -s ${config_marker}
+    ${python_bin} ${stager} \\
+      --assignments "${assignments}" \\
+      --capture-metadata "${capture_metadata}" \\
+      --storage-input-roots "${storage_roots}" \\
+      --cram-map "${cram_map}" \\
+      --label-pattern "${label_pattern}" \\
+      --reference "${reference}" \\
+      --reference-fai "${reference_fai}" \\
+      --parabricks-reference "${parabricks_reference}" \\
+      --parabricks-reference-fai "${parabricks_reference_fai}" \\
+      --config "${federation_config}" \\
+      --samtools-image "${samtools_image}" \\
+      --bcftools-image "${bcftools_image}" \\
+      --singularity "${singularity_bin}" \\
+      --container-bind "${container_bind}" \\
+      --scratch-dir "${scratch_dir}" \\
+      --output-dir stage35_inventories \\
+      --workers ${workers} \\
+      --window-size ${window_size}
+    """
+}
+
 workflow {
-    if (!params.federation_config) error 'params.federation_config is required'
-    config_ch = Channel.fromPath(params.federation_config, checkIfExists: true)
+    def selectedFederationConfig = (params.action == 'stage35_inputs') ? params.stage35_federation_config : params.federation_config
+    if (!selectedFederationConfig) error 'params.federation_config is required (stage35_inputs uses --stage35_federation_config)'
+    config_ch = Channel.fromPath(selectedFederationConfig, checkIfExists: true)
     validated = ValidateFederatedConfig(config_ch)
 
-    if (params.action == 'central_baseline_train') {
+    if (params.action == 'stage35_inputs') {
+        required = ['stage35_assignments', 'stage35_capture_metadata', 'stage35_storage_roots',
+                    'stage35_federation_config', 'stage35_scratch_dir', 'stage35_output_dir',
+                    'stage35_cram_map', 'stage35_label_pattern', 'stage35_reference',
+                    'stage35_reference_fai', 'stage35_parabricks_reference',
+                    'stage35_parabricks_reference_fai', 'stage35_samtools_image', 'stage35_bcftools_image']
+        missing = required.findAll { name -> !params.containsKey(name) || params[name] == null }
+        if (missing) error "missing stage-35 WES staging parameters: ${missing.join(', ')}"
+        Stage35WesInputs(
+            validated,
+            Channel.fromPath("${projectDir}/scripts/stage_stage35_wes_inputs.py", checkIfExists: true),
+            Channel.fromPath(params.stage35_assignments, checkIfExists: true),
+            Channel.fromPath(params.stage35_capture_metadata, checkIfExists: true),
+            Channel.fromPath(params.stage35_storage_roots, checkIfExists: true),
+            Channel.fromPath(params.stage35_federation_config, checkIfExists: true),
+            Channel.fromPath(params.stage35_cram_map, checkIfExists: true),
+            Channel.fromPath(params.stage35_reference, checkIfExists: true),
+            Channel.fromPath(params.stage35_reference_fai, checkIfExists: true),
+            Channel.fromPath(params.stage35_parabricks_reference, checkIfExists: true),
+            Channel.fromPath(params.stage35_parabricks_reference_fai, checkIfExists: true),
+            Channel.fromPath(params.stage35_samtools_image, checkIfExists: true),
+            Channel.fromPath(params.stage35_bcftools_image, checkIfExists: true),
+            Channel.value(params.stage35_label_pattern),
+            Channel.value(params.stage35_scratch_dir),
+            Channel.value(params.stage35_workers ?: 2),
+            Channel.value(params.stage35_window_size ?: 5000000),
+            Channel.value(params.stage35_singularity ?: 'singularity'),
+            Channel.value(params.stage35_python ?: 'python3'),
+            Channel.value(params.stage35_container_bind ?: '/n:/n'),
+        )
+    } else if (params.action == 'central_baseline_train') {
         centralManifestPurpose = 'central_baseline'
         centralModelRole = 'centralized_30_train_baseline'
         required = ['central_attempt_root', 'central_output_root', 'train_manifest', 'validation_manifest',
@@ -432,9 +524,16 @@ workflow {
         required = ['server_eval_manifest', 'model_vcfs', 'reference', 'reference_fai', 'reference_build', 'sdf',
                     'output_root', 'server_artifact_allowlist_root', 'benchmark_input_allowlist_root',
                     'hap_executable', 'hap_version', 'config_hash', 'silo_assignments',
-                    'relatedness_audit', 'silo_diagnostics']
+                    'relatedness_audit', 'silo_diagnostics', 'required_models']
         missing = required.findAll { name -> !params.containsKey(name) || params[name] == null }
         if (missing) error "missing server evaluation parameters: ${missing.join(', ')}"
+        def requiredModels = params.required_models instanceof Collection
+            ? params.required_models.collect { it.toString() }
+            : params.required_models.toString().split(/[ ,]+/).findAll { it }
+        if (!requiredModels || requiredModels.size() != requiredModels.toSet().size()
+                || !requiredModels.contains('federated_final')
+                || requiredModels.any { !(it in ['stock', 'centralized_finetuned', 'federated_final']) })
+            error 'required_models must contain unique supported model IDs and include federated_final'
         ServerHappyEvaluation(
             validated,
             Channel.fromPath(params.federation_config, checkIfExists: true),
@@ -443,6 +542,7 @@ workflow {
             Channel.fromPath(params.reference, checkIfExists: true),
             Channel.fromPath(params.reference_fai, checkIfExists: true),
             Channel.fromPath(params.sdf, checkIfExists: true),
+            Channel.value(requiredModels),
             Channel.value(params.split ?: 'server_eval_test'),
             Channel.value(params.output_root),
             Channel.value(params.server_artifact_allowlist_root),
@@ -455,6 +555,6 @@ workflow {
             Channel.fromPath(params.silo_diagnostics, checkIfExists: true)
         )
     } else if (params.action != 'preflight') {
-        error "action must be preflight, central_baseline_train, train, or evaluate"
+        error "action must be preflight, stage35_inputs, central_baseline_train, train, or evaluate"
     }
 }

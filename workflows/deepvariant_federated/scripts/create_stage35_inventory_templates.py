@@ -45,6 +45,8 @@ def main() -> int:
     ap.add_argument("--config", type=Path, required=True)
     ap.add_argument("--output-dir", type=Path, required=True,
                     help="new directory for blank inventory templates; it must not already exist")
+    ap.add_argument("--include-central-baseline", action="store_true",
+                    help="also emit a pooled central inventory template for a separate comparator run")
     args = ap.parse_args()
 
     config = load_federated_config(args.config.expanduser().resolve(strict=True))
@@ -67,7 +69,8 @@ def main() -> int:
     output.mkdir(parents=True, exist_ok=False)
     (output / "site_inventory_dir").mkdir()
     development = [row for row in assignments if row["cohort_role"] in {"train", "validation"}]
-    write_template(output / "central_inventory.template.tsv", development)
+    if args.include_central_baseline:
+        write_template(output / "central_inventory.template.tsv", development)
     write_template(output / "test_inventory.template.tsv",
                    [row for row in assignments if row["cohort_role"] == "server_eval_test"])
     for site in SITES:
@@ -77,12 +80,13 @@ def main() -> int:
             raise SystemExit(f"{site} assignments do not contain exactly 5 train + 1 validation samples")
         write_template(output / "site_inventory_dir" / f"{site}.template.tsv", rows)
     (output / "README.txt").write_text(
-        "These are blank staging inventories, not runnable manifests. For each sample, expand to one row per validated target/callable interval; fill source ID, capture kit, absolute paths under the corresponding allocation root, and SHA-256 for every file path. Keep central, each site, and server-evaluation paths in their distinct roots. Rename AFR.template.tsv etc. to AFR.tsv after completing them before invoking build_1kgp_manifests.py. Do not put the locked-test inventory in a client root.\n"
+        "These are blank staging inventories, not runnable manifests. For each sample, expand to one row per validated target/callable interval; fill source ID, capture kit, absolute paths under the corresponding allocation root, and SHA-256 for every file path. The federated-only E2E uses each site inventory plus the server-evaluation inventory; no central-baseline copy is required. If --include-central-baseline was selected for a separate comparator, keep that pooled inventory under its own root. Rename AFR.template.tsv etc. to AFR.tsv after completing them before invoking build_1kgp_manifests.py. Do not put the locked-test inventory in a client root.\n"
         + ("WARNING: family/relatedness screening was explicitly waived for this stage35 pilot. The resulting allocation is not certified family-safe.\n"
            if expected_family_status == "NOT_AUDITED" else ""),
         encoding="utf-8",
     )
-    print(f"wrote stage35 central/site/server inventory templates under {output}")
+    print(f"wrote stage35 site/server inventory templates under {output}"
+          + (" (including optional central baseline)" if args.include_central_baseline else ""))
     return 0
 
 

@@ -64,6 +64,9 @@ def main() -> int:
     ap.add_argument("--benchmark-manifest", required=True, type=Path)
     ap.add_argument("--config", required=True, type=Path,
                     help="selected federation YAML; determines the locked-test cohort size")
+    ap.add_argument("--required-models", nargs="+", required=True,
+                    choices=("stock", "centralized_finetuned", "federated_final"),
+                    help="exact model IDs that must be evaluated for every locked-test sample/region")
     ap.add_argument("--model-vcfs", required=True, type=Path)
     ap.add_argument("--split", choices=("server_eval_test",), required=True)
     ap.add_argument("--reference", required=True, type=Path)
@@ -97,6 +100,9 @@ def main() -> int:
     federation_config = load_federated_config(federation_config_path)
     if canonical_config_hash(federation_config) != args.config_hash:
         raise SystemExit("evaluation config hash does not match the selected federation config")
+    required_test_models = set(args.required_models)
+    if len(args.required_models) != len(required_test_models) or "federated_final" not in required_test_models:
+        raise SystemExit("--required-models must be unique and include federated_final")
     if not path_is_within(out_root, artifact_root):
         raise SystemExit("evaluation output escapes the server artifact allowlist")
     benchmark_manifest_path = args.benchmark_manifest.resolve(strict=False)
@@ -150,7 +156,7 @@ def main() -> int:
         except ValueError:
             raise SystemExit(f"model VCF row {row_number} has an invalid round_id") from None
     if args.split == "server_eval_test":
-        permitted = {"stock", "centralized_finetuned", "federated_final"}
+        permitted = required_test_models
         invalid = {row["model_id"] for row in models if row["model_id"] not in permitted}
         if invalid:
             raise SystemExit(f"locked test evaluation rejects undeclared model IDs: {sorted(invalid)}")
@@ -165,10 +171,9 @@ def main() -> int:
         for sample_id, region_id in benchmark_keys:
             model_ids = {row["model_id"] for row in models
                          if row["sample_id"] == sample_id and row["region_id"] == region_id}
-            required_models = {"stock", "centralized_finetuned", "federated_final"}
-            if not required_models.issubset(model_ids):
+            if model_ids != required_test_models:
                 raise SystemExit(
-                    f"locked comparison requires stock, centralized_finetuned, and federated_final "
+                    f"locked evaluation requires exactly {sorted(required_test_models)} "
                     f"for {sample_id}/{region_id}"
                 )
     settings_by_sample_region = {}

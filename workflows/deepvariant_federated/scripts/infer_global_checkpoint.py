@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Generate server-owned model VCFs from a committed global checkpoint and run hap.py.
 
-All runtime paths and the required centralized WES model bundle are supplied by a private
-server YAML file. The locked benchmark manifest is validated before any call;
-client manifests never enter this controller.
+Runtime paths and optional comparator bundles are supplied by a private
+server YAML file. That file declares which models are evaluated; client
+manifests never enter this controller.
 """
 
 from __future__ import annotations
@@ -88,13 +88,15 @@ def main() -> int:
     required = {
         "input_allowlist_root", "artifact_allowlist_root", "runtime_allowlist_root", "output_root",
         "federation_config", "benchmark_manifest", "reference", "parabricks_reference", "reference_fai", "sdf", "example_info", "checkpoint_schema",
-        "stock_bundle", "centralized_finetuned_bundle", "base_checkpoint_index", "base_checkpoint_data",
+        "base_checkpoint_index", "base_checkpoint_data",
         "silo_assignments", "relatedness_audit", "silo_diagnostics", "samtools",
         "bcftools", "singularity", "training_image", "parabricks_image", "tensorrt_image",
         "onnx_python", "happy_python", "hap_executable", "trtexec", "caller_settings", "reference_build",
+        "models_to_evaluate",
     }
-    if not isinstance(cfg, dict) or set(cfg) != required:
-        raise SystemExit(f"evaluation runtime config keys must be exactly {sorted(required)}")
+    bundle_keys = {"stock_bundle", "centralized_finetuned_bundle"}
+    if not isinstance(cfg, dict) or not required.issubset(cfg) or set(cfg) - (required | bundle_keys):
+        raise SystemExit(f"evaluation runtime config must contain {sorted(required)} and only optional bundle keys {sorted(bundle_keys)}")
     input_root = Path(cfg["input_allowlist_root"]).expanduser().resolve(strict=True)
     artifact_root = Path(cfg["artifact_allowlist_root"]).expanduser().resolve(strict=False)
     runtime_root = Path(cfg["runtime_allowlist_root"]).expanduser().resolve(strict=True)
@@ -109,7 +111,7 @@ def main() -> int:
         raise SystemExit("checkpoint schema escapes server input allowlist")
     for name in ("federation_config", "benchmark_manifest", "reference", "parabricks_reference", "reference_fai", "sdf", "example_info",
                  "base_checkpoint_index", "base_checkpoint_data",
-                 "stock_bundle", "silo_assignments", "relatedness_audit", "silo_diagnostics"):
+                 "silo_assignments", "relatedness_audit", "silo_diagnostics"):
         path = Path(cfg[name]).expanduser().resolve(strict=True)
         if not path_is_within(path, input_root):
             raise SystemExit(f"server evaluation input {name} escapes its allowlist")
@@ -117,9 +119,32 @@ def main() -> int:
     federation_config = load_federated_config(cfg["federation_config"])
     if canonical_config_hash(federation_config) != args.config_hash:
         raise SystemExit("evaluation config hash does not match the selected federation config")
-    centralized_bundle = Path(cfg["centralized_finetuned_bundle"]).expanduser().resolve(strict=True)
-    if not path_is_within(centralized_bundle, artifact_root):
-        raise SystemExit("centralized fine-tuned bundle escapes server artifact allowlist")
+    required_models = cfg["models_to_evaluate"]
+    allowed_models = {"stock", "centralized_finetuned", "federated_final"}
+    if (not isinstance(required_models, list) or not required_models
+            or any(not isinstance(model, str) for model in required_models)):
+        raise SystemExit("models_to_evaluate must uniquely list allowed models and include federated_final")
+    if (len(required_models) != len(set(required_models)) or set(required_models) - allowed_models
+            or "federated_final" not in required_models):
+        raise SystemExit("models_to_evaluate must uniquely list allowed models and include federated_final")
+    configured_bundle_keys = set(cfg) & bundle_keys
+    expected_bundle_keys = ({"stock_bundle"} if "stock" in required_models else set())
+    if "centralized_finetuned" in required_models:
+        expected_bundle_keys.add("centralized_finetuned_bundle")
+    if configured_bundle_keys != expected_bundle_keys:
+        raise SystemExit(
+            "evaluation runtime bundle paths must exactly match models_to_evaluate: "
+            f"expected {sorted(expected_bundle_keys)}, got {sorted(configured_bundle_keys)}"
+        )
+    comparator_bundles = {}
+    for model_id, config_key in (("stock", "stock_bundle"),
+                                 ("centralized_finetuned", "centralized_finetuned_bundle")):
+        if model_id not in required_models:
+            continue
+        bundle = Path(cfg[config_key]).expanduser().resolve(strict=True)
+        if not path_is_within(bundle, artifact_root if model_id == "centralized_finetuned" else input_root):
+            raise SystemExit(f"{model_id} bundle escapes its approved allowlist")
+        comparator_bundles[model_id] = bundle
     runtime_files = ("samtools", "bcftools", "singularity", "training_image", "parabricks_image",
                      "tensorrt_image", "onnx_python", "happy_python", "hap_executable", "trtexec")
     for name in runtime_files:
@@ -161,15 +186,14 @@ def main() -> int:
     run_root.mkdir(parents=True)
     model_bundle_root = artifact_root / "model_bundles"
     model_bundle_root.mkdir(parents=True, exist_ok=True)
-    stock_bundle, stock_manifest = alias_bundle(Path(cfg["stock_bundle"]), model_bundle_root / "stock.bundle", model_id="stock")
     fed_bundle, fed_manifest = alias_bundle(checkpoint, model_bundle_root / "federated_final.bundle", model_id="federated_final")
     schema_hash = fed_manifest["schema_hash"]
-    model_bundles = [("stock", stock_bundle, stock_manifest, None),
-                     ("federated_final", fed_bundle, fed_manifest, None)]
-    central_bundle, central_manifest = alias_bundle(
-        centralized_bundle, model_bundle_root / "centralized_finetuned.bundle", model_id="centralized_finetuned"
-    )
-    model_bundles.insert(1, ("centralized_finetuned", central_bundle, central_manifest, None))
+    bundle_manifests = {"federated_final": (fed_bundle, fed_manifest)}
+    for model_id, source_bundle in comparator_bundles.items():
+        bundle_manifests[model_id] = alias_bundle(
+            source_bundle, model_bundle_root / f"{model_id}.bundle", model_id=model_id
+        )
+    model_bundles = [(model_id, *bundle_manifests[model_id], None) for model_id in required_models]
     for model_id, bundle_path, model_manifest, _ in model_bundles:
         payload_name = model_manifest.get("payload_file")
         if not isinstance(payload_name, str) or not payload_name:
@@ -302,7 +326,7 @@ def main() -> int:
                    "--hap-version", "0.3.14", "--config-hash", args.config_hash,
                    "--silo-assignments", cfg["silo_assignments"], "--relatedness-audit", cfg["relatedness_audit"],
                    "--silo-diagnostics", cfg["silo_diagnostics"], "--python-executable", cfg["happy_python"]]
-    hap_command.extend(["--config", cfg["federation_config"]])
+    hap_command.extend(["--config", cfg["federation_config"], "--required-models", *required_models])
     eval_log = run_root / "hap.py_controller.log"
     run(hap_command, log=eval_log)
     model_ids = [entry[0] for entry in model_bundles]
@@ -323,6 +347,7 @@ def main() -> int:
                     writer.writeheader()
                 writer.writerows(reader)
     print(json.dumps({"status": "completed", "split": args.split, "model_id": args.model_id,
+                      "models_evaluated": model_ids,
                       "round_id": args.round_id, "metrics_path": str(metrics_path),
                       "model_vcfs": str(model_vcfs), "output_root": str(happy_output)}, sort_keys=True))
     return 0

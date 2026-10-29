@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build pooled, site-local, and locked-test manifests from separate inventories.
+"""Build optional pooled, site-local, and locked-test manifests from separate inventories.
 
 Each inventory contains paths staged under exactly one allocation root. The
 builder refuses shared path-bearing inventories and checks sample/region set
@@ -12,6 +12,7 @@ import argparse
 import csv
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -92,21 +93,29 @@ def inventory_rows(path: Path, root: Path, label: str) -> list[dict[str, str]]:
     return rows
 
 
-def write_manifest(path: Path, rows: list[dict[str, str]]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+def write_manifest(path: Path, rows: list[dict[str, str]], root: Path) -> None:
+    allowed_root = root.expanduser().resolve(strict=True)
+    if not path.parent.resolve(strict=False).is_relative_to(allowed_root):
+        raise ValueError(f"manifest output escapes its owner root: {path} outside {allowed_root}")
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o750)
+    os.chmod(path.parent, 0o2750)
     with path.open("x", newline="", encoding="utf-8") as stream:
         writer = csv.DictWriter(stream, fieldnames=OUTPUT_FIELDS, extrasaction="ignore")
         writer.writeheader()
         writer.writerows(sorted(rows, key=lambda row: (row["sample_id"], row["region"])))
+    # Staged roots must use a dedicated owning group for the intended reader
+    # (central baseline, one site, or server evaluation); never expose manifests
+    # to all users of a shared filesystem.
+    os.chmod(path, 0o440)
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--assignments", required=True, type=Path)
     ap.add_argument("--storage-input-roots", required=True, type=Path,
-                    help="JSON map with CENTRAL_BASELINE, SERVER_EVAL, and one root per site")
-    ap.add_argument("--central-inventory", required=True, type=Path,
-                    help="sample-region rows whose paths are staged under CENTRAL_BASELINE")
+                    help="JSON map with SERVER_EVAL and one root per site; CENTRAL_BASELINE is optional")
+    ap.add_argument("--central-inventory", type=Path,
+                    help="optional pooled sample-region inventory staged under CENTRAL_BASELINE")
     ap.add_argument("--site-inventory-dir", required=True, type=Path,
                     help="contains one path-bearing TSV per site: AFR.tsv, AMR.tsv, EAS.tsv, EUR.tsv, SAS.tsv")
     ap.add_argument("--test-inventory", required=True, type=Path,
@@ -140,9 +149,14 @@ def main() -> int:
 
     roots_file = args.storage_input_roots.expanduser().resolve(strict=True)
     roots = json.loads(roots_file.read_text(encoding="utf-8"))
-    expected_owners = set(SITES) | {"CENTRAL_BASELINE", "SERVER_EVAL"}
-    if not isinstance(roots, dict) or set(roots) != expected_owners:
-        raise ValueError("storage root map must list CENTRAL_BASELINE, SERVER_EVAL, and all five sites")
+    expected_owners = set(SITES) | {"SERVER_EVAL"}
+    allowed_owners = expected_owners | {"CENTRAL_BASELINE"}
+    if (not isinstance(roots, dict) or not expected_owners.issubset(roots)
+            or set(roots) - allowed_owners):
+        raise ValueError("storage root map must list SERVER_EVAL and all five sites; CENTRAL_BASELINE is optional")
+    has_central = "CENTRAL_BASELINE" in roots
+    if has_central != (args.central_inventory is not None):
+        raise ValueError("provide both CENTRAL_BASELINE root and --central-inventory, or omit both")
     resolved_roots = {owner: Path(raw).expanduser().resolve(strict=True) for owner, raw in roots.items()}
     for owner, root in resolved_roots.items():
         if not root.is_dir():
@@ -151,8 +165,9 @@ def main() -> int:
             if owner != other and (within(root, other_root) or within(other_root, root)):
                 raise ValueError(f"storage roots overlap or nest: {owner} and {other}")
 
-    central_rows = inventory_rows(args.central_inventory.expanduser().resolve(strict=True),
-                                  resolved_roots["CENTRAL_BASELINE"], "central")
+    central_rows = (inventory_rows(args.central_inventory.expanduser().resolve(strict=True),
+                                   resolved_roots["CENTRAL_BASELINE"], "central")
+                    if has_central else [])
     test_rows = inventory_rows(args.test_inventory.expanduser().resolve(strict=True),
                                resolved_roots["SERVER_EVAL"], "server-evaluation")
     site_rows: dict[str, list[dict[str, str]]] = {}
@@ -164,7 +179,7 @@ def main() -> int:
                                     if row["cohort_role"] in {"train", "validation"}}
     expected_test_samples = {sample for sample, row in by_sample.items()
                              if row["cohort_role"] == "server_eval_test"}
-    if {row["sample_id"] for row in central_rows} != expected_development_samples:
+    if has_central and {row["sample_id"] for row in central_rows} != expected_development_samples:
         expected_development_count = role_counts["train"] + role_counts["validation"]
         raise ValueError(f"central inventory must contain exactly the pooled {expected_development_count} train/validation samples")
     for site in SITES:
@@ -204,13 +219,14 @@ def main() -> int:
             destination.append(row)
         return keys
 
-    central_train, central_validation = [], []
-    for role, destination in (("train", central_train), ("validation", central_validation)):
-        central_keys |= materialize([row for row in central_rows
-                                     if by_sample.get(row["sample_id"], {}).get("cohort_role") == role],
-                                    "CENTRAL_BASELINE", role, destination, central_view=True)
-    outputs["centralized_train.csv"] = central_train
-    outputs["centralized_validation.csv"] = central_validation
+    if has_central:
+        central_train, central_validation = [], []
+        for role, destination in (("train", central_train), ("validation", central_validation)):
+            central_keys |= materialize([row for row in central_rows
+                                         if by_sample.get(row["sample_id"], {}).get("cohort_role") == role],
+                                        "CENTRAL_BASELINE", role, destination, central_view=True)
+        outputs["centralized_train.csv"] = central_train
+        outputs["centralized_validation.csv"] = central_validation
 
     for site in SITES:
         for role in ("train", "validation"):
@@ -226,13 +242,12 @@ def main() -> int:
     outputs["server_eval_test.csv"] = test_manifest_rows
 
     expected_development_keys = {
-        (sample, region, role)
-        for rows, role in ((central_rows, None),)
-        for sample, region in [(row["sample_id"], row["region"]) for row in rows]
-        if by_sample[sample]["cohort_role"] in {"train", "validation"}
-        for role in [by_sample[sample]["cohort_role"]]
+        (row["sample_id"], row["region"], by_sample[row["sample_id"]]["cohort_role"])
+        for rows in site_rows.values()
+        for row in rows
+        if by_sample[row["sample_id"]]["cohort_role"] in {"train", "validation"}
     }
-    if central_keys != expected_development_keys:
+    if has_central and central_keys != expected_development_keys:
         raise ValueError("central manifests do not cover exactly the pooled train/validation inventory")
     if site_keys != expected_development_keys:
         raise ValueError("site manifests do not match the central sample-region-role set exactly")
@@ -242,17 +257,20 @@ def main() -> int:
         raise ValueError("locked-test sample appears in a client inventory")
 
     # Keep output manifests inside their own allowlist roots.
-    central_manifest_dir = resolved_roots["CENTRAL_BASELINE"] / "manifests"
-    for filename in ("centralized_train.csv", "centralized_validation.csv"):
-        write_manifest(central_manifest_dir / filename, outputs[filename])
+    if has_central:
+        central_manifest_dir = resolved_roots["CENTRAL_BASELINE"] / "manifests"
+        for filename in ("centralized_train.csv", "centralized_validation.csv"):
+            write_manifest(central_manifest_dir / filename, outputs[filename], resolved_roots["CENTRAL_BASELINE"])
     for site in SITES:
         site_manifest_dir = resolved_roots[site] / "manifests"
         for role in ("train", "validation"):
             filename = f"{site}_{role}.csv"
-            write_manifest(site_manifest_dir / filename, outputs[filename])
-    write_manifest(resolved_roots["SERVER_EVAL"] / "manifests" / "server_eval_test.csv", outputs["server_eval_test.csv"])
+            write_manifest(site_manifest_dir / filename, outputs[filename], resolved_roots[site])
+    write_manifest(resolved_roots["SERVER_EVAL"] / "manifests" / "server_eval_test.csv",
+                   outputs["server_eval_test.csv"], resolved_roots["SERVER_EVAL"])
 
-    print("wrote separate central, five site-local, and server-evaluation manifests")
+    count = 13 if has_central else 11
+    print(f"wrote {count} manifests: {'central, ' if has_central else ''}five site-local, and server-evaluation")
     if expected_family_status == "NOT_AUDITED":
         print("WARNING: family/relatedness screening was waived; this cohort is not certified family-safe")
     return 0
