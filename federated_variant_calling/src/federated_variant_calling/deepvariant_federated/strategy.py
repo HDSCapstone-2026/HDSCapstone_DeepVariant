@@ -21,6 +21,7 @@ def build_fedprox_strategy(
     checkpoint_committer,
     checkpoint_evaluator=None,
     allow_untrusted_site_claims: bool = False,
+    untrusted_identity_source: str = "single_host_smoke",
 ):
     """Build a guarded Flower FedAvg server strategy for FedProx clients.
 
@@ -80,6 +81,8 @@ def build_fedprox_strategy(
         raise ContractError("proxy_site_allowlist must bind exactly one Flower proxy identity to each configured site")
     if allow_untrusted_site_claims and proxy_site_allowlist:
         raise ContractError("dynamic single-host identity mode requires an empty proxy_site_allowlist")
+    if untrusted_identity_source not in {"cannon_smoke", "brev_e2e", "single_host_smoke"}:
+        raise ContractError("unsupported untrusted single-host identity source")
     min_clients = int(federation.get("min_clients", federation.get("minimum_participants", len(sites))))
     if min_clients < 1 or min_clients > len(sites):
         raise ContractError("invalid FedProx quorum")
@@ -156,13 +159,13 @@ def build_fedprox_strategy(
                 site_id = proxy_site_allowlist.get(proxy_id)
                 if site_id is None and allow_untrusted_site_claims:
                     # Flower assigns legacy proxy IDs at connection time. In
-                    # the explicit single-host Brev software run only, bind
-                    # the first client claim to its connection ID and retain
-                    # that mapping for later rounds. This is not a production
-                    # or privacy-preserving identity check.
+                    # an explicitly opted-in single-host software smoke only,
+                    # bind the first client claim to its connection ID and
+                    # retain that mapping for later rounds. This is not a
+                    # production or privacy-preserving identity check.
                     claimed_site = metrics.get("site_id")
                     if claimed_site not in sites or claimed_site in proxy_site_allowlist.values():
-                        raise ContractError("invalid or duplicate site claim in Brev single-host mode")
+                        raise ContractError("invalid or duplicate site claim in unisolated single-host smoke mode")
                     site_id = str(claimed_site)
                     proxy_site_allowlist[proxy_id] = site_id
                 if site_id is None:
@@ -232,8 +235,10 @@ def build_fedprox_strategy(
                 accepted_sites.append(site_id)
                 counts[site_id] = count
                 client_metrics.append({"site_id": site_id, "eligible_examples": count,
-                                       "site_identity_source": ("client_claim_unverified_brev_single_host"
-                                                                if allow_untrusted_site_claims else "proxy_allowlist"),
+                                       "site_identity_source": (
+                                           f"client_claim_unverified_{untrusted_identity_source}"
+                                           if allow_untrusted_site_claims else "proxy_allowlist"
+                                       ),
                                        "local_epochs": local_epochs, "local_steps": int(metrics["local_steps"]),
                                        "local_epochs_completed": completed_epochs,
                                        "optimizer": optimizer, "momentum": reported_momentum,
@@ -300,6 +305,7 @@ def start_fedprox_server(
     checkpoint_evaluator=None,
     certificates: tuple[bytes, bytes, bytes] | None = None,
     allow_untrusted_site_claims: bool = False,
+    untrusted_identity_source: str = "single_host_smoke",
 ):
     """Start Flower's legacy Server with the validated round timeout profile."""
     from .config import flower_round_timeout_seconds, validate_federated_config
@@ -315,6 +321,7 @@ def start_fedprox_server(
         checkpoint_committer=checkpoint_committer,
         checkpoint_evaluator=checkpoint_evaluator,
         allow_untrusted_site_claims=allow_untrusted_site_claims,
+        untrusted_identity_source=untrusted_identity_source,
     )
     try:
         from flwr.server import ServerConfig, start_server

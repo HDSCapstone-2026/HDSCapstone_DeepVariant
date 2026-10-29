@@ -355,6 +355,24 @@ def run_deepvariant_fedprox_client(
             "explicit Brev single-host stage-35 E2E; all five site roots are "
             "visible to one account, so this does not establish silo isolation"
         )
+    cannon_errors = storage_access_check.get("errors", [])
+    waived_cannon_access = (
+        storage_access_check["status"] == "failed"
+        and local_cfg.get("allow_unisolated_cannon_smoke") is True
+        and fed_config.get("execution", {}).get("profile") == "testing"
+        and os.environ.get("DVFED_CANNON_UNISOLATED_SMOKE") == "1"
+        and bool(cannon_errors)
+        and all("can traverse another allocation's input root (" in error for error in cannon_errors)
+    )
+    if waived_cannon_access:
+        # A Cannon single-account smoke may exercise the training code, but its
+        # logical clients can read one another's roots. Record that limitation
+        # explicitly and waive only those expected traversal errors.
+        storage_access_check["status"] = "waived_single_host_unisolated"
+        storage_access_check["waiver"] = (
+            "explicit Cannon single-host smoke; all five site roots are visible "
+            "to one account, so this does not establish silo isolation"
+        )
     if storage_access_check["status"] not in {"passed", "waived_single_host_unisolated"}:
         failed_attempt_root = _record_storage_preflight_failure(
             experiment_root=experiment_root, output_site_root=output_site_root,

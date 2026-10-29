@@ -3,6 +3,7 @@
 # Its input root must not be a shared parent of another site's, the central
 # baseline's, or locked-test inputs. Enforce read denial at the filesystem/container boundary.
 site_id: AFR
+allow_unisolated_cannon_smoke: false
 federation_config: /project/repository/workflows/deepvariant_federated/config/federation.stage35.yaml
 workflow_entrypoint: /project/repository/workflows/deepvariant_federated/dv_federated_pipeline.nf
 

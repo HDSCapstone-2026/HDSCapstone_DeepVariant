@@ -150,7 +150,9 @@ def _build_callbacks(server_config: dict[str, Any], fed_config: dict[str, Any], 
                 "accepted_sites": accepted_sites, "aggregation_weights": counts,
                 "aggregation": "weighted_mean", "fedprox_loss_active": True,
                 "site_identity_policy": (
-                    "untrusted_client_claims_single_host_brev_e2e"
+                    "untrusted_client_claims_single_host_cannon_smoke"
+                    if server_config.get("allow_unisolated_cannon_smoke") is True
+                    else "untrusted_client_claims_single_host_brev_e2e"
                     if server_config.get("allow_untrusted_site_claims") is True
                     else "flower_proxy_allowlist"
                 ),
@@ -213,12 +215,17 @@ def run(server_config_path: Path) -> Any:
                 "server_output_allowlist_root",
                 "proxy_site_allowlist", "checkpoint_validation_command", "final_evaluation_command",
                 "server_address", "input_allowlist_root", "tls"}
-    optional = {"allow_untrusted_site_claims"}
+    optional = {"allow_untrusted_site_claims", "allow_unisolated_cannon_smoke"}
     if not isinstance(server_config, dict) or set(server_config) - (required | optional) or required - set(server_config):
         raise ContractError(f"server config keys must be {sorted(required)} with optional {sorted(optional)}")
     allow_untrusted_site_claims = server_config.get("allow_untrusted_site_claims", False)
     if not isinstance(allow_untrusted_site_claims, bool):
         raise ContractError("allow_untrusted_site_claims must be a boolean")
+    allow_unisolated_cannon_smoke = server_config.get("allow_unisolated_cannon_smoke", False)
+    if not isinstance(allow_unisolated_cannon_smoke, bool):
+        raise ContractError("allow_unisolated_cannon_smoke must be a boolean")
+    if allow_unisolated_cannon_smoke and not allow_untrusted_site_claims:
+        raise ContractError("Cannon single-host smoke requires explicit untrusted site claims")
     input_root = Path(server_config["input_allowlist_root"]).expanduser().resolve(strict=True)
     for key in ("federation_config", "checkpoint_schema", "initial_bundle", "proxy_site_allowlist"):
         path = Path(server_config[key]).expanduser().resolve(strict=True)
@@ -251,14 +258,25 @@ def run(server_config_path: Path) -> Any:
     proxy_map = json.loads(Path(server_config["proxy_site_allowlist"]).read_text(encoding="utf-8"))
     if not isinstance(proxy_map, dict):
         raise ContractError("proxy_site_allowlist must be a JSON mapping")
-    if allow_untrusted_site_claims and not (
-        fed_config.get("execution", {}).get("profile") == "testing"
-        and os.environ.get("DVFED_BREV_UNISOLATED_E2E") == "1"
-        and not proxy_map
-    ):
-        raise ContractError(
-            "untrusted site claims require testing profile, the Brev E2E opt-in, and an empty proxy map"
+    if allow_untrusted_site_claims:
+        testing_profile = fed_config.get("execution", {}).get("profile") == "testing"
+        brev_smoke = (
+            testing_profile
+            and os.environ.get("DVFED_BREV_UNISOLATED_E2E") == "1"
+            and not proxy_map
         )
+        cannon_smoke = (
+            allow_unisolated_cannon_smoke
+            and testing_profile
+            and os.environ.get("DVFED_CANNON_UNISOLATED_SMOKE") == "1"
+            and str(server_config.get("server_address", "")).startswith("127.0.0.1:")
+            and not proxy_map
+        )
+        if not (brev_smoke or cannon_smoke):
+            raise ContractError(
+                "untrusted site claims require the testing profile, an explicit single-host smoke opt-in, "
+                "a loopback server address for Cannon, and an empty proxy map"
+            )
     try:
         from flwr.common import ndarrays_to_parameters
     except ImportError as exc:
@@ -281,6 +299,7 @@ def run(server_config_path: Path) -> Any:
         schema_hash=computed_schema_hash, proxy_site_allowlist=proxy_map,
         checkpoint_committer=committer, checkpoint_evaluator=evaluator,
         certificates=certificates, allow_untrusted_site_claims=allow_untrusted_site_claims,
+        untrusted_identity_source=("cannon_smoke" if allow_unisolated_cannon_smoke else "brev_e2e"),
     )
 
 

@@ -56,7 +56,59 @@ inference checks. The full evidence JSON was written to temporary storage and
 was not preserved, so retain the promoted schema/bundle records and rerun the
 check on a persistent scratch path if a full evidence file is required. The
 stage pilot still needs real data manifests, the FedProx hook, Flower lifecycle,
-server inference/hap.py, and Cannon access-control checks before training.
+and server inference/hap.py before training. An isolated Cannon run also needs
+separate access groups; the explicitly unisolated smoke below can waive only
+that access-boundary check.
+
+### Single-host Cannon software smoke
+
+If the six stage-35 roots are readable by the same Cannon account, the ordinary
+client preflight correctly rejects them. For a **software smoke only**,
+`scripts/run_cannon_stage35_smoke.py` supports an explicit waiver. It binds
+Flower to loopback, requires the `testing` profile and both validated
+compatibility gates, requires an empty trusted-proxy map, and records untrusted
+client claims and the failed isolation check in the run artifacts. This does
+not demonstrate silo privacy, independent site identity, or an isolated Cannon
+deployment.
+
+After staging and validating the ten client manifests and locked-test manifest,
+prepare private server and site configs. Set
+`allow_unisolated_cannon_smoke: true` in each site config. In the server JSON,
+set both `allow_untrusted_site_claims` and `allow_unisolated_cannon_smoke` to
+`true`, set `server_address` to `127.0.0.1:8080`, and keep
+`proxy_site_allowlist` empty (`{}`). In the server evaluation runtime, set
+`models_to_evaluate: [federated_final]` and remove the optional `stock_bundle`
+entry. Keep these configs private and outside Git.
+
+Run the controller from one Cannon compute allocation with the required
+modules loaded and a GPU visible to the server process, since the server runs
+checkpoint validation and final inference. The five site clients run on that
+same node; their Nextflow controllers submit the DeepVariant GPU tasks to
+SLURM. The server certificate must include `127.0.0.1` as an IP subject
+alternative name for the loopback connection.
+
+```bash
+export REPO="$HOME/HDSCapstone_DeepVariant"
+export FED="$REPO/workflows/deepvariant_federated"
+export DV="$REPO/workflows/deepvariant_centralized"
+export PY="$HOME/.conda/envs/dvfed-controller-py311/bin/python"
+export PRIVATE="$HOME/.local/share/dvfed/stage35"
+
+module load jdk/26-fasrc01
+"$PY" "$FED/scripts/run_cannon_stage35_smoke.py" \
+  --server-config "$PRIVATE/server/server.stage35.json" \
+  --site-config-dir "$PRIVATE/sites" \
+  --repo "$REPO" \
+  --run-dir "$PRIVATE/runs/cannon_smoke_$(date -u +%Y%m%dT%H%M%SZ)" \
+  --python "$PY" \
+  --nextflow "$DV/bin/nextflow"
+```
+
+The server runs two rounds, validates and saves the aggregate, then evaluates
+the final model with server-side inference and hap.py on the five test samples.
+A successful run writes `e2e_result.json`. Preserve its
+`NOT_ISOLATED_SINGLE_HOST` and `UNTRUSTED_CLIENT_CLAIMS` labels; do not report
+this as an isolated federation result.
 
 ## Target comparison
 

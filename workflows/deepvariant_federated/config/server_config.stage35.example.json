@@ -25,6 +25,8 @@
     "/server/inputs/stage35/evaluation_runtime.yaml"
   ],
   "server_address": "0.0.0.0:8080",
+  "allow_untrusted_site_claims": false,
+  "allow_unisolated_cannon_smoke": false,
   "tls": {
     "root_certificate": "/server/inputs/tls/root.crt",
     "server_certificate": "/server/inputs/tls/server.crt",

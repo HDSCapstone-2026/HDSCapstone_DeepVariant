@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
+
+import yaml
 
 from .deepvariant_federated.flower_client import start_deepvariant_fedprox_client
 from .schemas import SILO_IDS, ContractError
@@ -19,6 +22,13 @@ def main() -> int:
     site_config = args.site_config.expanduser().resolve(strict=True)
     if not args.server_address.strip():
         raise ContractError("server-address must be non-empty")
+    site_config_data = yaml.safe_load(site_config.read_text(encoding="utf-8"))
+    if (isinstance(site_config_data, dict)
+            and site_config_data.get("allow_unisolated_cannon_smoke") is True):
+        if os.environ.get("DVFED_CANNON_UNISOLATED_SMOKE") != "1":
+            raise ContractError("Cannon single-host smoke requires DVFED_CANNON_UNISOLATED_SMOKE=1")
+        if not args.server_address.startswith("127.0.0.1:"):
+            raise ContractError("Cannon single-host smoke clients must connect to a loopback Flower server")
     certs = None
     if args.root_certificates:
         certs = args.root_certificates.expanduser().resolve(strict=True).read_bytes()
