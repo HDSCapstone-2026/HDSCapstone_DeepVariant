@@ -369,7 +369,8 @@ process BuildPbEngine {
     script:
     """
     # Parabricks 4.7 engines are built with TensorRT 10.14.x; a mismatched version will not load.
-    trtexec --help 2>&1 | grep -q 'TensorRT v1014' || { echo "Need TensorRT 10.14.x"; trtexec --help 2>&1 | grep -o 'TensorRT v[0-9]*'; exit 1; }
+    trtexec --help > trt_help.txt 2>&1 || true
+    grep -q 'TensorRT v1014' trt_help.txt || { echo "Need TensorRT 10.14.x"; grep -o 'TensorRT v[0-9]*' trt_help.txt; exit 1; }
     
     # A TensorRT engine only runs on the GPU type it was built on: build on the same partition as Pb_DeepVariantCustom
     nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
@@ -671,7 +672,7 @@ process FetchCram {
     def is_giab = samp_id ==~ /HG00[1-7]/
     def url = is_giab ? "${params.giab_bam_base}/${samp_id}${params.giab_bam_suffix}" : kgExomeUrl(samp_id)
     def ext = url.endsWith('.cram') ? 'cram' : 'bam'
-    def SAM = "singularity exec -B /n ${projectDir}/containers/samtools_latest.sif"
+    def SAM = "singularity exec -B ${params.bind_dir} ${projectDir}/containers/samtools_latest.sif"
     """
     N=8
     S=\$(curl -sSIL "${url}" | awk 'tolower(\$1)=="content-length:"{s=\$2+0} END{print s+0}')
@@ -718,8 +719,8 @@ process StreamMakeExamples {
     tuple val(samp_id), val(split), path("${samp_id}_${split}.tfrecord-*.gz"), path("example_info.json")
 
     script:
-    def SAM = "singularity exec -B /n ${projectDir}/containers/samtools_latest.sif"
-    def PB  = "singularity exec --nv -B /n ${projectDir}/containers/pb_train_4.3.2-1.sif"
+    def SAM = "singularity exec -B ${params.bind_dir} ${projectDir}/containers/samtools_latest.sif"
+    def PB  = "singularity exec --nv -B ${params.bind_dir} ${projectDir}/containers/pb_train_4.3.2-1.sif"
     """
     export SINGULARITYENV_SSL_CERT_FILE=${params.cert_path} SINGULARITYENV_CURL_CA_BUNDLE=${params.cert_path}
     ${SAM} samtools view -b -@ ${task.cpus} -T ${ref} -o reads.bam ${cram}
@@ -756,8 +757,8 @@ process StreamCall {
           path("${samp_id}_stock.g.vcf.gz"), path("${samp_id}_finetuned.g.vcf.gz")
 
     script:
-    def SAM = "singularity exec -B /n ${projectDir}/containers/samtools_latest.sif"
-    def PB  = "singularity exec --nv -B /n ${projectDir}/containers/parabricks_4.7.1-1.sif"
+    def SAM = "singularity exec -B ${params.bind_dir} ${projectDir}/containers/samtools_latest.sif"
+    def PB  = "singularity exec --nv -B ${params.bind_dir} ${projectDir}/containers/parabricks_4.7.1-1.sif"
     """
     export SINGULARITYENV_SSL_CERT_FILE=${params.cert_path} SINGULARITYENV_CURL_CA_BUNDLE=${params.cert_path}
     ${SAM} samtools view -b -@ ${task.cpus} -T ${ref} -o reads.bam ${cram}
