@@ -79,17 +79,25 @@ if [[ ! -x "$RUNTIME/bin/nextflow" ]]; then
 fi
 "$RUNTIME/bin/nextflow" -version
 
-# Micromamba provides the pinned hap.py/RTG evaluation environment.
+# Keep the evaluation controller on Python 3. Bioconda's pinned hap.py 0.3.14
+# build is Python 2.7 only, so install it in a separate legacy environment.
 if [[ ! -x "$RUNTIME/bin/micromamba" ]]; then
   curl -fsSL https://micro.mamba.pm/api/micromamba/linux-64/latest \
     | tar -xj -C "$RUNTIME/bin" --strip-components=1 bin/micromamba
 fi
 HAPPY="$RUNTIME/happy_eval"
-if [[ ! -x "$HAPPY/bin/hap.py" || ! -x "$HAPPY/bin/rtg" ]]; then
+if [[ ! -x "$HAPPY/bin/python" ]]; then
+  rm -rf "$HAPPY"
   "$RUNTIME/bin/micromamba" create -y -p "$HAPPY" -c conda-forge -c bioconda \
-    python=3.10 'numpy<2' pyyaml hap.py=0.3.14 rtg-tools matplotlib
+    python=3.10 'numpy<2' pyyaml matplotlib
 fi
-RTG_CFG="$(find "$HAPPY" -name rtg.cfg -type f -print -quit 2>/dev/null || true)"
+HAPPY_HAP="$RUNTIME/happy_hap"
+if [[ ! -x "$HAPPY_HAP/bin/hap.py" || ! -x "$HAPPY_HAP/bin/rtg" ]]; then
+  rm -rf "$HAPPY_HAP"
+  "$RUNTIME/bin/micromamba" create -y -p "$HAPPY_HAP" -c conda-forge -c bioconda \
+    python=2.7 hap.py=0.3.14 rtg-tools
+fi
+RTG_CFG="$(find "$HAPPY_HAP" -name rtg.cfg -type f -print -quit 2>/dev/null || true)"
 if [[ -n "$RTG_CFG" ]] && ! grep -q '^RTG_MEM=' "$RTG_CFG"; then
   printf '\nRTG_MEM=12G\n' >> "$RTG_CFG"
 fi
@@ -249,7 +257,7 @@ done
 # RTG's reference template is a directory tree used by hap.py vcfeval.
 SDF="$BOOTSTRAP/reference/GRCh38_full.sdf"
 if [[ ! -d "$SDF" ]]; then
-  "$HAPPY/bin/rtg" format -o "$SDF" "$REF"
+  "$HAPPY_HAP/bin/rtg" format -o "$SDF" "$REF"
 fi
 
 echo "Brev stage-35 runtime and bootstrap assets ready."

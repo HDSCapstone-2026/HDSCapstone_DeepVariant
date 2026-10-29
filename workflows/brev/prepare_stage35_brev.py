@@ -261,7 +261,7 @@ def finalize(repo: Path, private: Path, stage_out: Path, audit: Path,
     required_runtime_files = (wrapper, runtime / "bin/samtools", runtime / "bin/bcftools",
                              runtime / "bin/trtexec", runtime / "dv_shuffle/bin/python",
                              runtime / "dv_onnx/bin/python", runtime / "happy_eval/bin/python",
-                             runtime / "happy_eval/bin/hap.py",
+                             runtime / "happy_hap/bin/hap.py", runtime / "happy_hap/bin/rtg",
                              runtime / "deepvariant/r1.10/shuffle_tfrecords_beam.py")
     for path in required_runtime_files:
         if not path.is_file():
@@ -424,7 +424,7 @@ def finalize(repo: Path, private: Path, stage_out: Path, audit: Path,
         "parabricks_image": str(image_paths["parabricks"]), "tensorrt_image": str(image_paths["tensorrt"]),
         "onnx_python": str(runtime / "dv_onnx/bin/python"),
         "happy_python": str(runtime / "happy_eval/bin/python"),
-        "hap_executable": str(runtime / "happy_eval/bin/hap.py"),
+        "hap_executable": str(runtime / "happy_hap/bin/hap.py"),
         "trtexec": str(runtime / "bin/trtexec"),
         "caller_settings": {"disable_small_model": True, "num_gpus": 1, "num_streams_per_gpu": 1},
     }

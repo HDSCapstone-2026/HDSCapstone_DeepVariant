@@ -77,7 +77,8 @@ df -h "$PRIVATE_ROOT"
 ```
 
 The bootstrap installs a controller Python environment, Flower, Nextflow,
-hap.py/RTG, Docker image archives, a pinned TensorFlow CPU tool environment,
+hap.py 0.3.14 with RTG in its Python 2.7 environment, a separate Python 3.10
+evaluation/plotting environment, Docker image archives, a pinned TensorFlow CPU tool environment,
 the official WES checkpoint, GRCh38 references, the two centralized-profile
 BEDs, the 22 1KGP label VCFs/indexes, and the DeepVariant 1.10 source files.
 It verifies the known `dv_config.py` SHA-256. NVIDIA images may require NGC
