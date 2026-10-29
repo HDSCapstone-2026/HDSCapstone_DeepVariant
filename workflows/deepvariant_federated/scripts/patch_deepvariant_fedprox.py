@@ -34,6 +34,10 @@ LOSS_ANCHOR = """        loss = compute_loss(
         )
       gradients = tape.gradient(loss, model.trainable_variables)
 """
+LOSS_ANCHOR_WITH_BLANK_LINE = LOSS_ANCHOR.replace(
+    "        )\n      gradients = tape.gradient(",
+    "        )\n\n      gradients = tape.gradient(",
+)
 SAVE_ANCHOR = """    model.save(use_checkpoint_path, save_format='tf')
 """
 TRAIN_METRIC_RESET_ANCHOR = """          for metric in state.train_metrics:
@@ -178,10 +182,15 @@ def extract_archive(archive: Path, destination: Path) -> Path:
 def patch(source: str) -> str:
     if MARKER in source:
         raise SystemExit("refusing to patch an already-modified DeepVariant train.py")
-    for anchor in (FLAGS_ANCHOR, MODEL_ANCHOR, LOSS_ANCHOR, SAVE_ANCHOR,
+    for anchor in (FLAGS_ANCHOR, MODEL_ANCHOR, SAVE_ANCHOR,
                    TRAIN_METRIC_RESET_ANCHOR, TUNE_METRIC_WRITE_ANCHOR):
         if source.count(anchor) != 1:
             raise SystemExit("DeepVariant train.py does not match the supported r1.10 source anchors")
+    loss_anchors = (LOSS_ANCHOR, LOSS_ANCHOR_WITH_BLANK_LINE)
+    matching_loss_anchors = [anchor for anchor in loss_anchors if source.count(anchor) == 1]
+    if sum(source.count(anchor) for anchor in loss_anchors) != 1:
+        raise SystemExit("DeepVariant train.py loss/gradient block does not match the supported r1.10 source anchors")
+    loss_anchor = matching_loss_anchors[0]
 
     source = source.replace("import tensorflow as tf\n", "import tensorflow as tf\nimport numpy as np\n", 1)
     source = source.replace(
@@ -212,7 +221,12 @@ def patch(source: str) -> str:
           # Sum across mirrored replicas equals one global proximal term.
           loss += tf.nn.scale_regularization_loss(proximal_loss)
 """
-    source = source.replace(LOSS_ANCHOR, LOSS_ANCHOR.replace("      gradients = tape.gradient(loss, model.trainable_variables)\n", proximal + "      gradients = tape.gradient(loss, model.trainable_variables)\n"), 1)
+    patched_loss_anchor = loss_anchor.replace(
+        "      gradients = tape.gradient(loss, model.trainable_variables)\n",
+        proximal + "      gradients = tape.gradient(loss, model.trainable_variables)\n",
+        1,
+    )
+    source = source.replace(loss_anchor, patched_loss_anchor, 1)
     train_capture = """          global _FEDPROX_LAST_TRAIN_LOSS
           _FEDPROX_LAST_TRAIN_LOSS = float(state.train_metrics[-1].result().numpy())
 """
