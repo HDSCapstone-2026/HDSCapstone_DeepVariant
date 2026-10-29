@@ -248,11 +248,16 @@ test -s "$BOOTSTRAP/wes_pretrained/model.example_info.json"
 LABEL_DIR="$BOOTSTRAP/1kg_labels"
 mkdir -p "$LABEL_DIR"
 LABEL_URL='https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000_genomes_project/release/20190312_biallelic_SNV_and_INDEL'
-for chrom in $(seq 1 22); do
+LABEL_DOWNLOADS="${DVFED_BREV_LABEL_DOWNLOADS:-4}"
+[[ "$LABEL_DOWNLOADS" =~ ^[1-9][0-9]*$ ]] || { echo "DVFED_BREV_LABEL_DOWNLOADS must be a positive integer" >&2; exit 2; }
+export LABEL_DIR LABEL_URL
+seq 1 22 | xargs -n 1 -P "$LABEL_DOWNLOADS" bash -c '
+  set -euo pipefail
+  chrom="$1"
   file="ALL.chr${chrom}.shapeit2_integrated_snvindels_v2a_27022019.GRCh38.phased.vcf.gz"
   [[ -s "$LABEL_DIR/$file" ]] || wget -c -P "$LABEL_DIR" "$LABEL_URL/$file"
   [[ -s "$LABEL_DIR/$file.tbi" ]] || wget -c -P "$LABEL_DIR" "$LABEL_URL/$file.tbi"
-done
+' _
 
 # RTG's reference template is a directory tree used by hap.py vcfeval.
 SDF="$BOOTSTRAP/reference/GRCh38_full.sdf"
