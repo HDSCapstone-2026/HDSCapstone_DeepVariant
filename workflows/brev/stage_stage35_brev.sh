@@ -17,7 +17,7 @@ NEXTFLOW="$PRIVATE_ROOT/runtime/bin/nextflow"
 RUNTIME="$PRIVATE_ROOT/runtime"
 BOOTSTRAP="$PRIVATE_ROOT/bootstrap"
 export PATH="$RUNTIME/controller/bin:$RUNTIME/bin:$PATH"
-ASSIGN_DIR="$PRIVATE_ROOT/audits/assignment_fixed_unverified_brev_v1"
+ASSIGN_DIR="$PRIVATE_ROOT/audits/assignment_fixed_unverified_brev_v5"
 ASSIGN="$ASSIGN_DIR/cohort_assignments.tsv"
 CAPTURE="$PRIVATE_ROOT/capture_metadata.centralized_defaults.tsv"
 STAGE_PUBLISH="$PRIVATE_ROOT/published_stage35_inputs_v1"
@@ -40,7 +40,6 @@ done
   "$PRIVATE_ROOT/roots/SERVER_EVAL/inputs/config/federation.stage35.yaml"
 
 if [[ ! -s "$ASSIGN" ]]; then
-  mkdir -p "$(dirname "$ASSIGN")"
   "$PY" "$FED/scripts/audit_stage35_assignments.py" \
     --provisional-assignments "$FED/manifests/stage35_population_enriched/cohort_assignments.provisional.csv" \
     --config "$PRIVATE_ROOT/roots/SERVER_EVAL/inputs/config/federation.stage35.yaml" \
@@ -68,7 +67,7 @@ mkdir -p "$NXF_HOME" "$NXF_TEMP"
   --stage35_capture_metadata "$CAPTURE" \
   --stage35_storage_roots "$ROOTS" \
   --stage35_cram_map "$DV/src/wes/1kg_exome_crams.tsv" \
-  --stage35_label_pattern "$BOOTSTRAP/labels/ALL.{chrom}.shapeit2_integrated_snvindels_v2a_27022019.GRCh38.phased.vcf.gz" \
+  --stage35_label_pattern "$BOOTSTRAP/1kg_labels/ALL.{chrom}.shapeit2_integrated_snvindels_v2a_27022019.GRCh38.phased.vcf.gz" \
   --stage35_reference "$BOOTSTRAP/reference/GRCh38_full.fa" \
   --stage35_reference_fai "$BOOTSTRAP/reference/GRCh38_full.fa.fai" \
   --stage35_parabricks_reference "$BOOTSTRAP/reference/GRCh38_pb.fa" \
@@ -79,7 +78,7 @@ mkdir -p "$NXF_HOME" "$NXF_TEMP"
   --stage35_output_dir "$STAGE_PUBLISH" \
   --stage35_python "$PY" \
   --stage35_singularity "$RUNTIME/bin/singularity_wrapper" \
-  --stage35_workers 2 \
+  --stage35_workers 4 \
   --stage35_window_size 5000000 \
   --stage35_container_bind "$PRIVATE_ROOT:$PRIVATE_ROOT,$REPO:$REPO"
 

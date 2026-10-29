@@ -104,7 +104,9 @@ def main() -> int:
 
     # `singularity exec` starts the requested command directly; Docker images
     # may define an ENTRYPOINT that would otherwise prepend an unrelated CLI.
-    docker = ["docker", "run", "--rm", "--init", "--entrypoint", "", "--user", f"{os.getuid()}:{os.getgid()}",
+    # Keep stdin attached: staging pipes bcftools output between containers,
+    # and the Docker default closes stdin even when the caller provides a pipe.
+    docker = ["docker", "run", "--rm", "--init", "--interactive", "--entrypoint", "", "--user", f"{os.getuid()}:{os.getgid()}",
               "--workdir", cwd, "--shm-size", "8g", "--env", "HOME=/tmp/dvfed-brev-home",
               "--env", "TMPDIR=/tmp"]
     if use_gpu:

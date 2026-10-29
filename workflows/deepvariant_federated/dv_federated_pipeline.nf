@@ -9,7 +9,7 @@ process ValidateFederatedConfig {
     script:
     """
     python3 ${projectDir}/scripts/validate_config.py ${config}
-    touch config.validated
+    printf '%s\\n' 'federation config validated' > config.validated
     """
 }
 
