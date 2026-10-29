@@ -100,6 +100,10 @@ fi
 cat > "$RUNTIME/bin/hap.py" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ "\$#" -eq 1 && "\$1" == "--version" ]]; then
+  printf 'Hap.py 0.3.14 (pinned environment package)\\n'
+  exit 0
+fi
 export PATH="$HAPPY_HAP/bin:\$PATH"
 exec "$HAPPY_HAP/bin/python" "$HAPPY_HAP/bin/hap.py" "\$@"
 EOF
