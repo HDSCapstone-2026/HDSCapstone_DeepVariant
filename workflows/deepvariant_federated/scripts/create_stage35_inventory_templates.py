@@ -41,7 +41,7 @@ def write_template(path: Path, assignments: list[dict[str, str]]) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--assignments", type=Path, required=True,
-                    help="family-audited cohort_assignments.tsv from audit_stage35_assignments.py")
+                    help="cohort_assignments.tsv emitted by audit_stage35_assignments.py")
     ap.add_argument("--config", type=Path, required=True)
     ap.add_argument("--output-dir", type=Path, required=True,
                     help="new directory for blank inventory templates; it must not already exist")
@@ -59,8 +59,10 @@ def main() -> int:
               for role in ("train", "validation", "server_eval_test")}
     if len(assignments) != 35 or counts != expected_counts:
         raise SystemExit(f"assignment roster/counts do not match stage35 config: {len(assignments)} rows, {counts}")
-    if any(row["family_leakage_check"] != "PASS" for row in assignments):
-        raise SystemExit("assignments include a failed family-leakage check")
+    expected_family_status = ("NOT_AUDITED" if config["cohort"]["family_audit_policy"] == "waived_unverified"
+                              else "PASS")
+    if any(row["family_leakage_check"] != expected_family_status for row in assignments):
+        raise SystemExit(f"assignments must record family status {expected_family_status}")
     output = args.output_dir.expanduser().resolve(strict=False)
     output.mkdir(parents=True, exist_ok=False)
     (output / "site_inventory_dir").mkdir()
@@ -75,7 +77,9 @@ def main() -> int:
             raise SystemExit(f"{site} assignments do not contain exactly 5 train + 1 validation samples")
         write_template(output / "site_inventory_dir" / f"{site}.template.tsv", rows)
     (output / "README.txt").write_text(
-        "These are blank staging inventories, not runnable manifests. For each sample, expand to one row per validated target/callable interval; fill source ID, capture kit, absolute paths under the corresponding allocation root, and SHA-256 for every file path. Keep central, each site, and server-evaluation paths in their distinct roots. Rename AFR.template.tsv etc. to AFR.tsv after completing them before invoking build_1kgp_manifests.py. Do not put the locked-test inventory in a client root.\n",
+        "These are blank staging inventories, not runnable manifests. For each sample, expand to one row per validated target/callable interval; fill source ID, capture kit, absolute paths under the corresponding allocation root, and SHA-256 for every file path. Keep central, each site, and server-evaluation paths in their distinct roots. Rename AFR.template.tsv etc. to AFR.tsv after completing them before invoking build_1kgp_manifests.py. Do not put the locked-test inventory in a client root.\n"
+        + ("WARNING: family/relatedness screening was explicitly waived for this stage35 pilot. The resulting allocation is not certified family-safe.\n"
+           if expected_family_status == "NOT_AUDITED" else ""),
         encoding="utf-8",
     )
     print(f"wrote stage35 central/site/server inventory templates under {output}")

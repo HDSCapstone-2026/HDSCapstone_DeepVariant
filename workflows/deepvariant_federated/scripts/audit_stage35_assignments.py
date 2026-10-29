@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Audit the fixed stage-35 roster and emit manifest-builder assignment files.
+"""Record the fixed stage-35 roster and emit manifest-builder assignments.
 
-The supplied roles/sites are preserved. This utility does not select samples or
-repair a family conflict; it fails and asks for a revised roster if a connected
-family/close-relatedness component crosses role or silo boundaries.
+The supplied roles/sites are preserved. With the normal policy it checks family
+and close-relatedness separation. An explicit stage35-only waiver may instead
+write NOT_AUDITED status without claiming that the roster is family-safe.
 """
 
 from __future__ import annotations
@@ -63,6 +63,62 @@ def write_table(path: Path, rows: list[dict[str, str]]) -> None:
         writer.writerows(rows)
 
 
+def write_waived_assignments(output: Path, provisional: list[dict[str, str]], config: dict,
+                             role_targets: dict[str, int], provisional_path: Path) -> None:
+    """Preserve the fixed roster while explicitly recording no family audit."""
+    assignment_rows = []
+    for row in provisional:
+        sample = row["sample_id"]
+        role = row["role"]
+        site = "CENTRAL" if role == "server_eval_test" else row["site_id"]
+        assignment_rows.append({
+            "sample_id": sample,
+            "individual_id": sample,
+            "family_id": f"UNVERIFIED:{sample}",
+            "father_id": "NONE",
+            "mother_id": "NONE",
+            "population": row["population"],
+            "superpopulation": row["superpopulation"],
+            "family_group_id": f"UNVERIFIED:{sample}",
+            "cohort_partition": role,
+            "cohort_role": role,
+            "effective_split": "test" if role == "server_eval_test" else role,
+            "site_id": site,
+            "silo_id": "CENTRAL" if site == "CENTRAL" else f"silo_{site}",
+            "family_leakage_check": "NOT_AUDITED",
+            "assignment_seed": str(config["experiment"]["seed"]),
+        })
+    assignment_rows.sort(key=lambda row: row["sample_id"])
+    write_table(output / "cohort_assignments.tsv", assignment_rows)
+    with (output / "relatedness_audit.tsv").open("w", encoding="utf-8") as stream:
+        stream.write("sample_id_1\tsample_id_2\trelationship\tstatus\n")
+    site_role_counts = {
+        site: {role: sum(row["site_id"] == site and row["cohort_role"] == role for row in assignment_rows)
+               for role in ("train", "validation")}
+        for site in SITES
+    }
+    diagnostics = {
+        "status": "NOT_AUDITED",
+        "relatedness_violation_count": None,
+        "relatedness_pair_count": 0,
+        "relatedness_coverage_complete": False,
+        "family_audit_policy": "waived_unverified",
+        "warning": "Family and close-relatedness separation was not checked; do not describe this roster as family-safe.",
+        "protocol": config["experiment"]["id"],
+        "roster_count": len(assignment_rows),
+        "role_counts": role_targets,
+        "site_role_counts": site_role_counts,
+        "test_absent_from_client_assignments": not any(
+            row["cohort_role"] == "server_eval_test" and row["site_id"] != "CENTRAL"
+            for row in assignment_rows
+        ),
+        "assignment_sha256": sha256(output / "cohort_assignments.tsv"),
+        "input_sha256": {"provisional_assignments": sha256(provisional_path)},
+        "config_hash": canonical_config_hash(config),
+    }
+    (output / "cohort_diagnostics.json").write_text(json.dumps(diagnostics, indent=2) + "\n", encoding="utf-8")
+
+
 def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -71,10 +127,12 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--provisional-assignments", type=Path, required=True,
                     help="committed stage35_population_enriched/cohort_assignments.provisional.csv")
-    ap.add_argument("--metadata", type=Path, required=True,
+    ap.add_argument("--metadata", type=Path,
                     help="audited TSV with sample_id, individual_id, family_id, father_id, mother_id, population, superpopulation")
-    ap.add_argument("--relatedness", type=Path, required=True,
+    ap.add_argument("--relatedness", type=Path,
                     help="complete pair matrix: exactly one row for every pair, categorized relationship column")
+    ap.add_argument("--skip-family-audit", action="store_true",
+                    help="stage35 only: preserve fixed assignments and mark family status NOT_AUDITED; requires config waiver")
     ap.add_argument("--config", type=Path, required=True)
     ap.add_argument("--output-dir", type=Path, required=True)
     args = ap.parse_args()
@@ -97,6 +155,39 @@ def main() -> int:
         if len(provisional) != 35 or len({row["sample_id"] for row in provisional}) != 35:
             raise ValueError("provisional assignment table must contain 35 unique sample IDs")
         provisional_by_sample = {row["sample_id"]: row for row in provisional}
+
+        if any(row["role"] not in {"train", "validation", "server_eval_test"} for row in provisional):
+            raise ValueError("provisional assignment roles must be train, validation, or server_eval_test")
+        for row in provisional:
+            if row["superpopulation"] not in SITES:
+                raise ValueError(f"unsupported superpopulation for {row['sample_id']}: {row['superpopulation']!r}")
+            if row["role"] in {"train", "validation"} and row["site_id"] != row["superpopulation"]:
+                raise ValueError(f"{row['sample_id']} is not assigned to its matching superpopulation silo")
+            if row["role"] == "server_eval_test" and row["site_id"]:
+                raise ValueError(f"test sample {row['sample_id']} must not have a client site assignment")
+
+        observed_counts = {role: sum(row["role"] == role for row in provisional)
+                           for role in ("train", "validation", "server_eval_test")}
+        if observed_counts != role_targets:
+            raise ValueError(f"fixed assignments have role counts {observed_counts}, expected {role_targets}")
+        for site in SITES:
+            counts = {role: sum(row["role"] == role and row["site_id"] == site for row in provisional)
+                      for role in ("train", "validation")}
+            test_count = sum(row["role"] == "server_eval_test" and row["superpopulation"] == site for row in provisional)
+            if counts != {"train": 5, "validation": 1} or test_count != 1:
+                raise ValueError(f"{site} must have 5 train, 1 validation, and 1 central test person; found {counts}, test={test_count}")
+
+        if args.skip_family_audit:
+            if config["cohort"].get("family_audit_policy") != "waived_unverified":
+                raise ValueError("--skip-family-audit requires cohort.family_audit_policy=waived_unverified")
+            if args.metadata or args.relatedness:
+                raise ValueError("omit --metadata and --relatedness when explicitly skipping the family audit")
+            write_waived_assignments(output, provisional, config, role_targets,
+                                     args.provisional_assignments.expanduser().resolve(strict=True))
+            print(f"kept fixed 35 assignments; family/relatedness status NOT_AUDITED: {output}")
+            return 0
+        if not args.metadata or not args.relatedness:
+            raise ValueError("--metadata and --relatedness are required unless --skip-family-audit is explicitly set")
 
         metadata_path = args.metadata.expanduser().resolve(strict=True)
         metadata = read_table(metadata_path)
@@ -126,17 +217,6 @@ def main() -> int:
             by_sample[sample] = row
             aliases[sample] = sample
             aliases[individual] = sample
-
-        observed_counts = {role: sum(row["role"] == role for row in provisional)
-                           for role in ("train", "validation", "server_eval_test")}
-        if observed_counts != role_targets:
-            raise ValueError(f"fixed assignments have role counts {observed_counts}, expected {role_targets}")
-        for site in SITES:
-            counts = {role: sum(row["role"] == role and row["site_id"] == site for row in provisional)
-                      for role in ("train", "validation")}
-            test_count = sum(row["role"] == "server_eval_test" and row["superpopulation"] == site for row in provisional)
-            if counts != {"train": 5, "validation": 1} or test_count != 1:
-                raise ValueError(f"{site} must have 5 train, 1 validation, and 1 central test person; found {counts}, test={test_count}")
 
         edge_path = args.relatedness.expanduser().resolve(strict=True)
         edges = read_table(edge_path)

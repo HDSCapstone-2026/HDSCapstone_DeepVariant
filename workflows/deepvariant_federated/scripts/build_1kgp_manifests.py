@@ -121,6 +121,8 @@ def main() -> int:
     config = load_federated_config(args.config.expanduser().resolve(strict=True))
     role_counts = config["cohort"]["role_counts"]
     expected_roster = int(config["cohort"]["roster_size"])
+    expected_family_status = ("NOT_AUDITED" if config["cohort"]["family_audit_policy"] == "waived_unverified"
+                              else "PASS")
 
     assignments = read_table(args.assignments.expanduser().resolve(strict=True))
     required = {"sample_id", "individual_id", "family_id", "site_id", "cohort_role", "effective_split", "family_leakage_check"}
@@ -186,8 +188,8 @@ def main() -> int:
             assignment = by_sample.get(sample)
             if assignment is None or assignment["cohort_role"] != expected_role:
                 raise ValueError(f"{owner} inventory line {line_no}: {sample} is not assigned role {expected_role}")
-            if assignment["family_leakage_check"] != "PASS":
-                raise ValueError(f"{owner} inventory line {line_no}: family leakage check is not PASS")
+            if assignment["family_leakage_check"] != expected_family_status:
+                raise ValueError(f"{owner} inventory line {line_no}: family status must be {expected_family_status}")
             if owner in SITES and assignment["site_id"] != owner:
                 raise ValueError(f"{owner} inventory line {line_no}: sample {sample} belongs to {assignment['site_id']}")
             split = "server_eval_test" if expected_role == "server_eval_test" else expected_role
@@ -251,6 +253,8 @@ def main() -> int:
     write_manifest(resolved_roots["SERVER_EVAL"] / "manifests" / "server_eval_test.csv", outputs["server_eval_test.csv"])
 
     print("wrote separate central, five site-local, and server-evaluation manifests")
+    if expected_family_status == "NOT_AUDITED":
+        print("WARNING: family/relatedness screening was waived; this cohort is not certified family-safe")
     return 0
 
 

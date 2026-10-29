@@ -141,6 +141,9 @@ def validate_manifest(manifest: Path, fai: Path, *, purpose: str, expected_build
     config = load_federated_config(config_path.expanduser().resolve(strict=True))
     supported_contigs = set(config["cohort"]["supported_contigs"])
     role_counts = config["cohort"]["role_counts"]
+    family_audit_waived = config["cohort"]["family_audit_policy"] == "waived_unverified"
+    expected_family_status = "NOT_AUDITED" if family_audit_waived else "PASS"
+    expected_diagnostics_status = "NOT_AUDITED" if family_audit_waived else "PASS"
     missing_contigs = supported_contigs - set(lengths)
     if missing_contigs:
         raise ValueError(f"configured supported contigs are missing from reference FAI: {sorted(missing_contigs)}")
@@ -238,9 +241,19 @@ def validate_manifest(manifest: Path, fai: Path, *, purpose: str, expected_build
     if violations:
         raise ValueError(f"relatedness audit contains {len(violations)} violations")
     diagnostics = json.loads(silo_diagnostics.read_text(encoding="utf-8"))
-    if purpose == "client" and set(diagnostics) != {"status", "relatedness_violation_count"}:
-        raise ValueError("client diagnostics must be a redacted site-local PASS/count summary")
-    if diagnostics.get("status") != "PASS" or int(diagnostics.get("relatedness_violation_count", 0)) != 0:
+    if purpose == "client":
+        expected_client_diagnostic_keys = (
+            {"status", "relatedness_violation_count", "family_audit_policy"}
+            if family_audit_waived else {"status", "relatedness_violation_count"}
+        )
+        if set(diagnostics) != expected_client_diagnostic_keys:
+            raise ValueError("client diagnostics have unexpected fields for the selected family-audit policy")
+    if family_audit_waived:
+        if (diagnostics.get("status") != expected_diagnostics_status
+                or diagnostics.get("family_audit_policy") != "waived_unverified"
+                or diagnostics.get("relatedness_violation_count") is not None or audit_rows):
+            raise ValueError("stage35 family audit waiver record is inconsistent or contains fabricated pair results")
+    elif diagnostics.get("status") != "PASS" or int(diagnostics.get("relatedness_violation_count", 0)) != 0:
         raise ValueError("population silo diagnostics do not report a passing family/relatedness audit")
 
     seen = set()
@@ -277,8 +290,8 @@ def validate_manifest(manifest: Path, fai: Path, *, purpose: str, expected_build
         expected_split = {"train": "train", "validation": "validation", "server_eval_test": "test"}[split]
         if assignment.get("effective_split") != expected_split:
             raise ValueError(f"line {line_no}: split disagrees with audited assignment for {row['sample_id']}")
-        if assignment.get("family_leakage_check") != "PASS":
-            raise ValueError(f"line {line_no}: family leakage audit failed for {row['sample_id']}")
+        if assignment.get("family_leakage_check") != expected_family_status:
+            raise ValueError(f"line {line_no}: family status is not {expected_family_status} for {row['sample_id']}")
         if split in client_splits and assignment.get("cohort_role") != split:
             raise ValueError(f"line {line_no}: manifest split disagrees with cohort role for {row['sample_id']}")
         assigned_family = assignment.get("family_id", "")
@@ -356,6 +369,9 @@ def validate_manifest(manifest: Path, fai: Path, *, purpose: str, expected_build
             raise ValueError(f"family {family} crosses client and server evaluation splits")
         if "train" in splits and "validation" in splits:
             raise ValueError(f"family {family} crosses client train and validation")
+
+    if family_audit_waived:
+        print("WARNING: family/relatedness screening was waived; manifest is not certified family-safe", file=sys.stderr)
 
     for individual, intervals in intervals_by_individual.items():
         for i, (contig_a, start_a, end_a, split_a) in enumerate(intervals):

@@ -78,8 +78,9 @@ stage pilot is available under `stage35_population_enriched/` and uses
 `../config/federation.stage35.yaml`: five train, one validation, and one test
 person per superpopulation (25/5/5 overall). The committed CSVs are provisional
 sample assignments. They contain no verified family metadata or usable file
-paths. On Cannon, audit the fixed assignment against complete pedigree and
-pairwise relatedness evidence with `scripts/audit_stage35_assignments.py`;
+paths. The stage35 config explicitly waives family screening and records the
+roster as `NOT_AUDITED`; this is not a family-safety finding. On Cannon, retain
+the fixed roles using `scripts/audit_stage35_assignments.py --skip-family-audit`;
 generate blank owner-specific inventories with
 `scripts/create_stage35_inventory_templates.py`; populate them from the staged
 central, site, and server roots; then build manifests with the same builder and
@@ -87,17 +88,18 @@ central, site, and server roots; then build manifests with the same builder and
 
 `build_1kgp_manifests.py` validates cohort counts from the selected config and
 checks each staged file's SHA-256 against the inventory before writing final
-manifests. The builder does not accept the sample-only provisional CSVs as
-audited assignments or blank inventory templates as runnable manifests.
+manifests. The assignment ledger and manifest diagnostics preserve
+`NOT_AUDITED`; they do not claim relatives were separated. Blank inventory
+templates are not runnable manifests.
 
-Run `scripts/filter_site_cohort_audits.py` to make site-local redacted
-assignment/relatedness audit bundles. For every manifest, invoke
+Run `scripts/filter_site_cohort_audits.py --config ...` to make site-local
+redacted assignment/relatedness status bundles. For every manifest, invoke
 `validate_manifest.py` with the matching root as `--input-allowlist-root`, the
 same federation config, matching audit bundle, and the appropriate purpose:
 `central_baseline`, `client`, or `server`. The validator checks configured
 contigs against the reference FAI, sample roles/site assignment, indexes,
-root containment, target coverage, callable interval bounds, family leakage,
-and test isolation. The root/path checks are not operating-system access
+root containment, target coverage, callable interval bounds, and test
+isolation. Under the stage35 waiver it cannot certify family separation. The root/path checks are not operating-system access
 controls; Cannon ACL or contained-mount denial probes remain mandatory.
 
 WGS labels are concordance comparators, not independent truth. Report the

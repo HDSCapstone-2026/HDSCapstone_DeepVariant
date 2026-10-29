@@ -23,7 +23,7 @@ EXPECTED_KEYS = {
     "data": {"manifest_version", "reference_build", "capture_kit"},
     "cohort": {
         "source", "roster_size", "role_counts", "hg001_policy", "supported_contigs",
-        "sex_chromosome_policy", "validation_policy",
+        "sex_chromosome_policy", "validation_policy", "family_audit_policy",
     },
     "checkpoint": {"schema_version", "gate_status", "initialization_role"},
     "evaluation": {"validation_manifest", "test_manifest", "eval_every_round", "happy_version", "engine"},
@@ -127,8 +127,19 @@ def validate_federated_config(config: Any) -> dict[str, Any]:
         raise ContractError("experiment.id does not match the selected cohort design")
     if sum(role_counts.values()) != cohort["roster_size"]:
         raise ContractError("cohort role counts must equal the frozen roster size")
-    if cohort["hg001_policy"] != "reserve_relatedness_component_in_test_or_exclude_before_roster_freeze":
-        raise ContractError("cohort.hg001_policy must reserve the full HG001 component for test or exclude it before roster freeze")
+    family_audit_policy = cohort["family_audit_policy"]
+    if design == (35, (25, 5, 5)):
+        if family_audit_policy not in {"required", "waived_unverified"}:
+            raise ContractError("stage35 cohort.family_audit_policy must be required or waived_unverified")
+    elif family_audit_policy != "required":
+        raise ContractError("family audit may only be waived for the stage35 pilot")
+    required_hg001_policy = (
+        "not_verified_family_audit_waived"
+        if design == (35, (25, 5, 5)) and family_audit_policy == "waived_unverified"
+        else "reserve_relatedness_component_in_test_or_exclude_before_roster_freeze"
+    )
+    if cohort["hg001_policy"] != required_hg001_policy:
+        raise ContractError(f"cohort.hg001_policy must be {required_hg001_policy!r} for the selected family-audit policy")
     if cohort["sex_chromosome_policy"] != "exclude_unless_sample_specific_support_is_validated":
         raise ContractError("unsupported sex chromosome policy")
     if cohort["validation_policy"] not in {
