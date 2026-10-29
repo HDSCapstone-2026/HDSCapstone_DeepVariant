@@ -5,7 +5,7 @@ ARG DV_TF_VERSION=2.15.1
 RUN python -m pip install --no-cache-dir "tensorflow-cpu==${DV_TF_VERSION}"
 
 FROM tensorflow_base AS shuffle
-RUN python -m pip install --no-cache-dir "apache-beam[tfrecord]"
+RUN python -m pip install --no-cache-dir "apache-beam[tfrecord]" "protobuf<5"
 
 FROM tensorflow_base AS onnx
 RUN python -m pip install --no-cache-dir "tf2onnx==1.16.1" "onnx==1.16.2"
