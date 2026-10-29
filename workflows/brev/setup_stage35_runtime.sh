@@ -255,8 +255,8 @@ seq 1 22 | xargs -n 1 -P "$LABEL_DOWNLOADS" bash -c '
   set -euo pipefail
   chrom="$1"
   file="ALL.chr${chrom}.shapeit2_integrated_snvindels_v2a_27022019.GRCh38.phased.vcf.gz"
-  [[ -s "$LABEL_DIR/$file" ]] || wget -c -P "$LABEL_DIR" "$LABEL_URL/$file"
-  [[ -s "$LABEL_DIR/$file.tbi" ]] || wget -c -P "$LABEL_DIR" "$LABEL_URL/$file.tbi"
+  wget -c -P "$LABEL_DIR" "$LABEL_URL/$file"
+  wget -c -P "$LABEL_DIR" "$LABEL_URL/$file.tbi"
 ' _
 
 # RTG's reference template is a directory tree used by hap.py vcfeval.
