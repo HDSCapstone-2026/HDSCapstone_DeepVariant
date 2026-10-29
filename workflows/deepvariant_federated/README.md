@@ -16,6 +16,10 @@ changes do not substitute for those data and runtime gates.
 
 ## Separate 35-sample stage pilot
 
+For the single-host Brev software/GPU E2E path, see
+[`workflows/brev/README.md`](../brev/README.md). That run is separate from the
+Cannon-isolated protocol and records its identity and data-audit limitations.
+
 `config/federation.stage35.yaml` is a separate configuration for the currently
 assembled stage roster: 25 train (5 per silo), 5 validation (1 per silo), and
 5 server-only test (1 per superpopulation). It does not replace the 70-person

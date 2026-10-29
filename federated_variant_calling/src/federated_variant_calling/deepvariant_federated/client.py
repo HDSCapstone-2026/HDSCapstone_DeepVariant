@@ -80,10 +80,12 @@ def _validate_client_storage_access(site_id: str, input_root: Path, runtime_root
     except (json.JSONDecodeError, OSError) as exc:
         report["errors"].append(f"storage input roots map is invalid or unreadable: {exc}")
         return report
-    expected = set(SILO_IDS) | {"CENTRAL_BASELINE", "SERVER_EVAL"}
-    if not isinstance(mapping, dict) or set(mapping) != expected:
+    required_owners = set(SILO_IDS) | {"SERVER_EVAL"}
+    optional_owners = {"CENTRAL_BASELINE"}
+    if (not isinstance(mapping, dict) or not required_owners.issubset(mapping)
+            or set(mapping) - (required_owners | optional_owners)):
         report["errors"].append(
-            "storage input roots map must list CENTRAL_BASELINE, SERVER_EVAL, and all five sites"
+            "storage input roots map must list SERVER_EVAL and all five sites; CENTRAL_BASELINE is optional"
         )
         return report
 
@@ -296,12 +298,25 @@ def run_deepvariant_fedprox_client(
     fed_config_path = Path(local_cfg["federation_config"]).expanduser().resolve(strict=True)
     fed_config = load_federated_config(fed_config_path)
     if fed_config["checkpoint"]["gate_status"] != "validated" or fed_config["training"]["fedprox_hook_status"] != "validated":
-        raise ContractError("Cannon compatibility gates must be validated before Flower clients can train")
+        raise ContractError("DeepVariant checkpoint and FedProx compatibility gates must be validated before Flower clients can train")
     expected_hash = canonical_config_hash(fed_config)
     if fit_config.get("config_hash") != expected_hash:
         raise ContractError("server and client federation configuration hashes differ")
     if trusted_site_id not in fed_config["federation"]["sites"]:
         raise ContractError("trusted site is not in the configured federation")
+    nextflow_profile = local_cfg.get("nextflow_profile", "slurm")
+    if nextflow_profile not in {"slurm", "local"}:
+        raise ContractError("site nextflow_profile must be slurm or local")
+    if nextflow_profile == "local" and not (
+        local_cfg.get("allow_unisolated_brev_e2e") is True
+        and fed_config.get("execution", {}).get("profile") == "testing"
+        and os.environ.get("DVFED_BREV_UNISOLATED_E2E") == "1"
+    ):
+        raise ContractError("local Nextflow execution is restricted to the explicit Brev stage-35 E2E opt-in")
+    nextflow_threads = local_cfg.get("nextflow_threads", 2)
+    if (not isinstance(nextflow_threads, int) or isinstance(nextflow_threads, bool)
+            or nextflow_threads < 1 or nextflow_threads > 8):
+        raise ContractError("nextflow_threads must be an integer from 1 through 8")
     if fit_config.get("strategy") != "FedProx" or fit_config.get("fedprox_loss_active") is not True:
         raise ContractError("server did not request an active FedProx client objective")
     try:
@@ -326,7 +341,21 @@ def run_deepvariant_fedprox_client(
     storage_access_check = _validate_client_storage_access(
         trusted_site_id, input_root, runtime_root, local_cfg.get("storage_input_roots_file")
     )
-    if storage_access_check["status"] != "passed":
+    waived_brev_access = (
+        storage_access_check["status"] == "failed"
+        and local_cfg.get("allow_unisolated_brev_e2e") is True
+        and fed_config.get("execution", {}).get("profile") == "testing"
+        and os.environ.get("DVFED_BREV_UNISOLATED_E2E") == "1"
+    )
+    if waived_brev_access:
+        # One Brev VM cannot provide the Cannon per-silo access boundary. Keep
+        # the failed check in the attempt record and label the explicit waiver.
+        storage_access_check["status"] = "waived_single_host_unisolated"
+        storage_access_check["waiver"] = (
+            "explicit Brev single-host stage-35 E2E; all five site roots are "
+            "visible to one account, so this does not establish silo isolation"
+        )
+    if storage_access_check["status"] not in {"passed", "waived_single_host_unisolated"}:
         failed_attempt_root = _record_storage_preflight_failure(
             experiment_root=experiment_root, output_site_root=output_site_root,
             site_id=trusted_site_id, round_id=round_id, experiment_id=experiment_id,
@@ -440,13 +469,15 @@ def run_deepvariant_fedprox_client(
         "shuffle_python": runtime_paths["shuffle_python"],
         "shuffle_script": runtime_paths["shuffle_script"],
         "reference_build": fed_config["data"]["reference_build"],
+        "nextflow_threads": nextflow_threads,
     }
     request = WorkflowRequest(
         run_id=f"{experiment_id}_{trusted_site_id}_{round_id}_{attempt_id}", pipeline="deepvariant",
         silo_id=trusted_site_id, round_id=round_id, manifest_path=str(train_manifest),
         reference_path=str(reference), output_root=str(attempt_root), initial_checkpoint_path=str(base_index),
         params=params, input_root=str(input_root), output_allowlist_root=str(output_site_root),
-        profile="slurm", dry_run=False, timeout_seconds=workflow_job_timeout_seconds(fed_config),
+        profile=("local" if nextflow_profile == "local" else "slurm"),
+        dry_run=False, timeout_seconds=workflow_job_timeout_seconds(fed_config),
     )
     adapter = DeepVariantSiteControllerAdapter(
         local_cfg["workflow_entrypoint"], fed_config_path,
