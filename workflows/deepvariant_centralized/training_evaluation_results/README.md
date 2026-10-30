@@ -27,7 +27,7 @@
 ### 1. Stock vs fine-tuned on the test sets
 
 *Figure 1: pooled recall, stock vs fine-tuned (1KGP test and GIAB)*
-![](./<label>_recall.png)
+![](./stage_brev/stage_brev_recall.png)
 
 *Table 1: pooled results, stock v. fine-tuned* (from [stage_brev_pooled.csv](./stage_brev_pooled.csv))
 
@@ -48,7 +48,7 @@
 ### 2. Validation during training
 
 *Figure 2: validation recall per class at each checkpoint*
-![](./tune_stage_brev_recall.png)
+![](./stage_brev/tune_stage_brev_recall.png)
 
 - Shape of the curve (flat / rising / falling), best step, and what het/hom-alt recall did.
 - Note: validation uses 1000G labels, so hom-ref recall is understated; compare the shape, not the level.
