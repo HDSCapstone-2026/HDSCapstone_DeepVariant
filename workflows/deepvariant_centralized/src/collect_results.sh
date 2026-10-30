@@ -1,5 +1,5 @@
 #!/bin/bash
-# Collect a finished run's results into mentor_evidence/<label>/ and pack them as <label>.tar.gz.
+# Collect a finished run's results into training_evaluation_results/<label>/ and pack them as <label>.tar.gz.
 #   tables:  happy_<label>.csv (per-sample hap.py), <label>_pooled.csv, tune_<label>.csv, timing_<label>.csv
 #   figures: <label>_recall.png (stock vs fine-tuned), <label>_tune.png and tune_<label>_recall.png (validation curves)
 #   model:   best EMA checkpoint, ONNX, TensorRT engine;  vcfs: per-sample stock/fine-tuned VCFs
@@ -15,7 +15,7 @@ TEST=${2:-"1KGP test exomes"}
 RUN=${RUN:-last}
 HERE=$(dirname "$(readlink -f "$0")")
 BASE=${DV_SCRATCH:?set DV_SCRATCH first}
-EVID=$BASE/mentor_evidence
+EVID=$BASE/training_evaluation_results
 OUT=$EVID/$LABEL
 [ -e "$OUT" ] && { echo "$OUT already exists; pick a new label or remove it" >&2; exit 1; }
 mkdir -p "$OUT/model" "$OUT/vcfs" "$OUT/logs"
@@ -25,8 +25,8 @@ nextflow log "$RUN" -f workdir,name,status > "$LOG" || { echo "nextflow log $RUN
 # work dir of the last finished task whose name matches a pattern
 wd() { awk -F'\t' -v p="$1" '$2 ~ p && ($3 == "COMPLETED" || $3 == "CACHED") {w = $1} END {print w}' "$LOG"; }
 
-T=$(wd '^Train \(')
-E=$(wd '^ExportSavedModel \(')
+T=$(wd '^Train [(]')
+E=$(wd '^ExportSavedModel [(]')
 [ -n "$T" ] || { echo "no finished Train task in run $RUN" >&2; exit 1; }
 
 # ---- run notes ---------------------------------------------------------------------------
@@ -58,8 +58,8 @@ E=$(wd '^ExportSavedModel \(')
 # ---- model ---------------------------------------------------------------------------------
 CKPT=$(grep -h Exporting "$E/.command.err" 2>/dev/null | awk '{print $2}' | tail -1)
 [ -n "$CKPT" ] && cp "$T/$CKPT".* "$OUT/model/" 2>/dev/null
-O=$(wd '^ConvertOnnx \(');    [ -n "$O" ] && cp "$O"/*.onnx "$OUT/model/" 2>/dev/null
-B=$(wd '^BuildPbEngine \(');  [ -n "$B" ] && cp "$B"/*.eng  "$OUT/model/" 2>/dev/null
+O=$(wd '^ConvertOnnx [(]');    [ -n "$O" ] && cp "$O"/*.onnx "$OUT/model/" 2>/dev/null
+B=$(wd '^BuildPbEngine [(]');  [ -n "$B" ] && cp "$B"/*.eng  "$OUT/model/" 2>/dev/null
 cp "$T"/*.dataset_config.pbtxt "$T"/train_local.pbtxt "$T"/tune_local.pbtxt "$OUT/model/" 2>/dev/null
 
 # ---- per-sample VCFs (not the gVCFs) -------------------------------------------------------
@@ -96,8 +96,13 @@ set -u
 cd "$OUT"
 python "$HERE/plot_tune.py" "tune_$LABEL.txt" --out "tune_$LABEL" \
     --labels "1000G labels, $LABEL" --set "1KGP validation exomes (1000G labels)" > /dev/null
-python "$HERE/compare_runs.py" --run "$LABEL|happy_$LABEL.csv|tune_$LABEL.csv|$TEST" \
-    --out "$LABEL" --region "whole exome"
+# score the 1KGP test exomes (1000G truth) and GIAB HG001-HG007 (NIST truth) as separate groups
+H="happy_$LABEL.csv"
+{ head -1 "$H"; grep -vE '^(sample|HG00[1-7]),' "$H"; } > "happy_${LABEL}_1kgp.csv"
+{ head -1 "$H"; grep -E '^HG00[1-7],' "$H"; } > "happy_${LABEL}_giab.csv"
+RUNS=(--run "1KGP test|happy_${LABEL}_1kgp.csv|tune_$LABEL.csv|$TEST")
+[ "$(wc -l < "happy_${LABEL}_giab.csv")" -gt 1 ] && RUNS+=(--run "GIAB|happy_${LABEL}_giab.csv||HG001-HG007, NIST truth")
+python "$HERE/compare_runs.py" "${RUNS[@]}" --out "$LABEL" --region "whole exome"
 
 # per-process time and memory, from every trace file of this launch folder
 python - "$LABEL" logs/trace*.txt <<'EOF'
@@ -127,4 +132,4 @@ tar czf "$LABEL.tar.gz" "$LABEL"
 echo
 echo "wrote $OUT ($(du -sh "$OUT" | cut -f1)), packed as $EVID/$LABEL.tar.gz ($(du -sh "$LABEL.tar.gz" | cut -f1))"
 echo "check $OUT/run_notes.txt, then copy to your Mac with:"
-echo "  mkdir -p ~/mentor_evidence && rsync -av <instance name>:$EVID/$LABEL.tar.gz ~/mentor_evidence/"
+echo "  mkdir -p ~/training_evaluation_results && rsync -av <instance name>:$EVID/$LABEL.tar.gz ~/training_evaluation_results/"
