@@ -146,8 +146,12 @@ process DeepVariantCentralWesTrain {
       --shuffle-script ${params.shuffle_script}
     mkdir -p central_training_outputs
     CHECKPOINT_PREFIX=\$(basename ${checkpointPrefix})
-    cp ${base_checkpoint_index} ./\${CHECKPOINT_PREFIX}.index
-    cp ${base_checkpoint_data} ./\${CHECKPOINT_PREFIX}.data-00000-of-00001
+    if [[ ! "${base_checkpoint_index}" -ef "./\${CHECKPOINT_PREFIX}.index" ]]; then
+      cp "${base_checkpoint_index}" "./\${CHECKPOINT_PREFIX}.index"
+    fi
+    if [[ ! "${base_checkpoint_data}" -ef "./\${CHECKPOINT_PREFIX}.data-00000-of-00001" ]]; then
+      cp "${base_checkpoint_data}" "./\${CHECKPOINT_PREFIX}.data-00000-of-00001"
+    fi
     python3 ${projectDir}/scripts/rewrite_dataset_config.py \\
       --input ${train_datasets}/train.dataset_config.pbtxt --output train_local.dataset_config.pbtxt \\
       --name CENTRAL_train --tfrecord-pattern "\$(pwd)/${train_datasets}/train.shuffled*.tfrecord.gz"
@@ -242,8 +246,12 @@ process DeepVariantFedProxTrain {
       --name ${site_id}_tune --tfrecord-pattern "\$(pwd)/${tune_datasets}/${tuneGlob}"
 
     CHECKPOINT_PREFIX=\$(basename ${checkpointPrefix})
-    cp ${base_checkpoint_index} ./\${CHECKPOINT_PREFIX}.index
-    cp ${base_checkpoint_data} ./\${CHECKPOINT_PREFIX}.data-00000-of-00001
+    if [[ ! "${base_checkpoint_index}" -ef "./\${CHECKPOINT_PREFIX}.index" ]]; then
+      cp "${base_checkpoint_index}" "./\${CHECKPOINT_PREFIX}.index"
+    fi
+    if [[ ! "${base_checkpoint_data}" -ef "./\${CHECKPOINT_PREFIX}.data-00000-of-00001" ]]; then
+      cp "${base_checkpoint_data}" "./\${CHECKPOINT_PREFIX}.data-00000-of-00001"
+    fi
     export PYTHONPATH=\$(pwd)/deepvariant_source/source:\${PYTHONPATH:-}
     export TF_CPP_MIN_LOG_LEVEL=2
     ${singularity_executable} exec --nv --bind \$(pwd):\$(pwd),${projectDir}:${projectDir},\${TRAIN_DATASETS_PATH}:\${TRAIN_DATASETS_PATH},\${TUNE_DATASETS_PATH}:\${TUNE_DATASETS_PATH},\${DV_CONFIG_PATH}:\${DV_CONFIG_PATH} ${training_image} \\
