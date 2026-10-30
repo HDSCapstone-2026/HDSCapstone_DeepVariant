@@ -737,6 +737,7 @@ process StreamMakeExamples {
     cp ${example_info} example_info.json
     for s in *.tfrecord-*.gz; do gzip -t "\$s"; done
     rm -f reads.bam reads.bam.bai
+    rm -f \$(readlink -f ${cram}) \$(readlink -f ${crai})
     """
 }
 
