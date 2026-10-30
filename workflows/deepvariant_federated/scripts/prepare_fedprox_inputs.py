@@ -82,6 +82,8 @@ def main() -> int:
     schema = {
         "schema_hash": manifest["schema_hash"],
         "bundle_schema_version": manifest["bundle_schema_version"],
+        "optimizer_state_policy": manifest["optimizer_state_policy"],
+        "ema_inference_policy": manifest["ema_inference_policy"],
         "deepvariant_version": manifest["deepvariant_version"],
         "container_image_digest": manifest["container_image_digest"],
         "dv_config_sha256": manifest["dv_config_sha256"],
