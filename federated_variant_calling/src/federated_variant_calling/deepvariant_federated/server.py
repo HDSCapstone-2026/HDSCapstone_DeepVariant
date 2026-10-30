@@ -91,6 +91,21 @@ def _load_initial_bundle(bundle: Path, schema: dict[str, Any], schema_hash: str)
     return arrays, manifest
 
 
+def _is_official_round_zero_seed(manifest: dict[str, Any], fed_config: dict[str, Any]) -> bool:
+    initialization_role = fed_config["checkpoint"]["initialization_role"]
+    official_seed_ids = {initialization_role}
+    if fed_config["experiment"]["id"] == "wes_deepvariant_fedprox_stage35_v1":
+        official_seed_ids.add(f"{initialization_role}_stage35_seed")
+    return (
+        manifest.get("source_checkpoint_id") in official_seed_ids
+        and manifest.get("checkpoint_id") in official_seed_ids
+        and manifest.get("round_id") == 0
+        and manifest.get("eligible_examples") == 0
+        and manifest.get("site_id") is None
+        and manifest.get("attempt_id") is None
+    )
+
+
 def _build_callbacks(server_config: dict[str, Any], fed_config: dict[str, Any], schema: dict[str, Any],
                      schema_hash: str):
     root = Path(server_config["model_root"]).expanduser().resolve(strict=False)
@@ -259,13 +274,7 @@ def run(server_config_path: Path) -> Any:
     legacy_seed_config = json.loads(json.dumps(fed_config))
     legacy_seed_config.get("training", {}).pop("freeze_through", None)
     legacy_seed_hash = canonical_config_hash(legacy_seed_config)
-    is_official_round_zero_seed = (
-        manifest.get("source_checkpoint_id") == fed_config["checkpoint"]["initialization_role"]
-        and manifest.get("round_id") == 0
-        and manifest.get("eligible_examples") == 0
-        and manifest.get("site_id") is None
-        and manifest.get("attempt_id") is None
-    )
+    is_official_round_zero_seed = _is_official_round_zero_seed(manifest, fed_config)
     accepted_config_hashes = {expected_config_hash}
     if is_official_round_zero_seed:
         accepted_config_hashes.add(legacy_seed_hash)
