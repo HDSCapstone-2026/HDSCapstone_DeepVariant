@@ -1,6 +1,15 @@
 #!/bin/bash
 set -euo pipefail
 
+# ===== Fill in for your account =====
+P="HDSCapstone_DeepVariant/workflows/deepvariant_centralized"
+SCRATCH_DIR="/home/ubuntu/workspace/$P" 
+CONDA_SH="/home/ubuntu/workspace/miniforge3/etc/profile.d/conda.sh"          
+# ====================================
+[[ -n "$SCRATCH_DIR" ]] || { echo "Set SCRATCH_DIR at the top of environment_setup.sh" >&2; exit 1; }
+mkdir -p "$SCRATCH_DIR"
+cd "$SCRATCH_DIR"
+
 # ---- system prerequisites (fresh Brev instance) ----------------------------------
 if ! java -version 2>&1 | grep -q 'version "21'; then
     sudo apt-get update && sudo apt-get install -y openjdk-21-jre-headless wget
@@ -18,14 +27,19 @@ if [ ! -d "$MF" ]; then
     bash /tmp/mf.sh -b -p "$MF" && "$MF/bin/conda" init bash
 fi
 
-# ===== Fill in for your account =====
-P="HDSCapstone_DeepVariant/workflows/deepvariant_centralized"
-SCRATCH_DIR="/home/ubuntu/workspace/$P" 
-CONDA_SH="/home/ubuntu/workspace/miniforge3/etc/profile.d/conda.sh"          
-# ====================================
-[[ -n "$SCRATCH_DIR" ]] || { echo "Set SCRATCH_DIR at the top of environment_setup.sh" >&2; exit 1; }
-mkdir -p "$SCRATCH_DIR"
-cd "$SCRATCH_DIR"
+
+# ---- ~/.bashrc: DV_SCRATCH, DV_CONDA_SH, PATH (once) -------------------------------
+HERE=$(dirname "$(readlink -f "$0")")                 # folder holding this script and dv_wes_pipeline.nf
+if ! grep -q '# >>> dv_wes >>>' ~/.bashrc; then
+    cat >> ~/.bashrc <<EOF
+# >>> dv_wes >>>
+export DV_SCRATCH=$HERE
+export DV_CONDA_SH=$MF/etc/profile.d/conda.sh
+export PATH=\$DV_SCRATCH/bin:\$PATH
+# <<< dv_wes <<<
+EOF
+fi
+export DV_SCRATCH=$HERE DV_CONDA_SH=$MF/etc/profile.d/conda.sh
 
 source "$CONDA_SH"
 
