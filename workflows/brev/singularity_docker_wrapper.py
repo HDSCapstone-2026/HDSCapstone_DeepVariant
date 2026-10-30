@@ -95,6 +95,31 @@ def main() -> int:
     if not any(destination == cwd for _, destination, _ in binds):
         binds.append((cwd, cwd, "rw"))
 
+    # Checkpoint validation runs inside this same Docker image and calls the
+    # wrapper again to execute DeepVariant tools. The nested container already
+    # has the image filesystem, GPU access, and the outer call's bind mounts;
+    # trying to start another Docker container from inside it fails because
+    # the Docker CLI/daemon are host services. Allow same-image nested calls
+    # to execute directly, but reject bind remapping that the current container
+    # cannot honor.
+    if os.environ.get("DVFED_BREV_ACTIVE_IMAGE") == reference:
+        for source, destination, _mode in binds:
+            if source != destination:
+                raise SystemExit(
+                    "nested same-image execution cannot remap bind paths: "
+                    f"{source}:{destination}"
+                )
+            if not Path(destination).exists():
+                raise SystemExit(
+                    "nested same-image execution cannot access requested bind: "
+                    f"{destination}"
+                )
+        nested_env = os.environ.copy()
+        for value in envs:
+            key, setting = value.split("=", 1)
+            nested_env[key] = setting
+        return subprocess.run(command, cwd=cwd, env=nested_env, check=False).returncode
+
     inspect = subprocess.run(["docker", "image", "inspect", reference],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if inspect.returncode:
@@ -108,7 +133,7 @@ def main() -> int:
     # and the Docker default closes stdin even when the caller provides a pipe.
     docker = ["docker", "run", "--rm", "--init", "--interactive", "--entrypoint", "", "--user", f"{os.getuid()}:{os.getgid()}",
               "--workdir", cwd, "--shm-size", "8g", "--env", "HOME=/tmp/dvfed-brev-home",
-              "--env", "TMPDIR=/tmp"]
+              "--env", "TMPDIR=/tmp", "--env", f"DVFED_BREV_ACTIVE_IMAGE={reference}"]
     if use_gpu:
         docker.extend(["--gpus", "all"])
     for source, destination, mode in binds:
