@@ -410,7 +410,8 @@ def finalize(repo: Path, private: Path, stage_out: Path, audit: Path,
                 "training_image": str(image_paths["training"]), "singularity": str(wrapper)}
     val_runtime_text = yaml.safe_dump(val_data, sort_keys=False)
     if val_runtime.exists():
-        if val_runtime.read_text(encoding="utf-8") != val_runtime_text:
+        existing_val_data = yaml.safe_load(val_runtime.read_text(encoding="utf-8"))
+        if existing_val_data != val_data:
             raise SystemExit(f"existing checkpoint runtime config differs: {val_runtime}")
     else:
         val_runtime.write_text(val_runtime_text, encoding="utf-8")
@@ -457,7 +458,8 @@ def finalize(repo: Path, private: Path, stage_out: Path, audit: Path,
         raise SystemExit(f"RTG reference template is missing: {eval_cfg['sdf']}")
     evaluation_runtime_text = yaml.safe_dump(eval_cfg, sort_keys=False)
     if evaluation_runtime.exists():
-        if evaluation_runtime.read_text(encoding="utf-8") != evaluation_runtime_text:
+        existing_eval_cfg = yaml.safe_load(evaluation_runtime.read_text(encoding="utf-8"))
+        if existing_eval_cfg != eval_cfg:
             raise SystemExit(f"existing evaluation runtime config differs: {evaluation_runtime}")
     else:
         evaluation_runtime.write_text(evaluation_runtime_text, encoding="utf-8")
