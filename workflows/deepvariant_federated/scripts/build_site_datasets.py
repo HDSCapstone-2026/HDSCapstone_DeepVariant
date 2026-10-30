@@ -13,8 +13,10 @@ from __future__ import annotations
 import argparse
 import csv
 from collections import defaultdict
+import gzip
 from pathlib import Path
 import re
+import struct
 import shutil
 import subprocess
 import sys
@@ -49,6 +51,48 @@ def run(command: list[str]) -> None:
     subprocess.run(command, check=True)
 
 
+def _skip_exact(stream, size: int, label: str) -> None:
+    remaining = size
+    while remaining:
+        chunk = stream.read(min(remaining, 1024 * 1024))
+        if not chunk:
+            raise SystemExit(f"truncated TFRecord frame in {label}")
+        remaining -= len(chunk)
+
+
+def count_tfrecord_examples(paths: list[Path]) -> int:
+    """Count framed records without running the expensive external shuffle."""
+    total = 0
+    for path in paths:
+        count = 0
+        try:
+            with gzip.open(path, "rb") as stream:
+                while True:
+                    length_bytes = stream.read(8)
+                    if not length_bytes:
+                        break
+                    if len(length_bytes) != 8:
+                        raise SystemExit(f"truncated TFRecord length in {path}")
+                    _skip_exact(stream, 4, str(path))  # length CRC
+                    payload_size = struct.unpack("<Q", length_bytes)[0]
+                    _skip_exact(stream, payload_size, str(path))
+                    _skip_exact(stream, 4, str(path))  # payload CRC
+                    count += 1
+        except (OSError, EOFError) as exc:
+            raise SystemExit(f"could not read TFRecord shard {path}: {exc}") from exc
+        if count < 1:
+            raise SystemExit(f"TFRecord shard contains no examples: {path}")
+        total += count
+    return total
+
+
+def link_or_copy(source: Path, destination: Path) -> None:
+    try:
+        destination.hardlink_to(source)
+    except OSError:
+        shutil.copy2(source, destination)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     for name in ("train-manifest", "validation-manifest", "reference", "parabricks-reference", "reference-fai",
@@ -60,9 +104,19 @@ def main() -> int:
     ap.add_argument("--threads", type=int, default=8)
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--expected-build", required=True)
+    ap.add_argument("--reuse-train-examples-dir", type=Path)
+    ap.add_argument("--skip-shuffle", action="store_true",
+                    help="use the original TFRecord shards directly (the centralized WES path does this)")
     args = ap.parse_args()
 
     root = args.input_allowlist_root.expanduser().resolve(strict=True)
+    reuse_train_dir = None
+    if args.reuse_train_examples_dir is not None:
+        reuse_train_dir = args.reuse_train_examples_dir.expanduser().resolve(strict=True)
+        if not reuse_train_dir.is_dir() or not within(reuse_train_dir, root):
+            raise SystemExit("reused training examples must be a directory inside the site input allowlist")
+        if not args.skip_shuffle:
+            raise SystemExit("reusing train examples requires --skip-shuffle")
     runtime_root = args.runtime_allowlist_root.expanduser().resolve(strict=True)
     output = args.output_dir.expanduser().resolve(strict=False)
     for label, path in (("train manifest", args.train_manifest), ("validation manifest", args.validation_manifest),
@@ -119,68 +173,109 @@ def main() -> int:
             group["confident_beds"].append(values["confident_bed"])
             group["regions"].add(region)
 
-        for sample_id, group in grouped.items():
-            sample = re.sub(r"[^A-Za-z0-9_.-]", "_", sample_id)
-            sample_dir = target_dir / sample
-            sample_dir.mkdir()
-            static = group["static"]
-            cram = sample_dir / "reads.cram"
-            cram_index = sample_dir / "reads.cram.crai"
-            cram.symlink_to(static["cram_path"])
-            cram_index.symlink_to(static["cram_index_path"])
-            bam = sample_dir / "reads.bam"
-            run([str(args.samtools), "view", "-b", "-@", str(args.threads), "-T",
-                 str(args.reference), "-o", str(bam), str(cram)])
-            run([str(args.samtools), "index", "-@", str(args.threads), str(bam)])
-            truth = sample_dir / "truth.vcf.gz"
-            truth_index = sample_dir / "truth.vcf.gz.tbi"
-            confident = sample_dir / "confident.bed"
-            truth.symlink_to(static["truth_vcf"])
-            truth_index.symlink_to(static["truth_vcf_index"])
-            merged_targets = sample_dir / "capture_targets.bed"
-            merge_bed_files(group["target_beds"], merged_targets, args.reference_fai)
-            merge_bed_files(group["confident_beds"], confident, args.reference_fai)
-            example_prefix = sample_dir / "examples.tfrecord.gz"
-            bind = f"{root}:{root},{output}:{output}"
-            command = [str(args.singularity), "exec", "--nv", "--bind", bind,
-                       str(args.make_examples_image), "pbrun", "make_examples",
-                       "--ref", str(args.parabricks_reference), "--reads", str(bam),
-                       "--truth-variants", str(truth), "--confident-regions", str(confident),
-                       "--interval-file", str(merged_targets), "--use-wes-model",
-                       "--examples", str(example_prefix),
-                       "--disable-use-window-selector-model", "--channel-insert-size",
-                       "--num-gpus", "1", "--num-streams-per-gpu", "2",
-                       "--num-cpu-threads-per-stream", str(max(1, args.threads // 2))]
-            run(command)
-            shards = sorted(sample_dir.glob("examples.tfrecord-*.gz"))
-            if not shards or any(not shard.is_file() or shard.stat().st_size == 0 for shard in shards):
-                raise SystemExit(f"Parabricks emitted no complete example shards for {sample_id}")
-            examples.extend(shards)
-            # The BAM is only an input to make_examples. Remove this large
-            # temporary immediately, keeping only the compressed examples
-            # needed for the subsequent shuffle.
-            bam.unlink(missing_ok=True)
-            Path(f"{bam}.bai").unlink(missing_ok=True)
-            Path(f"{bam}.csi").unlink(missing_ok=True)
+        if role == "train" and reuse_train_dir is not None:
+            expected_samples = {re.sub(r"[^A-Za-z0-9_.-]", "_", sample_id) for sample_id in grouped}
+            actual_samples = {path.name for path in reuse_train_dir.iterdir() if path.is_dir()}
+            if actual_samples != expected_samples:
+                raise SystemExit(
+                    f"reused train sample folders differ from the manifest: "
+                    f"missing={sorted(expected_samples - actual_samples)}, "
+                    f"unexpected={sorted(actual_samples - expected_samples)}"
+                )
+            for sample in sorted(expected_samples):
+                source_dir = reuse_train_dir / sample
+                shards = sorted(source_dir.glob("examples.tfrecord-*-of-*.gz"))
+                shard_indices = []
+                for shard in shards:
+                    match = re.fullmatch(r"examples\.tfrecord-(\d+)-of-(\d+)\.gz", shard.name)
+                    if not match or not within(shard, root) or shard.stat().st_size == 0:
+                        raise SystemExit(f"invalid or out-of-root reused shard: {shard}")
+                    shard_indices.append((int(match.group(1)), int(match.group(2))))
+                if len(shards) != 4 or set(shard_indices) != {(i, 4) for i in range(4)}:
+                    raise SystemExit(f"expected four complete train shards for {sample}, found {len(shards)}")
+                for shard in shards:
+                    destination = target_dir / f"train.{sample}.{shard.name}"
+                    link_or_copy(shard, destination)
+                    examples.append(destination)
+        else:
+            for sample_id, group in grouped.items():
+                sample = re.sub(r"[^A-Za-z0-9_.-]", "_", sample_id)
+                sample_dir = target_dir / sample
+                sample_dir.mkdir()
+                static = group["static"]
+                cram = sample_dir / "reads.cram"
+                cram_index = sample_dir / "reads.cram.crai"
+                cram.symlink_to(static["cram_path"])
+                cram_index.symlink_to(static["cram_index_path"])
+                bam = sample_dir / "reads.bam"
+                run([str(args.samtools), "view", "-b", "-@", str(args.threads), "-T",
+                     str(args.reference), "-o", str(bam), str(cram)])
+                run([str(args.samtools), "index", "-@", str(args.threads), str(bam)])
+                truth = sample_dir / "truth.vcf.gz"
+                truth_index = sample_dir / "truth.vcf.gz.tbi"
+                confident = sample_dir / "confident.bed"
+                truth.symlink_to(static["truth_vcf"])
+                truth_index.symlink_to(static["truth_vcf_index"])
+                merged_targets = sample_dir / "capture_targets.bed"
+                merge_bed_files(group["target_beds"], merged_targets, args.reference_fai)
+                merge_bed_files(group["confident_beds"], confident, args.reference_fai)
+                example_prefix = sample_dir / "examples.tfrecord.gz"
+                bind = f"{root}:{root},{output}:{output}"
+                command = [str(args.singularity), "exec", "--nv", "--bind", bind,
+                           str(args.make_examples_image), "pbrun", "make_examples",
+                           "--ref", str(args.parabricks_reference), "--reads", str(bam),
+                           "--truth-variants", str(truth), "--confident-regions", str(confident),
+                           "--interval-file", str(merged_targets), "--use-wes-model",
+                           "--examples", str(example_prefix),
+                           "--disable-use-window-selector-model", "--channel-insert-size",
+                           "--num-gpus", "1", "--num-streams-per-gpu", "2",
+                           "--num-cpu-threads-per-stream", str(max(1, args.threads // 2))]
+                run(command)
+                shards = sorted(sample_dir.glob("examples.tfrecord-*.gz"))
+                if not shards or any(not shard.is_file() or shard.stat().st_size == 0 for shard in shards):
+                    raise SystemExit(f"Parabricks emitted no complete example shards for {sample_id}")
+                examples.extend(shards)
+                bam.unlink(missing_ok=True)
+                Path(f"{bam}.bai").unlink(missing_ok=True)
+                Path(f"{bam}.csi").unlink(missing_ok=True)
 
         info = target_dir / "example_info.json"
         shutil.copyfile(args.example_info, info)
-        shuffle_prefix = target_dir / f"{role}.shuffled"
         dataset_config = target_dir / f"{role}.dataset_config.pbtxt"
-        # Match the centralized Cannon workflow: Parabricks shuffle can exit
-        # silently on this cluster, so use Google's pinned r1.10 Beam script
-        # in the configured dv_shuffle Python environment.
-        command = [str(args.shuffle_python), str(args.shuffle_script),
-                   f"--input_pattern_list={','.join(str(path) for path in examples)}",
-                   f"--output_pattern_prefix={shuffle_prefix}",
-                   f"--output_dataset_config_pbtxt={dataset_config}",
-                   f"--output_dataset_name={args.site_id}_{role}",
-                   "--runner=DirectRunner", "--direct_num_workers=1",
-                   "--job_server_timeout=600"]
-        run(command)
-        shuffled = sorted(target_dir.glob(f"{role}.shuffled*.tfrecord.gz"))
-        if not shuffled or not dataset_config.is_file() or dataset_config.stat().st_size == 0:
-            raise SystemExit(f"Parabricks shuffle did not emit a valid {role} dataset; no client update will be returned")
+        if args.skip_shuffle:
+            direct_examples = []
+            for shard in examples:
+                if shard.parent == target_dir:
+                    direct_examples.append(shard)
+                    continue
+                sample = shard.parent.name
+                destination = target_dir / f"{role}.{sample}.{shard.name}"
+                link_or_copy(shard, destination)
+                direct_examples.append(destination)
+            examples = direct_examples
+            num_examples = count_tfrecord_examples(examples)
+            record_pattern = target_dir / f"{role}*.tfrecord-*-of-*.gz"
+            dataset_config.write_text(
+                f'name: "{args.site_id}_{role}"\n'
+                f'tfrecord_path: "{record_pattern}"\n'
+                f'num_examples: {num_examples}\n',
+                encoding="utf-8",
+            )
+        else:
+            shuffle_prefix = target_dir / f"{role}.shuffled"
+            command = [str(args.shuffle_python), str(args.shuffle_script),
+                       f"--input_pattern_list={','.join(str(path) for path in examples)}",
+                       f"--output_pattern_prefix={shuffle_prefix}",
+                       f"--output_dataset_config_pbtxt={dataset_config}",
+                       f"--output_dataset_name={args.site_id}_{role}",
+                       "--runner=DirectRunner", "--direct_num_workers=1",
+                       "--job_server_timeout=600"]
+            run(command)
+            shuffled = sorted(target_dir.glob(f"{role}.shuffled*.tfrecord.gz"))
+            if not shuffled:
+                raise SystemExit(f"shuffle did not emit a valid {role} dataset; no client update will be returned")
+        if not dataset_config.is_file() or dataset_config.stat().st_size == 0:
+            raise SystemExit(f"dataset config is missing for {role}; no client update will be returned")
         config_text = dataset_config.read_text(encoding="utf-8")
         if "num_examples:" not in config_text or "tfrecord_path:" not in config_text:
             raise SystemExit(f"invalid DeepVariant dataset config: {dataset_config}")

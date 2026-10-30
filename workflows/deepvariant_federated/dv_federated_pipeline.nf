@@ -65,6 +65,8 @@ process PrepareTrainingDatasets {
     path 'site_datasets/tune'
 
     script:
+    def reuseTrainArg = params.reuse_train_examples_dir ? "--reuse-train-examples-dir ${params.reuse_train_examples_dir}" : ''
+    def skipShuffleArg = params.skip_tfrecord_shuffle?.toString()?.toBoolean() ? '--skip-shuffle' : ''
     """
     test -e ${config_marker}
     python3 ${projectDir}/scripts/validate_manifest.py ${train_manifest} --purpose ${manifest_purpose} \\
@@ -86,7 +88,7 @@ process PrepareTrainingDatasets {
       --make-examples-image ${make_examples_image} --samtools ${samtools_executable} \\
       --singularity ${singularity_executable} --shuffle-python ${shuffle_python} \\
       --shuffle-script ${shuffle_script} --runtime-allowlist-root ${runtime_allowlist_root} \\
-      --threads ${task.cpus}
+      --threads ${task.cpus} ${reuseTrainArg} ${skipShuffleArg}
     """
 }
 
@@ -207,6 +209,9 @@ process DeepVariantFedProxTrain {
 
     script:
     def checkpointPrefix = base_checkpoint_index.name.replaceFirst(/\.index$/, '')
+    def directTfrecords = params.skip_tfrecord_shuffle?.toString()?.toBoolean()
+    def trainGlob = directTfrecords ? 'train*.tfrecord-*-of-*.gz' : 'train.shuffled*.tfrecord.gz'
+    def tuneGlob = directTfrecords ? 'tune*.tfrecord-*-of-*.gz' : 'tune.shuffled*.tfrecord.gz'
     """
     set -euo pipefail
     test -e ${config_marker}
@@ -226,10 +231,10 @@ process DeepVariantFedProxTrain {
 
     python3 ${projectDir}/scripts/rewrite_dataset_config.py \\
       --input ${train_datasets}/train.dataset_config.pbtxt --output train_local.dataset_config.pbtxt \\
-      --name ${site_id}_train --tfrecord-pattern "\$(pwd)/${train_datasets}/train.shuffled*.tfrecord.gz"
+      --name ${site_id}_train --tfrecord-pattern "\$(pwd)/${train_datasets}/${trainGlob}"
     python3 ${projectDir}/scripts/rewrite_dataset_config.py \\
       --input ${tune_datasets}/tune.dataset_config.pbtxt --output tune_local.dataset_config.pbtxt \\
-      --name ${site_id}_tune --tfrecord-pattern "\$(pwd)/${tune_datasets}/tune.shuffled*.tfrecord.gz"
+      --name ${site_id}_tune --tfrecord-pattern "\$(pwd)/${tune_datasets}/${tuneGlob}"
 
     CHECKPOINT_PREFIX=\$(basename ${checkpointPrefix})
     cp ${base_checkpoint_index} ./\${CHECKPOINT_PREFIX}.index
