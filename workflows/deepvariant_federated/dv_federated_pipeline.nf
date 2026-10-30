@@ -251,12 +251,24 @@ process DeepVariantFedProxTrain {
       --name ${site_id}_tune --tfrecord-pattern "\$(pwd)/${tune_datasets}/${tuneGlob}"
 
     CHECKPOINT_PREFIX=\$(basename ${checkpointPrefix})
-    if [[ ! "${base_checkpoint_index}" -ef "./\${CHECKPOINT_PREFIX}.index" ]]; then
-      cp "${base_checkpoint_index}" "./\${CHECKPOINT_PREFIX}.index"
-    fi
-    if [[ ! "${base_checkpoint_data}" -ef "./\${CHECKPOINT_PREFIX}.data-00000-of-00001" ]]; then
-      cp "${base_checkpoint_data}" "./\${CHECKPOINT_PREFIX}.data-00000-of-00001"
-    fi
+    # Nextflow stages path inputs as symlinks. The Docker based Brev adapter
+    # binds this task directory, not the symlink targets under the site input
+    # root, so materialize checkpoint files inside the bound task directory.
+    materialize_checkpoint_file() {
+      local source_path="\$1"
+      local destination_path="\$2"
+      local temporary_path="\${destination_path}.copy.\$\$"
+      if [[ -L "\${destination_path}" ]]; then
+        cp -L -- "\${destination_path}" "\${temporary_path}"
+        mv -f -- "\${temporary_path}" "\${destination_path}"
+      elif [[ ! -s "\${destination_path}" ]]; then
+        cp -- "\${source_path}" "\${destination_path}"
+      fi
+      test -s "\${destination_path}"
+      [[ ! -L "\${destination_path}" ]]
+    }
+    materialize_checkpoint_file "${base_checkpoint_index}" "./\${CHECKPOINT_PREFIX}.index"
+    materialize_checkpoint_file "${base_checkpoint_data}" "./\${CHECKPOINT_PREFIX}.data-00000-of-00001"
     export PYTHONPATH=\${DEEPVARIANT_IMPORT_ROOT}:\${PYTHONPATH:-}
     export TF_CPP_MIN_LOG_LEVEL=2
     ${singularity_executable} exec --nv --bind \$(pwd):\$(pwd),${projectDir}:${projectDir},\${TRAIN_DATASETS_PATH}:\${TRAIN_DATASETS_PATH},\${TUNE_DATASETS_PATH}:\${TUNE_DATASETS_PATH},\${DV_CONFIG_PATH}:\${DV_CONFIG_PATH} ${training_image} \\
