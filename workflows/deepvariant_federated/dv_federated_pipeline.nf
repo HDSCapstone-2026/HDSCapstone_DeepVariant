@@ -217,13 +217,18 @@ process DeepVariantFedProxTrain {
     test -e ${config_marker}
     test -s ${base_checkpoint_index}
     test -s ${base_checkpoint_data}
+    ROUND_START_BUNDLE_PATH=\$(readlink -f "${round_start_bundle}")
+    TRAIN_DATASETS_PATH=\$(readlink -f "${train_datasets}")
+    TUNE_DATASETS_PATH=\$(readlink -f "${tune_datasets}")
+    DV_CONFIG_PATH=\$(readlink -f "${dv_config}")
+    test -s "\${ROUND_START_BUNDLE_PATH}/manifest.json"
     mkdir -p deepvariant_source client_training_outputs
     ${singularity_executable} exec --bind \$(pwd):\$(pwd),${projectDir}:${projectDir} ${training_image} \\
       cat /opt/deepvariant/bin/train.zip > deepvariant_source/train.zip
     python3 ${projectDir}/scripts/patch_deepvariant_fedprox.py \\
       --train-zip deepvariant_source/train.zip --source-root deepvariant_source/source \\
       --metadata deepvariant_source/fedprox_hook.json
-    ${singularity_executable} exec --nv --bind \$(pwd):\$(pwd),${projectDir}:${projectDir} ${training_image} \\
+    ${singularity_executable} exec --nv --bind \$(pwd):\$(pwd),${projectDir}:${projectDir},\${ROUND_START_BUNDLE_PATH}:\${ROUND_START_BUNDLE_PATH} ${training_image} \\
       python3 ${projectDir}/scripts/prepare_fedprox_inputs.py \\
         --bundle ${round_start_bundle} --output-npz round_start.npz --output-schema round_start.schema.json \\
         --expected-schema-hash ${params.schema_hash} \\
@@ -241,7 +246,7 @@ process DeepVariantFedProxTrain {
     cp ${base_checkpoint_data} ./\${CHECKPOINT_PREFIX}.data-00000-of-00001
     export PYTHONPATH=\$(pwd)/deepvariant_source/source:\${PYTHONPATH:-}
     export TF_CPP_MIN_LOG_LEVEL=2
-    ${singularity_executable} exec --nv --bind \$(pwd):\$(pwd),${projectDir}:${projectDir} ${training_image} \\
+    ${singularity_executable} exec --nv --bind \$(pwd):\$(pwd),${projectDir}:${projectDir},\${TRAIN_DATASETS_PATH}:\${TRAIN_DATASETS_PATH},\${TUNE_DATASETS_PATH}:\${TUNE_DATASETS_PATH},\${DV_CONFIG_PATH}:\${DV_CONFIG_PATH} ${training_image} \\
       env PYTHONPATH=\$(pwd)/deepvariant_source/source \\
       python3 \$(pwd)/deepvariant_source/source/deepvariant/train.py \\
         --config=${dv_config}:exome \\
