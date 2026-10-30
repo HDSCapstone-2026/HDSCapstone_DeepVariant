@@ -1,0 +1,7 @@
+
+0 tune/f1_weighted=0.23109912872314453 tune/precision_het=0.0 tune/precision_homalt=0.0 tune/recall_het=0.0 tune/recall_homalt=0.0 tune/recall_homref=0.0
+ tune/f1_weighted=MirroredVariable:
+512 tune/f1_weighted=0.8806887865066528 tune/precision_het=0.883129894733429 tune/precision_homalt=0.8799805045127869 tune/recall_het=0.9718557000160217 tune/recall_homalt=0.9721817970275879 tune/recall_homref=0.6170559525489807
+ tune/f1_weighted=0.8806888 tune/f1_weighted=0.8806888
+896 tune/f1_weighted=0.8811225891113281 tune/precision_het=0.8831905722618103 tune/precision_homalt=0.8806200623512268 tune/recall_het=0.9722961187362671 tune/recall_homalt=0.9707645177841187 tune/recall_homref=0.6193172931671143
+ tune/f1_weighted=0.8811226 tune/f1_weighted=0.8811226

@@ -1,0 +1,35 @@
+label:      stage_brev
+collected:  2026-10-30 05:44 UTC on brev-7e0kd4c1
+run:        2026-10-30 00:07:08 5h 25m 11s suspicious_meninsky OK 20d6fd731d 0a5b2760-5918-42e3-a7fe-205f0d805e50 nextflow run /home/ubuntu/workspace/HDSCapstone_DeepVariant/workflows/deepvariant_centralized/dv_wes_pipeline.nf -profile brev -resume -with-trace trace_brev_giab.txt -with-report report_brev_giab.html
+git commit: 92e1773
+test set:   5 1KGP exomes, 1000G truth
+
+== tasks by process and status
+      1 BuildPbEngine	COMPLETED
+      1 ConvertOnnx	COMPLETED
+      2 CountExamples	COMPLETED
+      1 ExportSavedModel	COMPLETED
+     30 ExtractTruth	CACHED
+     30 FetchCram	CACHED
+      7 FetchCram	COMPLETED
+     24 HapPyEval	COMPLETED
+      5 IntersectConfidentBed	CACHED
+      7 IntersectConfidentBed	COMPLETED
+     24 ROCplot	COMPLETED
+     30 RegionBed	CACHED
+      7 RegionBed	COMPLETED
+     12 StreamCall	COMPLETED
+     25 StreamMakeExamples	COMPLETED
+      1 Train	COMPLETED
+
+== failed or skipped tasks (samples dropped after all retries)
+
+== freezing
+I1030 02:17:21.608184 137605221557376 train_frozen.py:40] FREEZE freeze_through=mixed10: 3 of 314 layers trainable, 6147 of 21810083 variables trainable
+
+== examples
+train: 485866
+tune: 124931
+
+== exported checkpoint
+Exporting checkpoints/ema/checkpoint-896-0.88112-1

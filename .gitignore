@@ -45,3 +45,6 @@ workflows/deepvariant_centralized/bin
 workflows/deepvariant_centralized/setup.log
 workflows/deepvariant_centralized/training_config
 workflows/deepvariant_centralized/runs
+workflows/deepvariant_centralized/training_evaluation_results/stage_brev/model
+workflows/deepvariant_centralized/training_evaluation_results/stage_brev/vcfs
+workflows/deepvariant_centralized/training_evaluation_results/*.tar.gz
