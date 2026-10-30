@@ -62,7 +62,7 @@ One line on hardware (Brev, 1× L40S) and wall-clock time.
 *Table 3: PASS calls and their QUAL, per-sample VCFs (12 test samples: 5 1KGP + GIAB HG001–HG007)*
 
 | Model | PASS calls per sample| PASS calls with QUAL < 10 | Median QUAL |
-|---|---|---|---|---|
+|---|---|---|---|
 | Stock | 22,100–27,700 | 77–146 per sample (0.3–0.6%) | 24.8 |
 | Finetuned | 22,000–27,500 | 11,761–14,328 per sample (47–55%) | 9.9–10.0 |
 
