@@ -1,4 +1,4 @@
-# Fine-tuning Results (WES): Step 7, whole-cohort head-only
+# Fine-tuning Results (WES): (staging test) head-only
 
 -  The DeepVariant 1.10 WES model was finetuned on 1000Genomes exomes (1KGP labels), training only the final classification layer, and tested it against stock on 5 held-out 1KGP exomes (1KGP truth) and on GIAB HG001–HG007 (NIST truth). 
 -  **Staging run summary:** 
