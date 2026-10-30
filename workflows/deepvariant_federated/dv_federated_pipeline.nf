@@ -232,6 +232,10 @@ process DeepVariantFedProxTrain {
     python3 ${projectDir}/scripts/patch_deepvariant_fedprox.py \\
       --train-zip deepvariant_source/train.zip --source-root deepvariant_source/source \\
       --metadata deepvariant_source/fedprox_hook.json
+    PATCHED_TRAIN_PY=\$(python3 -c 'import json,pathlib; print(pathlib.Path(json.load(open("deepvariant_source/fedprox_hook.json"))["source"]).resolve())')
+    test -s "\${PATCHED_TRAIN_PY}"
+    DEEPVARIANT_IMPORT_ROOT=\$(dirname "\$(dirname "\${PATCHED_TRAIN_PY}")")
+    test -s "\${DEEPVARIANT_IMPORT_ROOT}/deepvariant/train.py"
     ${singularity_executable} exec --nv --bind \$(pwd):\$(pwd),${projectDir}:${projectDir},\${ROUND_START_BUNDLE_PATH}:\${ROUND_START_BUNDLE_PATH} ${training_image} \\
       python3 ${projectDir}/scripts/prepare_fedprox_inputs.py \\
         --bundle ${round_start_bundle} --output-npz round_start.npz --output-schema round_start.schema.json \\
@@ -252,11 +256,11 @@ process DeepVariantFedProxTrain {
     if [[ ! "${base_checkpoint_data}" -ef "./\${CHECKPOINT_PREFIX}.data-00000-of-00001" ]]; then
       cp "${base_checkpoint_data}" "./\${CHECKPOINT_PREFIX}.data-00000-of-00001"
     fi
-    export PYTHONPATH=\$(pwd)/deepvariant_source/source:\${PYTHONPATH:-}
+    export PYTHONPATH=\${DEEPVARIANT_IMPORT_ROOT}:\${PYTHONPATH:-}
     export TF_CPP_MIN_LOG_LEVEL=2
     ${singularity_executable} exec --nv --bind \$(pwd):\$(pwd),${projectDir}:${projectDir},\${TRAIN_DATASETS_PATH}:\${TRAIN_DATASETS_PATH},\${TUNE_DATASETS_PATH}:\${TUNE_DATASETS_PATH},\${DV_CONFIG_PATH}:\${DV_CONFIG_PATH} ${training_image} \\
-      env PYTHONPATH=\$(pwd)/deepvariant_source/source \\
-      python3 \$(pwd)/deepvariant_source/source/deepvariant/train.py \\
+      env PYTHONPATH=\${DEEPVARIANT_IMPORT_ROOT} \\
+      python3 \${PATCHED_TRAIN_PY} \\
         --config=${dv_config}:exome \\
         --config.init_checkpoint=\$(pwd)/\${CHECKPOINT_PREFIX} \\
         --config.train_dataset_pbtxt=\$(pwd)/train_local.dataset_config.pbtxt \\
