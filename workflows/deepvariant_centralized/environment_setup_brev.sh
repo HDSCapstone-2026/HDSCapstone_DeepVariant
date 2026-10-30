@@ -1,6 +1,23 @@
 #!/bin/bash
 set -euo pipefail
 
+# ---- system prerequisites (fresh Brev instance) ----------------------------------
+if ! java -version 2>&1 | grep -q 'version "21'; then
+    sudo apt-get update && sudo apt-get install -y openjdk-21-jre-headless wget
+    sudo update-alternatives --set java /usr/lib/jvm/java-21-openjdk-amd64/bin/java
+fi
+if ! command -v singularity >/dev/null; then
+    sudo add-apt-repository -y ppa:apptainer/ppa && sudo apt-get update && sudo apt-get install -y apptainer
+fi
+if ! command -v nextflow >/dev/null; then
+    (cd /tmp && curl -s https://get.nextflow.io | bash && sudo mv nextflow /usr/local/bin/)
+fi
+MF=/home/ubuntu/workspace/miniforge3
+if [ ! -d "$MF" ]; then
+    curl -L -o /tmp/mf.sh https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-Linux-x86_64.sh
+    bash /tmp/mf.sh -b -p "$MF" && "$MF/bin/conda" init bash
+fi
+
 # ===== Fill in for your account =====
 P="HDSCapstone_DeepVariant/workflows/deepvariant_centralized"
 SCRATCH_DIR="/home/ubuntu/workspace/$P" 
