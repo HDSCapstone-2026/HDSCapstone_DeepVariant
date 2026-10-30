@@ -3,7 +3,8 @@ set -euo pipefail
 
 # Finalize the private stage-35 runtime and launch the actual five-client,
 # two-round DeepVariant FedProx run followed by locked-test evaluation.
-REPO="${REPO:-$HOME/workspace/HDSCapstone_DeepVariant}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+REPO="${REPO:-$(cd "$SCRIPT_DIR/../.." && pwd -P)}"
 PRIVATE_ROOT="${PRIVATE_ROOT:-$HOME/workspace/dvfed-stage35}"
 REPO="$(cd "$REPO" && pwd -P)"
 PRIVATE_ROOT="$(cd "$PRIVATE_ROOT" && pwd -P)"

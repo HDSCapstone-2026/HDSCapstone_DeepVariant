@@ -21,6 +21,7 @@ import sys
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "federated_variant_calling" / "src"))
+from bed_utils import merge_bed_files
 
 from federated_variant_calling.schemas import path_is_within
 from federated_variant_calling.deepvariant_federated.config import (
@@ -95,8 +96,12 @@ def main() -> int:
         "models_to_evaluate",
     }
     bundle_keys = {"stock_bundle", "centralized_finetuned_bundle"}
-    if not isinstance(cfg, dict) or not required.issubset(cfg) or set(cfg) - (required | bundle_keys):
+    optional = {"evaluation_unit"}
+    if not isinstance(cfg, dict) or not required.issubset(cfg) or set(cfg) - (required | bundle_keys | optional):
         raise SystemExit(f"evaluation runtime config must contain {sorted(required)} and only optional bundle keys {sorted(bundle_keys)}")
+    evaluation_unit = cfg.get("evaluation_unit", "region")
+    if evaluation_unit not in {"region", "sample"}:
+        raise SystemExit("evaluation_unit must be region or sample")
     input_root = Path(cfg["input_allowlist_root"]).expanduser().resolve(strict=True)
     artifact_root = Path(cfg["artifact_allowlist_root"]).expanduser().resolve(strict=False)
     runtime_root = Path(cfg["runtime_allowlist_root"]).expanduser().resolve(strict=True)
@@ -256,29 +261,70 @@ def main() -> int:
         raise SystemExit("unsupported Parabricks caller settings")
     caller_settings_hash = hashlib.sha256(json.dumps(caller_settings, sort_keys=True,
                                                       separators=(",", ":")).encode()).hexdigest()
+    def manifest_path(row: dict[str, str], key: str) -> Path:
+        path = Path(row[key]).expanduser()
+        if not path.is_absolute():
+            path = benchmark.parent / path
+        path = path.resolve(strict=True)
+        if not path_is_within(path, input_root):
+            raise SystemExit(f"evaluation {key} escapes server input allowlist")
+        return path
+
+    evaluation_items = []
+    if evaluation_unit == "sample":
+        grouped: dict[str, dict[str, object]] = {}
+        for row in rows:
+            sample = row["sample_id"]
+            if row["reference_build"] != checkpoint_manifest["reference_build"]:
+                raise SystemExit(f"server benchmark reference build mismatch at {sample}/{row['region']}")
+            static = {key: manifest_path(row, key) for key in
+                      ("cram_path", "cram_index_path", "truth_vcf", "truth_vcf_index")}
+            group = grouped.setdefault(sample, {"row": row, "static": static,
+                                                "target_beds": [], "confident_beds": []})
+            if group["static"] != static:
+                raise SystemExit(f"server benchmark inputs change across windows for {sample}")
+            group["target_beds"].append(manifest_path(row, "target_bed"))
+            group["confident_beds"].append(manifest_path(row, "confident_bed"))
+        for sample, group in grouped.items():
+            row = group["row"]
+            region_root = run_root / "calls" / safe_name(sample) / "EXOME"
+            region_root.mkdir(parents=True)
+            target_bed = region_root / "capture_targets.bed"
+            confident_bed = region_root / "confident.bed"
+            merge_bed_files(group["target_beds"], target_bed, Path(cfg["reference_fai"]))
+            merge_bed_files(group["confident_beds"], confident_bed, Path(cfg["reference_fai"]))
+            evaluation_items.append({"row": row, "sample": sample, "region": "EXOME",
+                                     "region_root": region_root, "target_bed": target_bed,
+                                     "source_cram": group["static"]["cram_path"],
+                                     "cram_index": group["static"]["cram_index_path"]})
+    else:
+        for row in rows:
+            sample, region = row["sample_id"], row["region"]
+            if row["reference_build"] != checkpoint_manifest["reference_build"]:
+                raise SystemExit(f"server benchmark reference build mismatch at {sample}/{region}")
+            evaluation_items.append({"row": row, "sample": sample, "region": region,
+                                     "region_root": run_root / "calls" / safe_name(sample) / safe_name(region),
+                                     "source_cram": manifest_path(row, "cram_path"),
+                                     "cram_index": manifest_path(row, "cram_index_path")})
+
     vcf_rows = []
-    for row in rows:
-        sample = row["sample_id"]
-        region = row["region"]
-        if row["reference_build"] != checkpoint_manifest["reference_build"]:
-            raise SystemExit(f"server benchmark reference build mismatch at {sample}/{region}")
-        source_cram = Path(row["cram_path"]).expanduser()
-        if not source_cram.is_absolute():
-            source_cram = benchmark.parent / source_cram
-        source_cram = source_cram.resolve(strict=True)
-        cram_index = Path(row["cram_index_path"]).expanduser()
-        if not cram_index.is_absolute():
-            cram_index = benchmark.parent / cram_index
-        cram_index = cram_index.resolve(strict=True)
-        if not path_is_within(source_cram, input_root) or not path_is_within(cram_index, input_root):
-            raise SystemExit("evaluation CRAM or index escapes server input allowlist")
-        region_root = run_root / "calls" / safe_name(sample) / safe_name(region)
+    for item in evaluation_items:
+        row = item["row"]
+        sample = item["sample"]
+        region = item["region"]
+        source_cram = item["source_cram"]
+        cram_index = item["cram_index"]
+        region_root = item["region_root"]
+        region_root.mkdir(parents=True, exist_ok=True)
         cram_link = region_root / "reads.cram"
         crai_link = region_root / "reads.cram.crai"
         cram_link.symlink_to(source_cram)
         crai_link.symlink_to(cram_index)
         bam = region_root / "reads.bam"
-        run([cfg["samtools"], "view", "-b", "-T", cfg["reference"], "-o", str(bam), str(cram_link), region],
+        samtools_command = [cfg["samtools"], "view", "-b", "-T", cfg["reference"], "-o", str(bam), str(cram_link)]
+        if evaluation_unit == "region":
+            samtools_command.append(region)
+        run(samtools_command,
             log=region_root / "samtools.log")
         run([cfg["samtools"], "index", str(bam)], log=region_root / "samtools_index.log")
         for model_id, bundle_path, model_manifest, _ in model_bundles:
@@ -286,8 +332,11 @@ def main() -> int:
             model_dir.mkdir()
             gvcf = model_dir / f"{safe_name(sample)}.g.vcf.gz"
             command = [singularity, "exec", "--nv", "--bind", bind, cfg["parabricks_image"],
-                       "pbrun", "deepvariant", "--ref", cfg["parabricks_reference"], "--in-bam", str(bam),
-                       "-L", region]
+                       "pbrun", "deepvariant", "--ref", cfg["parabricks_reference"], "--in-bam", str(bam)]
+            if evaluation_unit == "sample":
+                command.extend(["--interval-file", str(item["target_bed"]), "--use-wes-model"])
+            else:
+                command.extend(["-L", region])
             if caller_settings["disable_small_model"]:
                 command.append("--disable-small-model")
             command.extend(["--gvcf", "--out-variants", str(gvcf),
@@ -326,16 +375,17 @@ def main() -> int:
                    "--hap-version", "0.3.14", "--config-hash", args.config_hash,
                    "--silo-assignments", cfg["silo_assignments"], "--relatedness-audit", cfg["relatedness_audit"],
                    "--silo-diagnostics", cfg["silo_diagnostics"], "--python-executable", cfg["happy_python"]]
-    hap_command.extend(["--config", cfg["federation_config"], "--required-models", *required_models])
+    hap_command.extend(["--config", cfg["federation_config"], "--required-models", *required_models,
+                        "--evaluation-unit", evaluation_unit])
     eval_log = run_root / "hap.py_controller.log"
     run(hap_command, log=eval_log)
     model_ids = [entry[0] for entry in model_bundles]
     metric_files = [path for model_id in model_ids
                     for path in sorted((happy_output / model_id).glob("*/*/metrics/metrics.csv"))]
-    expected_metric_count = len(rows) * len(model_ids)
+    expected_metric_count = len(evaluation_items) * len(model_ids)
     if (len(metric_files) != expected_metric_count
             or any(not path.is_file() or not path.stat().st_size for path in metric_files)):
-        raise SystemExit("hap.py normalized metrics were not produced for every model/sample/region")
+        raise SystemExit("hap.py normalized metrics were not produced for every model/evaluation unit")
     metrics_path = happy_output / "normalized_metrics.csv"
     with metrics_path.open("x", newline="", encoding="utf-8") as combined:
         writer = None
@@ -346,7 +396,7 @@ def main() -> int:
                     writer = csv.DictWriter(combined, fieldnames=reader.fieldnames)
                     writer.writeheader()
                 writer.writerows(reader)
-    print(json.dumps({"status": "completed", "split": args.split, "model_id": args.model_id,
+    print(json.dumps({"status": "completed", "split": args.split, "evaluation_unit": evaluation_unit, "model_id": args.model_id,
                       "models_evaluated": model_ids,
                       "round_id": args.round_id, "metrics_path": str(metrics_path),
                       "model_vcfs": str(model_vcfs), "output_root": str(happy_output)}, sort_keys=True))

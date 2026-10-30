@@ -36,6 +36,7 @@ def main() -> int:
     ap.add_argument("--momentum", required=True, type=float)
     ap.add_argument("--use-ema", required=True, choices=("true", "false"))
     ap.add_argument("--ema-momentum", required=True, type=float)
+    ap.add_argument("--freeze-through", required=True, choices=("none", "mixed8", "mixed10"))
     ap.add_argument("--learning-rate", required=True, type=float)
     ap.add_argument("--batch-size", required=True, type=int)
     ap.add_argument("--expected-epochs", required=True, type=int)
@@ -57,6 +58,31 @@ def main() -> int:
         raise SystemExit("checkpoint schema contains no FedProx trainable weights")
     if trainer.get("fedprox_loss_active") is not True or float(trainer.get("fedprox_mu", -1)) != args.mu:
         raise SystemExit("trainer did not attest the configured proximal objective")
+    if trainer.get("freeze_through") != args.freeze_through:
+        raise SystemExit("trainer did not use the configured DeepVariant freeze policy")
+    if (not isinstance(trainer.get("trainable_layer_count"), int)
+            or trainer["trainable_layer_count"] < 1
+            or not isinstance(trainer.get("trainable_variable_count"), int)
+            or trainer["trainable_variable_count"] < 1
+            or not isinstance(trainer.get("trainable_layer_names"), list)
+            or not trainer["trainable_layer_names"]
+            or not all(isinstance(name, str) and name for name in trainer["trainable_layer_names"])
+            or len(trainer["trainable_layer_names"]) != trainer["trainable_layer_count"]
+            or not isinstance(trainer.get("trainable_variable_names"), list)
+            or not trainer["trainable_variable_names"]
+            or not all(isinstance(name, str) and name for name in trainer["trainable_variable_names"])):
+        raise SystemExit("trainer omitted the trainable-layer/variable freeze audit")
+    active_trainable_names = trainer["trainable_variable_names"]
+    if (len(set(active_trainable_names)) != len(active_trainable_names)
+            or len(active_trainable_names) != trainer["trainable_variable_count"]):
+        raise SystemExit("trainer trainable variable names/count do not agree")
+    schema_trainable_names = {
+        item.get("model_variable_name") for item in variables
+        if item.get("variable_class") == "trainable_weight"
+    }
+    if not set(active_trainable_names).issubset(schema_trainable_names):
+        raise SystemExit("trainer reports a trainable variable outside the checkpoint schema")
+    active_trainable_names = set(active_trainable_names)
     if trainer.get("local_steps", 0) <= 0 or trainer.get("eligible_examples", 0) <= 0:
         raise SystemExit("trainer emitted no complete local update")
     if trainer.get("local_epochs", 0) < 1 or trainer.get("local_epochs", 0) > args.expected_epochs:
@@ -91,8 +117,17 @@ def main() -> int:
             raise SystemExit(f"round-start tensor is invalid: {item.get('name')}")
         if item.get("variable_class") == "trainable_weight":
             delta = current.astype(np.float64) - initial.astype(np.float64)
-            update_norm_squared += float(np.dot(delta.reshape(-1), delta.reshape(-1)))
-            proximal_variables += 1
+            if item.get("model_variable_name") in active_trainable_names:
+                update_norm_squared += float(np.dot(delta.reshape(-1), delta.reshape(-1)))
+                proximal_variables += 1
+            elif not np.array_equal(current, initial):
+                raise SystemExit(f"frozen model variable changed during local training: {item.get('name')}")
+        elif item.get("variable_class") == "non_trainable_model_state" and not np.array_equal(current, initial):
+            raise SystemExit(f"non-trainable model state changed during local training: {item.get('name')}")
+        elif item.get("variable_class") == "ema_inference_weight":
+            paired_name = item.get("paired_trainable_name", "").removeprefix("trainable/")
+            if paired_name not in active_trainable_names and not np.array_equal(current, initial):
+                raise SystemExit(f"EMA weight for a frozen layer changed during local training: {item.get('name')}")
         update_arrays[key] = current
         tensor_hashes[item["name"]] = hashlib.sha256(current.tobytes(order="C")).hexdigest()
     if proximal_variables == 0:
@@ -131,6 +166,7 @@ def main() -> int:
         "checkpoint_id": f"{args.site_id}-round-{args.round_id}-{args.attempt_id}",
         "source_global_model_id": args.round_start_checkpoint_id,
         "mu": args.mu,
+        "freeze_through": args.freeze_through,
         "eligible_examples": int(trainer["eligible_examples"]),
         "variable_names": [item["name"] for item in variables],
         "fedprox_loss_active": True,
@@ -148,6 +184,11 @@ def main() -> int:
             "momentum": args.momentum,
             "use_ema": args.use_ema == "true",
             "ema_momentum": args.ema_momentum,
+            "freeze_through": args.freeze_through,
+            "trainable_layer_count": int(trainer["trainable_layer_count"]),
+            "trainable_layer_names": trainer["trainable_layer_names"],
+            "trainable_variable_count": int(trainer["trainable_variable_count"]),
+            "trainable_variable_names": trainer["trainable_variable_names"],
             "learning_rate": args.learning_rate,
             "batch_size": args.batch_size,
             "update_norm": update_norm,

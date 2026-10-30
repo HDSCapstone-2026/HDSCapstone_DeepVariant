@@ -23,6 +23,9 @@ training:
   momentum: 0.9
   use_ema: true
   ema_momentum: 0.99
+  # Match the centralized WES cohort profile: freeze through mixed10 so only
+  # the classification head is trainable at each federated client.
+  freeze_through: mixed10
   fedprox_hook_status: implemented
 runtime:
   make_examples_image: nvcr.io/nvidia/clara/deepvariant_train:4.3.2-1

@@ -148,7 +148,9 @@ so it must be changed before use. Resolve the remaining optimizer, EMA,
 step-count, and checkpoint-selection settings from the actual checked-in WES
 process and record them in the experiment config. Both arms must use the same
 trainable variable set and compatible training settings. A frozen variable is
-not included in FedProx or aggregation.
+excluded from the FedProx penalty and must remain bitwise unchanged in every
+client update; it stays in the shared model bundle and therefore passes through
+the weighted aggregation unchanged.
 
 For the federated arm, each client starts every round from the immutable
 round-start global bundle and applies the FedProx local objective:

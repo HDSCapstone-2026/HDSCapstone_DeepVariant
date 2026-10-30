@@ -24,7 +24,7 @@ class DeepVariantSiteControllerAdapter(WorkflowAdapter):
         "silo_assignments", "relatedness_audit", "silo_diagnostics", "site_id", "round_id",
         "experiment_id", "config_hash", "round_start_checkpoint_id", "schema_hash", "mu",
         "local_epochs", "batch_size", "learning_rate", "optimizer", "momentum", "use_ema",
-        "ema_momentum", "make_examples_image", "training_image", "samtools_executable",
+        "ema_momentum", "freeze_through", "make_examples_image", "training_image", "samtools_executable",
         "singularity_executable", "shuffle_python", "shuffle_script", "reference_build",
         "nextflow_threads",
     }
@@ -106,7 +106,8 @@ class DeepVariantSiteControllerAdapter(WorkflowAdapter):
             argv.extend(["-c", str(brev_config)])
         argv.extend(["-work-dir", str(work_dir), "--action", "train",
                      "--federation_config", str(self.config_path), "--output_root", str(attempt_root),
-                     "--attempt_root", str(attempt_root), "--round_start_bundle", str(bundle_path),
+                     "--attempt_root", str(attempt_root), "--attempt_id", attempt_id,
+                     "--round_start_bundle", str(bundle_path),
                      "--shared_checkpoint_root", str(Path(shared_root).expanduser().resolve(strict=False))])
         for name in sorted(self.allowed_params - {"attempt_id", "round_start_bundle", "shared_checkpoint_root", "nextflow_threads"}):
             value = request.params.get(name)

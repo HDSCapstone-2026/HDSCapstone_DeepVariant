@@ -12,11 +12,14 @@ from __future__ import annotations
 
 import argparse
 import csv
+from collections import defaultdict
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
+
+from bed_utils import merge_bed_files
 
 
 def within(path: Path, root: Path) -> bool:
@@ -90,6 +93,7 @@ def main() -> int:
         target_dir = output / role
         target_dir.mkdir()
         examples = []
+        grouped: dict[str, dict[str, object]] = {}
         for row_no, row in enumerate(rows, 2):
             expected_split = "train" if role == "train" else "validation"
             if row.get("split") != expected_split or row.get("site_id") != args.site_id:
@@ -104,38 +108,60 @@ def main() -> int:
             if any(not within(path, root) for path in values.values()):
                 raise SystemExit(f"{manifest}:{row_no}: data path escapes the site allowlist")
 
-            sample = re.sub(r"[^A-Za-z0-9_.-]", "_", row["sample_id"])
-            region_tag = re.sub(r"[^A-Za-z0-9_.-]", "_", region)
-            sample_dir = target_dir / f"{sample}_{region_tag}"
+            sample_id = row["sample_id"]
+            static = {key: values[key] for key in ("cram_path", "cram_index_path", "truth_vcf", "truth_vcf_index")}
+            group = grouped.setdefault(sample_id, {
+                "static": static, "target_beds": [], "confident_beds": [], "regions": set(),
+            })
+            if group["static"] != static:
+                raise SystemExit(f"{manifest}:{row_no}: input paths change across windows for {sample_id}")
+            group["target_beds"].append(values["target_bed"])
+            group["confident_beds"].append(values["confident_bed"])
+            group["regions"].add(region)
+
+        for sample_id, group in grouped.items():
+            sample = re.sub(r"[^A-Za-z0-9_.-]", "_", sample_id)
+            sample_dir = target_dir / sample
             sample_dir.mkdir()
+            static = group["static"]
             cram = sample_dir / "reads.cram"
             cram_index = sample_dir / "reads.cram.crai"
-            cram.symlink_to(values["cram_path"])
-            cram_index.symlink_to(values["cram_index_path"])
+            cram.symlink_to(static["cram_path"])
+            cram_index.symlink_to(static["cram_index_path"])
             bam = sample_dir / "reads.bam"
-            run([str(args.samtools), "view", "-b", "-T", str(args.reference), "-o", str(bam), str(cram), region])
-            run([str(args.samtools), "index", str(bam)])
+            run([str(args.samtools), "view", "-b", "-@", str(args.threads), "-T",
+                 str(args.reference), "-o", str(bam), str(cram)])
+            run([str(args.samtools), "index", "-@", str(args.threads), str(bam)])
             truth = sample_dir / "truth.vcf.gz"
             truth_index = sample_dir / "truth.vcf.gz.tbi"
             confident = sample_dir / "confident.bed"
-            truth.symlink_to(values["truth_vcf"])
-            truth_index.symlink_to(values["truth_vcf_index"])
-            confident.symlink_to(values["confident_bed"])
+            truth.symlink_to(static["truth_vcf"])
+            truth_index.symlink_to(static["truth_vcf_index"])
+            merged_targets = sample_dir / "capture_targets.bed"
+            merge_bed_files(group["target_beds"], merged_targets, args.reference_fai)
+            merge_bed_files(group["confident_beds"], confident, args.reference_fai)
             example_prefix = sample_dir / "examples.tfrecord.gz"
             bind = f"{root}:{root},{output}:{output}"
             command = [str(args.singularity), "exec", "--nv", "--bind", bind,
                        str(args.make_examples_image), "pbrun", "make_examples",
                        "--ref", str(args.parabricks_reference), "--reads", str(bam),
                        "--truth-variants", str(truth), "--confident-regions", str(confident),
-                       "-L", region, "--examples", str(example_prefix),
+                       "--interval-file", str(merged_targets), "--use-wes-model",
+                       "--examples", str(example_prefix),
                        "--disable-use-window-selector-model", "--channel-insert-size",
                        "--num-gpus", "1", "--num-streams-per-gpu", "2",
                        "--num-cpu-threads-per-stream", str(max(1, args.threads // 2))]
             run(command)
             shards = sorted(sample_dir.glob("examples.tfrecord-*.gz"))
             if not shards or any(not shard.is_file() or shard.stat().st_size == 0 for shard in shards):
-                raise SystemExit(f"Parabricks emitted no complete example shards for {row['sample_id']} {region}")
+                raise SystemExit(f"Parabricks emitted no complete example shards for {sample_id}")
             examples.extend(shards)
+            # The BAM is only an input to make_examples. Remove this large
+            # temporary immediately, keeping only the compressed examples
+            # needed for the subsequent shuffle.
+            bam.unlink(missing_ok=True)
+            Path(f"{bam}.bai").unlink(missing_ok=True)
+            Path(f"{bam}.csi").unlink(missing_ok=True)
 
         info = target_dir / "example_info.json"
         shutil.copyfile(args.example_info, info)

@@ -218,7 +218,13 @@ The configured images are:
 
 Use the `exome` training config and the WES profile's `freeze_through=mixed10`,
 learning rate `0.0001`, and batch size `1024` as the centralized settings
-reference. Resolve optimizer, EMA, steps, and checkpoint-selection behavior
+reference. Federated client training applies the same `mixed10` layer freeze
+and preserves it in the EMA model, so only the classification head is updated.
+FedProx adds its round-start penalty to those same trainable head variables.
+The existing stock WES seed bundle from before this explicit freeze setting is
+accepted only as the round-zero official seed; every client update and later
+aggregate uses the current hash-bound freeze configuration.
+Resolve optimizer, EMA, steps, and checkpoint-selection behavior
 from the pinned WES process and record them before training. The federated
 The pilot config uses one local epoch per round and two central epochs as an
 initial matched-exposure target. Confirm actual optimizer steps and eligible

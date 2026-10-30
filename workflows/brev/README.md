@@ -116,8 +116,10 @@ The prior Cannon checkpoint evidence was tied to a different container image.
 This step drafts the tensor schema against the Brev Docker archive, creates an
 initial checkpoint candidate, runs DeepVariant restore/inference checks, then
 tests and promotes the FedProx training hook against that same exact image.
-The schema and config remain blocked until each evidence-backed promotion
-succeeds.
+The checkpoint gate remains unchanged. The FedProx check is rerun against the
+current patched trainer and configured `freeze_through` policy; if that gate
+was already `validated`, the refresh records versioned evidence while leaving
+its status unchanged.
 
 ```bash
 cd "$HOME/workspace/HDSCapstone_DeepVariant"
@@ -126,9 +128,10 @@ export PRIVATE_ROOT="$HOME/workspace/dvfed-stage35"
 bash "$REPO/workflows/brev/validate_stage35_compatibility.sh"
 ```
 
-These commands use the Brev GPU. They can take several minutes. A successful
-ending prints `checkpoint.gate_status: validated` and
-`fedprox_hook_status: validated`.
+These commands use the Brev GPU. They can take several minutes. Stage-35
+requires `freeze_through: mixed10`, matching centralized WES head-only
+finetuning. A successful ending prints both gate status values; refreshing
+FedProx evidence does not change an already-validated status.
 
 ## 4. Finalize and run the two-round federation and test evaluation
 

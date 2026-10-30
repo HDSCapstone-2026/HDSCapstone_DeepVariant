@@ -29,7 +29,7 @@ done
 mkdir -p "$MODEL_ROOT" "$PROBE_ROOT" "$EVIDENCE_DIR"
 TRAIN_SHA="$(sha256sum "$TRAINING_IMAGE" | awk '{print $1}')"
 CHECKPOINT_STATUS="$("$PY" -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))["checkpoint"]["gate_status"])' "$CONFIG")"
-FEDPROX_STATUS="$("$PY" -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))["training"]["fedprox_hook_status"])' "$CONFIG")"
+FREEZE_THROUGH="$("$PY" -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))["training"]["freeze_through"])' "$CONFIG")"
 
 if [[ "$CHECKPOINT_STATUS" == validated ]]; then
   FINAL_SCHEMA="$CHECKPOINT/federated_schema.json"
@@ -86,11 +86,6 @@ PY
     echo "No validated seed bundle matches $SCHEMA under $MODEL_ROOT" >&2
     exit 1
   }
-  if [[ "$FEDPROX_STATUS" == validated ]]; then
-    "$PY" "$FED/scripts/validate_config.py" "$CONFIG"
-    echo "Checkpoint and FedProx gates were already validated for this Brev runtime."
-    exit 0
-  fi
 else
   RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)"
   SCHEMA="$CHECKPOINT/federated_schema.draft_${RUN_ID}.json"
@@ -139,30 +134,28 @@ else
   SCHEMA="$FINAL_SCHEMA"
 fi
 
-if [[ "$FEDPROX_STATUS" != validated ]]; then
-  RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)"
-  PROBE="$PROBE_ROOT/run_${RUN_ID}"
-  mkdir -p "$PROBE"
-  "$WRAPPER" exec --bind "$REPO:$REPO" --bind "$PRIVATE_ROOT:$PRIVATE_ROOT" \
-    "$TRAINING_IMAGE" cat /opt/deepvariant/bin/train.zip > "$PROBE/train.zip"
-  "$PY" "$FED/scripts/patch_deepvariant_fedprox.py" \
-    --train-zip "$PROBE/train.zip" --source-root "$PROBE/source" \
-    --metadata "$PROBE/fedprox_hook.json"
-  TRAIN_PY="$(find "$PROBE/source" -type f -path '*/deepvariant/train.py' -print -quit)"
-  OBJECTIVE="$(find "$PROBE/source" -type f -path '*/deepvariant/fedprox_objective.py' -print -quit)"
-  [[ -s "$TRAIN_PY" && -s "$OBJECTIVE" ]] || { echo "FedProx patch output is incomplete" >&2; exit 1; }
-  FEDPROX_EVIDENCE="$PROBE/fedprox_hook_evidence.json"
-  "$WRAPPER" exec --nv --bind "$REPO:$REPO" --bind "$PRIVATE_ROOT:$PRIVATE_ROOT" \
-    "$TRAINING_IMAGE" python3 "$FED/scripts/validate_fedprox_hook.py" \
-    --patched-train-py "$TRAIN_PY" --objective-module "$OBJECTIVE" \
-    --patch-metadata "$PROBE/fedprox_hook.json" --schema "$SCHEMA" \
-    --initial-bundle "$CANDIDATE" --training-image-sha256 "$TRAIN_SHA" \
-    --output "$FEDPROX_EVIDENCE"
-  "$PY" "$FED/scripts/promote_fedprox_hook.py" \
-    --config "$CONFIG" --schema "$SCHEMA" --initial-bundle "$CANDIDATE" \
-    --evidence "$FEDPROX_EVIDENCE" --patch-metadata "$PROBE/fedprox_hook.json" \
-    --patched-train-py "$TRAIN_PY" --objective-module "$OBJECTIVE"
-fi
+RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)"
+PROBE="$PROBE_ROOT/run_${RUN_ID}"
+mkdir -p "$PROBE"
+"$WRAPPER" exec --bind "$REPO:$REPO" --bind "$PRIVATE_ROOT:$PRIVATE_ROOT" \
+  "$TRAINING_IMAGE" cat /opt/deepvariant/bin/train.zip > "$PROBE/train.zip"
+"$PY" "$FED/scripts/patch_deepvariant_fedprox.py" \
+  --train-zip "$PROBE/train.zip" --source-root "$PROBE/source" \
+  --metadata "$PROBE/fedprox_hook.json"
+TRAIN_PY="$(find "$PROBE/source" -type f -path '*/deepvariant/train.py' -print -quit)"
+OBJECTIVE="$(find "$PROBE/source" -type f -path '*/deepvariant/fedprox_objective.py' -print -quit)"
+[[ -s "$TRAIN_PY" && -s "$OBJECTIVE" ]] || { echo "FedProx patch output is incomplete" >&2; exit 1; }
+FEDPROX_EVIDENCE="$PROBE/fedprox_hook_evidence.json"
+"$WRAPPER" exec --nv --bind "$REPO:$REPO" --bind "$PRIVATE_ROOT:$PRIVATE_ROOT" \
+  "$TRAINING_IMAGE" python3 "$FED/scripts/validate_fedprox_hook.py" \
+  --patched-train-py "$TRAIN_PY" --objective-module "$OBJECTIVE" \
+  --patch-metadata "$PROBE/fedprox_hook.json" --schema "$SCHEMA" \
+  --initial-bundle "$CANDIDATE" --training-image-sha256 "$TRAIN_SHA" \
+  --freeze-through "$FREEZE_THROUGH" --output "$FEDPROX_EVIDENCE"
+"$PY" "$FED/scripts/promote_fedprox_hook.py" \
+  --config "$CONFIG" --schema "$SCHEMA" --initial-bundle "$CANDIDATE" \
+  --evidence "$FEDPROX_EVIDENCE" --patch-metadata "$PROBE/fedprox_hook.json" \
+  --patched-train-py "$TRAIN_PY" --objective-module "$OBJECTIVE"
 
 "$PY" "$FED/scripts/validate_config.py" "$CONFIG"
 grep -A3 '^checkpoint:' "$CONFIG"

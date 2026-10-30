@@ -46,6 +46,8 @@ def run(command: list[str]) -> None:
 def initialize(repo: Path, private: Path) -> None:
     source_config = repo / "workflows/deepvariant_federated/config/federation.stage35.yaml"
     config = yaml.safe_load(source_config.read_text(encoding="utf-8"))
+    if config.get("training", {}).get("freeze_through") != "mixed10":
+        raise SystemExit("stage-35 Brev E2E must match centralized WES freeze_through=mixed10")
     roots = {}
     for owner in OWNERS:
         root = private / "roots" / owner / "inputs"
@@ -82,6 +84,14 @@ def initialize(repo: Path, private: Path) -> None:
         for section, values in expected_paths.items():
             if any(existing.get(section, {}).get(key) != value for key, value in values.items()):
                 raise SystemExit(f"existing private config paths differ from this Brev root; use a new private root: {private_config}")
+        # Refresh only the algorithm setting carried by the new source config.
+        # Keep the private evidence-backed gate statuses and all private paths.
+        if existing.get("training", {}).get("freeze_through") != config["training"]["freeze_through"]:
+            existing.setdefault("training", {})["freeze_through"] = config["training"]["freeze_through"]
+            temp_config = private_config.with_name(private_config.name + ".tmp")
+            temp_config.write_text(yaml.safe_dump(existing, sort_keys=False), encoding="utf-8")
+            temp_config.chmod(0o440)
+            os.replace(temp_config, private_config)
         config = existing
     else:
         private_config.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
@@ -346,6 +356,7 @@ def finalize(repo: Path, private: Path, stage_out: Path, audit: Path,
     # config is created only after manifest roots and runtime images exist.
     for site in SITES:
         site_root = inputs[site]
+        site_ckpt = site_root / "checkpoints/wes_pretrained"
         site_exp = private / "experiments" / config["experiment"]["id"]
         runtime_cfg = {
             "site_id": site,
@@ -397,8 +408,13 @@ def finalize(repo: Path, private: Path, stage_out: Path, audit: Path,
                 "base_checkpoint_index": str(server_ckpt / "deepvariant.wes.ckpt.index"),
                 "base_checkpoint_data": str(server_ckpt / "deepvariant.wes.ckpt.data-00000-of-00001"),
                 "training_image": str(image_paths["training"]), "singularity": str(wrapper)}
-    val_runtime.write_text(yaml.safe_dump(val_data, sort_keys=False), encoding="utf-8")
-    val_runtime.chmod(0o440)
+    val_runtime_text = yaml.safe_dump(val_data, sort_keys=False)
+    if val_runtime.exists():
+        if val_runtime.read_text(encoding="utf-8") != val_runtime_text:
+            raise SystemExit(f"existing checkpoint runtime config differs: {val_runtime}")
+    else:
+        val_runtime.write_text(val_runtime_text, encoding="utf-8")
+        val_runtime.chmod(0o440)
 
     evaluation_runtime = server / "evaluation_runtime.stage35.yaml"
     eval_cfg = {
@@ -407,6 +423,7 @@ def finalize(repo: Path, private: Path, stage_out: Path, audit: Path,
         "runtime_allowlist_root": str(runtime),
         "output_root": str(server_out / "artifacts/evaluation"),
         "models_to_evaluate": ["stock", "federated_final"],
+        "evaluation_unit": "sample",
         "federation_config": str(private_config),
         "benchmark_manifest": str(global_manifest), "reference_build": "GRCh38",
         "reference": str(server / "reference/GRCh38_full.fa"),
@@ -438,13 +455,22 @@ def finalize(repo: Path, private: Path, stage_out: Path, audit: Path,
             shutil.copytree(bootstrap_sdf, sdf_path)
     if not Path(eval_cfg["sdf"]).is_dir():
         raise SystemExit(f"RTG reference template is missing: {eval_cfg['sdf']}")
-    evaluation_runtime.write_text(yaml.safe_dump(eval_cfg, sort_keys=False), encoding="utf-8")
-    evaluation_runtime.chmod(0o440)
+    evaluation_runtime_text = yaml.safe_dump(eval_cfg, sort_keys=False)
+    if evaluation_runtime.exists():
+        if evaluation_runtime.read_text(encoding="utf-8") != evaluation_runtime_text:
+            raise SystemExit(f"existing evaluation runtime config differs: {evaluation_runtime}")
+    else:
+        evaluation_runtime.write_text(evaluation_runtime_text, encoding="utf-8")
+        evaluation_runtime.chmod(0o440)
 
     roots = json.loads((private / "storage_input_roots.json").read_text(encoding="utf-8"))
     proxy_map = server / "audits/stage35/trusted_flower_proxy_site_map.json"
-    proxy_map.write_text("{}\n", encoding="utf-8")
-    proxy_map.chmod(0o440)
+    if proxy_map.exists():
+        if proxy_map.read_text(encoding="utf-8") != "{}\n":
+            raise SystemExit(f"existing Brev proxy map differs from the untrusted single-host policy: {proxy_map}")
+    else:
+        proxy_map.write_text("{}\n", encoding="utf-8")
+        proxy_map.chmod(0o440)
     tls = make_tls(server)
     repo_root = str(repo)
     private_root = str(private)

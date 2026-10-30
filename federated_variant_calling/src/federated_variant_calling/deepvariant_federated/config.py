@@ -18,7 +18,7 @@ EXPECTED_KEYS = {
     "experiment": {"id", "seed"},
     "federation": {"sites", "rounds", "min_clients", "strategy", "aggregation", "mu", "quorum_policy"},
     "execution": {"profile", "orchestrator_timeout_seconds", "job_timeout_seconds"},
-    "training": {"local_epochs", "batch_size", "learning_rate", "optimizer", "momentum", "use_ema", "ema_momentum", "fedprox_hook_status"},
+    "training": {"local_epochs", "batch_size", "learning_rate", "optimizer", "momentum", "use_ema", "ema_momentum", "freeze_through", "fedprox_hook_status"},
     "runtime": {"make_examples_image", "training_image", "calling_image"},
     "data": {"manifest_version", "reference_build", "capture_kit"},
     "cohort": {
@@ -99,6 +99,8 @@ def validate_federated_config(config: Any) -> dict[str, Any]:
             raise ContractError(f"training.{key} must be finite and in [0, 1)")
     if not isinstance(training["use_ema"], bool):
         raise ContractError("training.use_ema must be boolean")
+    if training["freeze_through"] not in {"none", "mixed8", "mixed10"}:
+        raise ContractError("training.freeze_through must be one of none, mixed8, or mixed10")
     if training["fedprox_hook_status"] not in {"blocked", "implemented", "validated"}:
         raise ContractError("training.fedprox_hook_status must be blocked, implemented, or validated")
     if training["fedprox_hook_status"] == "validated" and config["checkpoint"]["gate_status"] != "validated":

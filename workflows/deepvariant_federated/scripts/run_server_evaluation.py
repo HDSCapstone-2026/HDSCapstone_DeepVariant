@@ -24,6 +24,7 @@ from federated_variant_calling.deepvariant_federated.config import (
     canonical_config_hash,
     load_federated_config,
 )
+from bed_utils import merge_bed_files
 
 
 def digest_file(path: Path) -> str:
@@ -69,6 +70,7 @@ def main() -> int:
                     help="exact model IDs that must be evaluated for every locked-test sample/region")
     ap.add_argument("--model-vcfs", required=True, type=Path)
     ap.add_argument("--split", choices=("server_eval_test",), required=True)
+    ap.add_argument("--evaluation-unit", choices=("region", "sample"), default="region")
     ap.add_argument("--reference", required=True, type=Path)
     ap.add_argument("--reference-fai", required=True, type=Path)
     ap.add_argument("--reference-build", required=True)
@@ -135,6 +137,41 @@ def main() -> int:
     benchmarks = [row for row in read_csv(benchmark_manifest_path) if row.get("split") == args.split]
     if not benchmarks:
         raise SystemExit(f"benchmark manifest has no rows for {args.split}")
+    if args.evaluation_unit == "sample":
+        grouped_benchmarks: dict[str, list[dict[str, str]]] = {}
+        for row in benchmarks:
+            grouped_benchmarks.setdefault(row["sample_id"], []).append(row)
+        out_root.mkdir(parents=True, exist_ok=True)
+        merged_root = out_root / "_benchmark_inputs"
+        merged_benchmarks = []
+        for sample_id, sample_rows in sorted(grouped_benchmarks.items()):
+            first = sample_rows[0]
+            invariant_fields = ("reference_build", "truth_vcf", "truth_vcf_index", "capture_kit")
+            if any(any(row.get(key) != first.get(key) for key in invariant_fields) for row in sample_rows[1:]):
+                raise SystemExit(f"locked-test inputs change across windows for {sample_id}")
+
+            def input_path(row: dict[str, str], key: str) -> Path:
+                path = Path(row[key]).expanduser()
+                if not path.is_absolute():
+                    path = benchmark_manifest_path.parent / path
+                path = path.resolve(strict=True)
+                if not path_is_within(path, benchmark_root):
+                    raise SystemExit(f"sample-level benchmark {key} escapes its input allowlist")
+                return path
+
+            sample_root = merged_root / safe_component(sample_id)
+            target_bed = sample_root / "capture_targets.bed"
+            confident_bed = sample_root / "confident.bed"
+            merge_bed_files([input_path(row, "target_bed") for row in sample_rows], target_bed,
+                            args.reference_fai.resolve(strict=True))
+            merge_bed_files([input_path(row, "confident_bed") for row in sample_rows], confident_bed,
+                            args.reference_fai.resolve(strict=True))
+            combined = dict(first)
+            combined["region"] = "EXOME"
+            combined["target_bed"] = str(target_bed)
+            combined["confident_bed"] = str(confident_bed)
+            merged_benchmarks.append(combined)
+        benchmarks = merged_benchmarks
     models = read_csv(model_vcf_manifest_path)
     required_model_fields = {"model_id", "checkpoint_id", "checkpoint_bundle", "checkpoint_sha256", "schema_hash",
                              "round_id", "sample_id", "region_id", "reference_build", "query_vcf", "query_vcf_index",
@@ -165,6 +202,9 @@ def main() -> int:
     benchmark_keys = {(row["sample_id"], row["region"]) for row in benchmarks}
     unmatched = [(row["sample_id"], row["region_id"]) for row in models
                  if (row["sample_id"], row["region_id"]) not in benchmark_keys]
+    if args.evaluation_unit == "sample":
+        unmatched = [(row["sample_id"], row["region_id"]) for row in models
+                     if row["region_id"] != "EXOME" or (row["sample_id"], "EXOME") not in benchmark_keys]
     if unmatched:
         raise SystemExit(f"model VCF manifest includes rows outside this benchmark split: {unmatched[:3]}")
     if args.split == "server_eval_test":

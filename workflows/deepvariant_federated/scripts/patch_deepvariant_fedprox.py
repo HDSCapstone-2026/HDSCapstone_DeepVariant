@@ -55,6 +55,9 @@ TUNE_METRIC_WRITE_ANCHOR = """        metric_writer.write_scalars(
 FLAGS_PATCH = """config_flags.DEFINE_config_file('config', None)
 
 _FEDPROX_MU = flags.DEFINE_float('fedprox_mu', None, 'FedProx coefficient for this local round.')
+_FEDPROX_FREEZE_THROUGH = flags.DEFINE_string(
+    'freeze_through', 'mixed10',
+    'Freeze every InceptionV3 layer through this name; "none" trains all layers.')
 _FEDPROX_ROUND_START_NPZ = flags.DEFINE_string('fedprox_round_start_npz', None, 'Ordered immutable server weights.')
 _FEDPROX_SCHEMA_JSON = flags.DEFINE_string('fedprox_schema_json', None, 'Validated ordered tensor schema.')
 _FEDPROX_UPDATE_NPZ = flags.DEFINE_string('fedprox_update_npz', None, 'Output raw trainable weights for Flower.')
@@ -62,6 +65,43 @@ _FEDPROX_METRICS_JSON = flags.DEFINE_string('fedprox_metrics_json', None, 'Outpu
 _FEDPROX_LAST_TRAIN_LOSS = float('nan')
 _FEDPROX_LAST_VALIDATION_LOSS = float('nan')
 _FEDPROX_LAST_PROXIMAL_LOSS = None
+
+_FEDPROX_BUILD_INCEPTIONV3 = keras_modeling.inceptionv3
+_FEDPROX_CLONE_MODEL = tf.keras.models.clone_model
+
+
+def _fedprox_frozen_inceptionv3(*args, **kwargs):
+  model = _FEDPROX_BUILD_INCEPTIONV3(*args, **kwargs)
+  cut = _FEDPROX_FREEZE_THROUGH.value
+  if cut != 'none':
+    names = [layer.name for layer in model.layers]
+    if cut not in names:
+      raise ValueError('--freeze_through=%s is not a layer; mixed layers: %s' %
+                       (cut, [name for name in names if name.startswith('mixed')]))
+    last = names.index(cut)
+    for index, layer in enumerate(model.layers):
+      layer.trainable = index > last
+  trainable_elements = sum(int(tf.size(variable)) for variable in model.trainable_variables)
+  all_elements = sum(int(tf.size(variable)) for variable in model.variables)
+  logging.info('FEDPROX_FREEZE freeze_through=%s: %d of %d layers trainable, '
+               '%d of %d variables trainable', cut,
+               sum(layer.trainable for layer in model.layers), len(model.layers),
+               trainable_elements, all_elements)
+  return model
+
+
+def _fedprox_clone_keep_trainable(model, *args, **kwargs):
+  # Match centralized train_frozen.py: preserve freeze flags in the EMA copy.
+  clone = _FEDPROX_CLONE_MODEL(model, *args, **kwargs)
+  if len(model.layers) != len(clone.layers):
+    raise ValueError('DeepVariant EMA clone has a different layer count')
+  for source_layer, clone_layer in zip(model.layers, clone.layers):
+    clone_layer.trainable = source_layer.trainable
+  return clone
+
+
+keras_modeling.inceptionv3 = _fedprox_frozen_inceptionv3
+tf.keras.models.clone_model = _fedprox_clone_keep_trainable
 """
 
 HOOKS = """
@@ -85,18 +125,30 @@ def _fedprox_load_round_start(model):
     raise ValueError('DeepVariant model variable names are not unique')
   trainable = [item for item in variables if item['variable_class'] == 'trainable_weight']
   non_trainable = [item for item in variables if item['variable_class'] == 'non_trainable_model_state']
+  ema = [item for item in variables if item['variable_class'] == 'ema_inference_weight']
   expected_trainable = [item.get('model_variable_name', item['name']) for item in trainable]
-  expected_non_trainable = [item.get('model_variable_name', item['name']) for item in non_trainable]
   actual_trainable = [_fedprox_variable_name(var) for var in model.trainable_variables]
-  actual_non_trainable = [_fedprox_variable_name(var) for var in model.non_trainable_variables]
-  if expected_trainable != actual_trainable:
-    raise ValueError('DeepVariant trainable variable order differs from the approved schema')
-  if expected_non_trainable != actual_non_trainable:
-    raise ValueError('DeepVariant non-trainable state order differs from the approved schema')
+  expected_model_names = expected_trainable + [
+      item.get('model_variable_name', item['name']) for item in non_trainable]
+  if set(expected_model_names) != set(model_variables):
+    raise ValueError('DeepVariant model variables differ from the approved checkpoint schema')
+  if len(expected_model_names) != len(set(expected_model_names)):
+    raise ValueError('approved checkpoint schema has duplicate raw model variables')
+  if any(name not in expected_trainable for name in actual_trainable):
+    raise ValueError('a model variable outside the approved trainable set is trainable')
+  actual_trainable_set = set(actual_trainable)
+  expected_active_trainable = [name for name in expected_trainable
+                               if name in actual_trainable_set]
+  if expected_active_trainable != actual_trainable:
+    raise ValueError('DeepVariant trainable variables do not match freeze_through=%s' %
+                     _FEDPROX_FREEZE_THROUGH.value)
+  ema_names = [item.get('model_variable_name', item['name']) for item in ema]
+  if ema_names != expected_trainable:
+    raise ValueError('EMA variable names do not match the checkpoint trainable variable schema')
   arrays = np.load(_FEDPROX_ROUND_START_NPZ.value, allow_pickle=False)
   if set(arrays.files) != {f'tensor_{index:05d}' for index in range(len(variables))}:
     raise ValueError('round-start tensor payload differs from the approved schema')
-  round_start = []
+  round_start_by_name = {}
   for item in trainable + non_trainable:
     model_name = item.get('model_variable_name', item['name'])
     index = int(item['round_start_index'])
@@ -109,30 +161,31 @@ def _fedprox_load_round_start(model):
     # Assign the Flower global model after DeepVariant has restored its base
     # checkpoint, then hold an immutable Tensor snapshot for every optimizer step.
     variable.assign(value)
-    if item['variable_class'] == 'trainable_weight':
-      round_start.append(tf.stop_gradient(tf.identity(variable)))
+    round_start_by_name[model_name] = tf.stop_gradient(tf.identity(variable))
+  round_start = tuple(round_start_by_name[name] for name in actual_trainable)
   logging.info('FEDPROX_HOOK_DEEPVARIANT_R1_10 active: mu=%s schema_hash=%s',
                _FEDPROX_MU.value, schema.get('schema_hash', 'unavailable'))
-  return variables, model_variables, tuple(round_start)
+  return variables, model_variables, round_start
 
 
 def _fedprox_write_update(model, ema_model, variables, metrics):
   import numpy as np
   if not _FEDPROX_UPDATE_NPZ.value or not _FEDPROX_METRICS_JSON.value:
     raise ValueError('FedProx update and metrics output paths are required')
-  raw_variables = {_fedprox_variable_name(var): var for var in model.trainable_variables}
-  state_variables = {_fedprox_variable_name(var): var for var in model.non_trainable_variables}
-  raw_names = [_fedprox_variable_name(var) for var in model.trainable_variables]
-  if len(ema_model.trainable_variables) != len(raw_names):
-    raise ValueError('DeepVariant EMA model has a different trainable variable count')
-  ema_variables = {name: var for name, var in zip(raw_names, ema_model.trainable_variables)}
+  raw_variables = {_fedprox_variable_name(var): var for var in model.variables}
+  if len(model.variables) != len(ema_model.variables):
+    raise ValueError('DeepVariant EMA model has a different variable count')
+  ema_variables = {}
+  for raw, ema in zip(model.variables, ema_model.variables):
+    raw_name = _fedprox_variable_name(raw)
+    if raw_name in ema_variables or tuple(raw.shape) != tuple(ema.shape):
+      raise ValueError('DeepVariant EMA variable mapping differs from the raw model')
+    ema_variables[raw_name] = ema
   arrays = {}
   for index, item in enumerate(variables):
     model_name = item.get('model_variable_name', item['name'])
-    if item['variable_class'] == 'trainable_weight':
+    if item['variable_class'] in ('trainable_weight', 'non_trainable_model_state'):
       variable = raw_variables[model_name]
-    elif item['variable_class'] == 'non_trainable_model_state':
-      variable = state_variables[model_name]
     elif item['variable_class'] == 'ema_inference_weight':
       variable = ema_variables[model_name]
     else:
@@ -144,6 +197,11 @@ def _fedprox_write_update(model, ema_model, variables, metrics):
   metrics['train_loss'] = float(_FEDPROX_LAST_TRAIN_LOSS)
   metrics['validation_loss'] = float(_FEDPROX_LAST_VALIDATION_LOSS)
   metrics['proximal_penalty_last_step'] = float(_FEDPROX_LAST_PROXIMAL_LOSS.numpy())
+  metrics['freeze_through'] = _FEDPROX_FREEZE_THROUGH.value
+  metrics['trainable_layer_count'] = int(sum(layer.trainable for layer in model.layers))
+  metrics['trainable_layer_names'] = [layer.name for layer in model.layers if layer.trainable]
+  metrics['trainable_variable_count'] = len(model.trainable_variables)
+  metrics['trainable_variable_names'] = [_fedprox_variable_name(var) for var in model.trainable_variables]
   metrics['local_steps'] = int(metrics.pop('global_step', 0))
   metrics['eligible_examples'] = int(metrics.pop('train_examples', 0))
   requested_epochs = int(metrics.pop('num_epochs', 0))
@@ -273,6 +331,7 @@ def main() -> int:
         "source": str(trainer),
         "loss_site": "GradientTape before tape.gradient",
         "proximal_variables": "schema-listed trainable_weight variables",
+        "freeze_policy": "centralized_train_frozen_layer_flags_and_ema_clone_policy",
         "mu_zero_behavior": "proximal branch skipped",
     }, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({"patched_train_py": str(trainer), "patched_sha256": digest(payload)}))

@@ -43,6 +43,7 @@ def main() -> int:
     parser.add_argument("--schema", type=Path, required=True)
     parser.add_argument("--initial-bundle", type=Path, required=True)
     parser.add_argument("--training-image-sha256", required=True)
+    parser.add_argument("--freeze-through", required=True, choices=("none", "mixed8", "mixed10"))
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
 
@@ -77,6 +78,15 @@ def main() -> int:
     first_numpy_use = loader_source.find("np.")
     proximal_call = "fedprox_objective.proximal_penalty("
     gradient_call = "gradients = tape.gradient(loss, model.trainable_variables)"
+    freeze_source_markers = (
+        "def _fedprox_frozen_inceptionv3(*args, **kwargs):",
+        "layer.trainable = index > last",
+        "def _fedprox_clone_keep_trainable(model, *args, **kwargs):",
+        "clone_layer.trainable = source_layer.trainable",
+        "keras_modeling.inceptionv3 = _fedprox_frozen_inceptionv3",
+        "tf.keras.models.clone_model = _fedprox_clone_keep_trainable",
+        "_FEDPROX_FREEZE_THROUGH = flags.DEFINE_string(",
+    )
     if ("FEDPROX_HOOK_DEEPVARIANT_R1_10" not in source
             or "from deepvariant import fedprox_objective" not in source
             or "if _FEDPROX_MU.value > 0:" not in source
@@ -86,6 +96,8 @@ def main() -> int:
             or gradient_call not in source
             or source.index("loss += tf.nn.scale_regularization_loss(proximal_loss)") > source.index(gradient_call)
             or numpy_import < 0 or first_numpy_use < 0 or numpy_import > first_numpy_use
+            or any(marker not in source for marker in freeze_source_markers)
+            or metadata.get("freeze_policy") != "centralized_train_frozen_layer_flags_and_ema_clone_policy"
             or metadata.get("patched_train_py_sha256") != expected_train_hash
             or metadata.get("proximal_objective_py_sha256") != expected_objective_hash):
         raise SystemExit("patched DeepVariant source does not place its round-fixed proximal loss before gradients, or hashes differ")
@@ -139,6 +151,8 @@ def main() -> int:
         "checkpoint_id": bundle.get("model_id") or bundle.get("checkpoint_id"),
         "payload_sha256": bundle["payload_sha256"],
         "training_image_sha256": args.training_image_sha256,
+        "freeze_through": args.freeze_through,
+        "freeze_policy": "centralized_train_frozen_layer_flags_and_ema_clone_policy",
         "patched_train_py_sha256": expected_train_hash,
         "proximal_objective_py_sha256": expected_objective_hash,
         "mu": mu,

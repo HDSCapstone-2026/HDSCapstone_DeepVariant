@@ -150,8 +150,9 @@ def main() -> int:
     fed_cfg = yaml.safe_load(fed_cfg_path.read_text(encoding="utf-8"))
     if (fed_cfg["execution"]["profile"] != "testing"
             or fed_cfg["checkpoint"]["gate_status"] != "validated"
-            or fed_cfg["training"]["fedprox_hook_status"] != "validated"):
-        raise SystemExit("Brev E2E requires testing profile and both evidence-backed compatibility gates")
+            or fed_cfg["training"]["fedprox_hook_status"] != "validated"
+            or fed_cfg["training"]["freeze_through"] != "mixed10"):
+        raise SystemExit("Brev E2E requires testing profile, both validated gates, and freeze_through=mixed10")
     proxy_map = read_json(Path(server_config["proxy_site_allowlist"]).expanduser().resolve(strict=True))
     if proxy_map:
         raise SystemExit("Brev untrusted identity mode requires an empty proxy map")
@@ -167,6 +168,8 @@ def main() -> int:
         "site_identity_status": "UNTRUSTED_CLIENT_CLAIMS",
         "started_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "federation_config_sha256_bound_by_protocol": True,
+        "freeze_through": fed_cfg["training"]["freeze_through"],
+        "finetuning_scope": "classification_head_only" if fed_cfg["training"]["freeze_through"] == "mixed10" else "configured_inceptionv3_layers",
         "server_config": str(server_config_path),
         "site_ids": list(SITES),
     }, indent=2, sort_keys=True) + "\n")
@@ -180,6 +183,11 @@ def main() -> int:
     runtime_root = Path(first_site["runtime_allowlist_root"]).expanduser().resolve(strict=True)
     private_root = runtime_root.parent
     env["PATH"] = f"{runtime_root / 'controller/bin'}:{runtime_root / 'bin'}:{env.get('PATH', '')}"
+    source_root = str(repo / "federated_variant_calling" / "src")
+    existing_pythonpath = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = (
+        f"{source_root}{os.pathsep}{existing_pythonpath}" if existing_pythonpath else source_root
+    )
     env.setdefault("NXF_HOME", str(private_root / "nextflow/nxf_home"))
     env.setdefault("NXF_TEMP", str(private_root / "nextflow/tmp"))
     Path(env["NXF_HOME"]).mkdir(parents=True, exist_ok=True)

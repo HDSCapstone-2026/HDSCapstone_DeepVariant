@@ -304,6 +304,9 @@ def run_deepvariant_fedprox_client(
         raise ContractError("server and client federation configuration hashes differ")
     if trusted_site_id not in fed_config["federation"]["sites"]:
         raise ContractError("trusted site is not in the configured federation")
+    freeze_through = fed_config["training"]["freeze_through"]
+    if fit_config.get("freeze_through") != freeze_through:
+        raise ContractError("server and client DeepVariant freeze policies differ")
     nextflow_profile = local_cfg.get("nextflow_profile", "slurm")
     if nextflow_profile not in {"slurm", "local"}:
         raise ContractError("site nextflow_profile must be slurm or local")
@@ -446,6 +449,7 @@ def run_deepvariant_fedprox_client(
                                       "round_start_checkpoint_id": model_id, "mu": mu,
                                       "storage_access_check": storage_access_check,
                                       "local_epochs": int(fit_config["local_epochs"]),
+                                      "freeze_through": freeze_through,
                                       "optimizer": str(fit_config["optimizer"]),
                                       "learning_rate": float(fit_config["learning_rate"]),
                                       "input_hashes": {"train_manifest": sha256_file(train_manifest),
@@ -480,6 +484,7 @@ def run_deepvariant_fedprox_client(
         "learning_rate": float(fit_config["learning_rate"]), "optimizer": str(fit_config["optimizer"]),
         "momentum": float(fit_config["momentum"]), "use_ema": bool(fit_config["use_ema"]),
         "ema_momentum": float(fit_config["ema_momentum"]),
+        "freeze_through": freeze_through,
         "make_examples_image": runtime_paths["make_examples_image"],
         "training_image": runtime_paths["training_image"],
         "samtools_executable": runtime_paths["samtools_executable"],
@@ -516,6 +521,7 @@ def run_deepvariant_fedprox_client(
             "checkpoint_sha256": None, "eligible_examples": 0, "mu": mu,
             "local_epochs": int(fit_config.get("local_epochs", 0)), "local_steps": 0,
             "optimizer": str(fit_config.get("optimizer", "")),
+            "freeze_through": freeze_through,
             "learning_rate": float(fit_config.get("learning_rate", 0.0)),
             "train_metrics": {}, "validation_metrics": {}, "update_norm": None,
             "error": f"{type(exc).__name__}: {exc}",
@@ -548,7 +554,8 @@ def run_deepvariant_fedprox_client(
             or update_manifest.get("fedprox_loss_active") is not True
             or update_manifest.get("schema_hash") != schema_hash
             or update_manifest.get("source_global_model_id") != model_id
-            or float(update_manifest.get("mu", -1)) != mu):
+            or float(update_manifest.get("mu", -1)) != mu
+            or update_manifest.get("freeze_through") != freeze_through):
         raise ContractError("site update metadata differs from the Flower round contract")
     update_archive = np.load(payload, allow_pickle=False)
     update_arrays = [np.asarray(update_archive[f"tensor_{index:05d}"]) for index in range(len(variables))]
@@ -567,6 +574,11 @@ def run_deepvariant_fedprox_client(
         "local_epochs_completed": float(update_metrics["local_epochs_completed"]),
         "optimizer": update_metrics["optimizer"], "momentum": float(update_metrics["momentum"]),
         "use_ema": bool(update_metrics["use_ema"]), "ema_momentum": float(update_metrics["ema_momentum"]),
+        "freeze_through": str(update_metrics["freeze_through"]),
+        "trainable_layer_count": int(update_metrics["trainable_layer_count"]),
+        "trainable_layer_names_json": json.dumps(update_metrics["trainable_layer_names"], separators=(",", ":")),
+        "trainable_variable_count": int(update_metrics["trainable_variable_count"]),
+        "trainable_variable_names_json": json.dumps(update_metrics["trainable_variable_names"], separators=(",", ":")),
         "learning_rate": float(update_metrics["learning_rate"]), "batch_size": int(update_metrics["batch_size"]),
         "train_loss": float(update_metrics["train_loss"]),
         "validation_loss": float(update_metrics["validation_loss"]),

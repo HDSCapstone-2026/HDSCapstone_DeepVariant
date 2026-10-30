@@ -252,9 +252,26 @@ def run(server_config_path: Path) -> Any:
         raise ContractError("federated checkpoint storage cannot use centralized workflow paths")
     arrays, manifest = _load_initial_bundle(initial_bundle, schema, computed_schema_hash)
     expected_config_hash = canonical_config_hash(fed_config)
+    # A stock seed bundle may have been exported before the explicit freeze
+    # policy was added to the experiment config. Accept that predecessor hash
+    # only for the official round-zero seed; every client update and aggregate
+    # remains bound to the current hash and freeze attestation.
+    legacy_seed_config = json.loads(json.dumps(fed_config))
+    legacy_seed_config.get("training", {}).pop("freeze_through", None)
+    legacy_seed_hash = canonical_config_hash(legacy_seed_config)
+    is_official_round_zero_seed = (
+        manifest.get("source_checkpoint_id") == fed_config["checkpoint"]["initialization_role"]
+        and manifest.get("round_id") == 0
+        and manifest.get("eligible_examples") == 0
+        and manifest.get("site_id") is None
+        and manifest.get("attempt_id") is None
+    )
+    accepted_config_hashes = {expected_config_hash}
+    if is_official_round_zero_seed:
+        accepted_config_hashes.add(legacy_seed_hash)
     if (manifest.get("experiment_id") != fed_config["experiment"]["id"]
-            or manifest.get("config_hash") != expected_config_hash):
-        raise ContractError("initial WGS checkpoint provenance does not match the validated pilot configuration")
+            or manifest.get("config_hash") not in accepted_config_hashes):
+        raise ContractError("initial WES checkpoint provenance does not match the validated pilot configuration")
     proxy_map = json.loads(Path(server_config["proxy_site_allowlist"]).read_text(encoding="utf-8"))
     if not isinstance(proxy_map, dict):
         raise ContractError("proxy_site_allowlist must be a JSON mapping")

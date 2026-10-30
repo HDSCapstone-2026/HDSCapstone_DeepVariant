@@ -66,7 +66,7 @@ process PrepareTrainingDatasets {
 
     script:
     """
-    test -s ${config_marker}
+    test -e ${config_marker}
     python3 ${projectDir}/scripts/validate_manifest.py ${train_manifest} --purpose ${manifest_purpose} \\
       --fai ${reference_fai} --reference-build ${reference_build} --expected-site-id ${site_id} \\
       --silo-assignments ${silo_assignments} --relatedness-audit ${relatedness_audit} \\
@@ -198,6 +198,7 @@ process DeepVariantFedProxTrain {
     val momentum
     val use_ema
     val ema_momentum
+    val freeze_through
     val training_image
     val singularity_executable
 
@@ -208,7 +209,7 @@ process DeepVariantFedProxTrain {
     def checkpointPrefix = base_checkpoint_index.name.replaceFirst(/\.index$/, '')
     """
     set -euo pipefail
-    test -s ${config_marker}
+    test -e ${config_marker}
     test -s ${base_checkpoint_index}
     test -s ${base_checkpoint_data}
     mkdir -p deepvariant_source client_training_outputs
@@ -246,7 +247,8 @@ process DeepVariantFedProxTrain {
         --config.optimizer=${optimizer} --config.momentum=${momentum} \\
         --config.use_ema=${use_ema} --config.ema_momentum=${ema_momentum} \\
         --config.num_epochs=${local_epochs} --experiment_dir=\$(pwd) \\
-        --fedprox_mu=${mu} --fedprox_round_start_npz=\$(pwd)/round_start.npz \\
+        --freeze_through=${freeze_through} --fedprox_mu=${mu} \\
+        --fedprox_round_start_npz=\$(pwd)/round_start.npz \\
         --fedprox_schema_json=\$(pwd)/round_start.schema.json \\
         --fedprox_update_npz=\$(pwd)/fedprox_update.npz \\
         --fedprox_metrics_json=\$(pwd)/fedprox_metrics.json
@@ -260,6 +262,7 @@ process DeepVariantFedProxTrain {
         --attempt-id ${attempt_id} --round-start-checkpoint-id ${round_start_checkpoint_id} \\
         --config-hash ${config_hash} --mu ${mu} --optimizer ${optimizer} \\
         --momentum ${momentum} --use-ema ${use_ema} --ema-momentum ${ema_momentum} \\
+        --freeze-through ${freeze_through} \\
         --learning-rate ${learning_rate} --batch-size ${batch_size} --expected-epochs ${local_epochs}
 
     mkdir -p ${attempt_root}/local_checkpoint
@@ -474,12 +477,13 @@ workflow {
                     'runtime_allowlist_root',
                     'silo_assignments', 'relatedness_audit', 'silo_diagnostics', 'base_checkpoint_index',
                     'base_checkpoint_data', 'make_examples_image', 'training_image', 'samtools_executable',
-                    'singularity_executable', 'shuffle_python', 'shuffle_script']
+                    'singularity_executable', 'shuffle_python', 'shuffle_script', 'freeze_through']
         missing = required.findAll { name -> !params.containsKey(name) || params[name] == null }
         if (missing) error "missing site training parameters: ${missing.join(', ')}"
         if (!params.attempt_root || !params.round_id || !params.attempt_id)
             error 'attempt_root, round_id, and attempt_id are required for isolated site training'
-        if (params.mu <= 0) error 'a run named FedProx requires mu > 0'
+        def fedproxMu = params.mu.toString().toBigDecimal()
+        if (fedproxMu.compareTo(BigDecimal.ZERO) <= 0) error 'a run named FedProx requires mu > 0'
         if (!params.checkpoint_schema) error 'params.checkpoint_schema is required'
         gate = TrainingCompatibilityGate(
             validated, config_ch, Channel.fromPath(params.checkpoint_schema, checkIfExists: true),
@@ -513,11 +517,12 @@ workflow {
             Channel.fromPath(params.dv_config, checkIfExists: true),
             Channel.value(params.site_id), Channel.value(params.round_id), Channel.value(params.attempt_id),
             Channel.value(params.attempt_root), Channel.value(params.experiment_id), Channel.value(params.config_hash),
-            Channel.value(params.round_start_checkpoint_id), Channel.value(params.mu),
+            Channel.value(params.round_start_checkpoint_id), Channel.value(fedproxMu),
             Channel.value(params.local_epochs ?: 1), Channel.value(params.batch_size ?: 1024),
             Channel.value(params.learning_rate ?: 0.0001), Channel.value(params.optimizer ?: 'sgd'),
             Channel.value(params.momentum ?: 0.9), Channel.value(params.use_ema ?: true),
-            Channel.value(params.ema_momentum ?: 0.99), Channel.value(params.training_image),
+            Channel.value(params.ema_momentum ?: 0.99), Channel.value(params.freeze_through),
+            Channel.value(params.training_image),
             Channel.value(params.singularity_executable)
         )
     } else if (params.action == 'evaluate') {

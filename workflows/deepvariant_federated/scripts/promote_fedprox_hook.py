@@ -73,6 +73,8 @@ def main() -> int:
             or evidence.get("checkpoint_id") != (bundle.get("model_id") or bundle.get("checkpoint_id"))
             or evidence.get("payload_sha256") != bundle.get("payload_sha256")
             or evidence.get("mu") != config["federation"]["mu"]
+            or evidence.get("freeze_through") != config["training"]["freeze_through"]
+            or evidence.get("freeze_policy") != "centralized_train_frozen_layer_flags_and_ema_clone_policy"
             or evidence.get("training_image_sha256") != schema.get("container_image_digest", "").removeprefix("sha256:")):
         raise SystemExit("FedProx objective evidence is bound to a different checkpoint, config, or image")
     if (not isinstance(evidence.get("mu"), (int, float))
@@ -108,10 +110,16 @@ def main() -> int:
         "checkpoint_id": evidence["checkpoint_id"],
         "patched_train_py_sha256": sha256(train_path),
         "proximal_objective_py_sha256": sha256(objective_path),
+        "freeze_through": config["training"]["freeze_through"],
     }
-    sidecar = config_path.with_suffix(config_path.suffix + ".fedprox-evidence.json")
+    # Keep prior gate evidence intact while allowing a validated hook upgrade
+    # (such as adding the centralized freeze policy) to get its own record.
+    sidecar = config_path.with_suffix(
+        config_path.suffix + f".fedprox-evidence.{gate_record['patched_train_py_sha256'][:12]}"
+        f".{gate_record['evidence_sha256'][:12]}.json"
+    )
     if sidecar.exists() and json.loads(sidecar.read_text(encoding="utf-8")) != gate_record:
-        raise SystemExit("existing FedProx evidence sidecar differs; refusing to overwrite")
+        raise SystemExit("versioned FedProx evidence sidecar differs; refusing to overwrite")
     if not sidecar.exists():
         atomic_write(sidecar, json.dumps(gate_record, indent=2, sort_keys=True) + "\n")
     if updated != text:

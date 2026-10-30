@@ -150,8 +150,9 @@ def main() -> int:
     fed_config = read_yaml(Path(server_config["federation_config"]).expanduser().resolve(strict=True))
     if (fed_config["execution"]["profile"] != "testing"
             or fed_config["checkpoint"]["gate_status"] != "validated"
-            or fed_config["training"]["fedprox_hook_status"] != "validated"):
-        raise SystemExit("Cannon smoke requires testing profile and both validated compatibility gates")
+            or fed_config["training"]["fedprox_hook_status"] != "validated"
+            or fed_config["training"]["freeze_through"] != "mixed10"):
+        raise SystemExit("Cannon smoke requires testing profile, both validated gates, and freeze_through=mixed10")
     proxy_map = read_json(Path(server_config["proxy_site_allowlist"]).expanduser().resolve(strict=True))
     if proxy_map:
         raise SystemExit("untrusted single-host identity mode requires an empty proxy map")

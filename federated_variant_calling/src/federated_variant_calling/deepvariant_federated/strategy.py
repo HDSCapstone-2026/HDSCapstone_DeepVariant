@@ -65,6 +65,7 @@ def build_fedprox_strategy(
     momentum = float(training.get("momentum", 0.0))
     use_ema = training.get("use_ema")
     ema_momentum = float(training.get("ema_momentum", 0.0))
+    freeze_through = str(training.get("freeze_through", ""))
     if local_epochs < 1 or batch_size < 1 or not np.isfinite(learning_rate) or learning_rate <= 0 or not optimizer:
         raise ContractError("FedProx local training settings are incomplete")
     sites = tuple(federation.get("sites", federation.get("silos", ())))
@@ -94,6 +95,10 @@ def build_fedprox_strategy(
     if not entries or any(not name for name in names) or len(names) != len(set(names)):
         raise ContractError("variable_schema must contain unique ordered variable names")
     expected = {entry["name"]: {"shape": list(entry["shape"]), "dtype": str(entry["dtype"])} for entry in entries}
+    trainable_schema_names = {
+        entry.get("model_variable_name") for entry in entries
+        if entry.get("variable_class") == "trainable_weight"
+    }
     if not isinstance(schema_hash, str) or len(schema_hash) != 64 or any(char not in "0123456789abcdef" for char in schema_hash):
         raise ContractError("schema_hash must be a lowercase SHA-256 digest")
     round_state = {"next_round": 1, "checkpoint_id": initial_checkpoint_id}
@@ -137,6 +142,7 @@ def build_fedprox_strategy(
             "momentum": momentum,
             "use_ema": use_ema,
             "ema_momentum": ema_momentum,
+            "freeze_through": freeze_through,
             "learning_rate": learning_rate,
             "batch_size": batch_size,
         }
@@ -151,6 +157,7 @@ def build_fedprox_strategy(
                 raise ContractError(f"cannot aggregate round {server_round}; checkpoint state expects {round_state['next_round']}")
             expected_start = round_state["checkpoint_id"]
             accepted_sites, counts, client_metrics = [], {}, []
+            trainable_signature = None
             for proxy, fit_result in results:
                 metrics = fit_result.metrics
                 proxy_id = getattr(proxy, "cid", None)
@@ -186,6 +193,8 @@ def build_fedprox_strategy(
                     raise ContractError(f"site {site_id} trained against the wrong round-start checkpoint")
                 if metrics.get("federated_schema_hash") != schema_hash:
                     raise ContractError(f"site {site_id} returned an incompatible schema hash")
+                if metrics.get("freeze_through") != freeze_through:
+                    raise ContractError(f"site {site_id} used a different DeepVariant freeze policy")
                 if json.loads(metrics.get("variable_names_json", "[]")) != list(names):
                     raise ContractError(f"site {site_id} returned a different variable ordering")
                 count = int(fit_result.num_examples)
@@ -211,6 +220,32 @@ def build_fedprox_strategy(
                         or metrics.get("use_ema") is not use_ema
                         or not np.isclose(reported_ema_momentum, ema_momentum, rtol=0.0, atol=1e-12)):
                     raise ContractError(f"site {site_id} used different optimizer/EMA settings")
+                try:
+                    trainable_layer_count = int(metrics.get("trainable_layer_count", 0))
+                    trainable_variable_count = int(metrics.get("trainable_variable_count", 0))
+                except (TypeError, ValueError):
+                    trainable_layer_count = trainable_variable_count = 0
+                if trainable_layer_count < 1 or trainable_variable_count < 1:
+                    raise ContractError(f"site {site_id} reported no trainable DeepVariant layers or variables")
+                try:
+                    trainable_layer_names = json.loads(metrics.get("trainable_layer_names_json", "[]"))
+                    trainable_variable_names = json.loads(metrics.get("trainable_variable_names_json", "[]"))
+                except (TypeError, json.JSONDecodeError) as exc:
+                    raise ContractError(f"site {site_id} returned malformed freeze audit names") from exc
+                if (not isinstance(trainable_layer_names, list) or not trainable_layer_names
+                        or not all(isinstance(name, str) and name for name in trainable_layer_names)
+                        or len(trainable_layer_names) != trainable_layer_count
+                        or not isinstance(trainable_variable_names, list) or not trainable_variable_names
+                        or not all(isinstance(name, str) and name for name in trainable_variable_names)
+                        or len(trainable_variable_names) != trainable_variable_count
+                        or len(set(trainable_variable_names)) != len(trainable_variable_names)
+                        or not set(trainable_variable_names).issubset(trainable_schema_names)):
+                    raise ContractError(f"site {site_id} returned an invalid freeze audit")
+                signature = (tuple(trainable_layer_names), tuple(trainable_variable_names))
+                if trainable_signature is None:
+                    trainable_signature = signature
+                elif signature != trainable_signature:
+                    raise ContractError("clients trained different DeepVariant layer/variable sets")
                 try:
                     reported_learning_rate = float(metrics.get("learning_rate", -1))
                     train_loss = float(metrics["train_loss"])
@@ -243,6 +278,11 @@ def build_fedprox_strategy(
                                        "local_epochs_completed": completed_epochs,
                                        "optimizer": optimizer, "momentum": reported_momentum,
                                        "use_ema": use_ema, "ema_momentum": reported_ema_momentum,
+                                       "freeze_through": freeze_through,
+                                       "trainable_layer_count": trainable_layer_count,
+                                       "trainable_layer_names": trainable_layer_names,
+                                       "trainable_variable_count": trainable_variable_count,
+                                       "trainable_variable_names": trainable_variable_names,
                                        "learning_rate": reported_learning_rate,
                                        "mu": mu, "round_start_checkpoint_id": expected_start,
                                        "train_loss": train_loss, "validation_loss": validation_loss,
