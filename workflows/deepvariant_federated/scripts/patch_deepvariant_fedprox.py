@@ -51,6 +51,7 @@ TUNE_METRIC_WRITE_ANCHOR = """        metric_writer.write_scalars(
             {f'tune/{x.name}': x.result() for x in state.tune_metrics},
         )
 """
+LAST_STEP_COUNT_ANCHOR = "n_steps_iter = train_step % config.steps_per_iter"
 
 FLAGS_PATCH = """config_flags.DEFINE_config_file('config', None)
 
@@ -241,7 +242,8 @@ def patch(source: str) -> str:
     if MARKER in source:
         raise SystemExit("refusing to patch an already-modified DeepVariant train.py")
     for anchor in (FLAGS_ANCHOR, MODEL_ANCHOR, SAVE_ANCHOR,
-                   TRAIN_METRIC_RESET_ANCHOR, TUNE_METRIC_WRITE_ANCHOR):
+                   TRAIN_METRIC_RESET_ANCHOR, TUNE_METRIC_WRITE_ANCHOR,
+                   LAST_STEP_COUNT_ANCHOR):
         if source.count(anchor) != 1:
             raise SystemExit("DeepVariant train.py does not match the supported r1.10 source anchors")
     loss_anchors = (LOSS_ANCHOR, LOSS_ANCHOR_WITH_BLANK_LINE)
@@ -261,6 +263,15 @@ def patch(source: str) -> str:
     if source.count(flags_ready_anchor) != 1:
         raise SystemExit("DeepVariant train.py flags initialization does not match r1.10")
     source = source.replace(flags_ready_anchor, flags_ready_anchor + HOOKS, 1)
+    # DeepVariant 1.10's upstream final-iteration calculation uses
+    # train_step % steps_per_iter. When the dataset fits in one iteration,
+    # train_step is zero and the trainer silently runs zero updates. Train
+    # every remaining step in the final iteration instead.
+    source = source.replace(
+        LAST_STEP_COUNT_ANCHOR,
+        "n_steps_iter = num_train_steps - train_step",
+        1,
+    )
     # Model variables and the base checkpoint are both ready at this point,
     # before optimizer state or dataset iteration begins.
     source = source.replace(
@@ -324,7 +335,7 @@ def main() -> int:
     objective_payload = objective_target.read_bytes()
     args.metadata.parent.mkdir(parents=True, exist_ok=True)
     args.metadata.write_text(json.dumps({
-        "hook": "deepvariant-r1.10-fedprox-v1",
+        "hook": "deepvariant-r1.10-fedprox-v2",
         "upstream_train_py_sha256": digest(original.encode()),
         "patched_train_py_sha256": digest(payload),
         "proximal_objective_py_sha256": digest(objective_payload),
@@ -332,6 +343,7 @@ def main() -> int:
         "loss_site": "GradientTape before tape.gradient",
         "proximal_variables": "schema-listed trainable_weight variables",
         "freeze_policy": "centralized_train_frozen_layer_flags_and_ema_clone_policy",
+        "local_step_policy": "execute_all_remaining_steps_in_final_iteration",
         "mu_zero_behavior": "proximal branch skipped",
     }, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({"patched_train_py": str(trainer), "patched_sha256": digest(payload)}))

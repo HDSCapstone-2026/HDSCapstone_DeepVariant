@@ -97,7 +97,9 @@ def main() -> int:
             or source.index("loss += tf.nn.scale_regularization_loss(proximal_loss)") > source.index(gradient_call)
             or numpy_import < 0 or first_numpy_use < 0 or numpy_import > first_numpy_use
             or any(marker not in source for marker in freeze_source_markers)
+            or "n_steps_iter = num_train_steps - train_step" not in source
             or metadata.get("freeze_policy") != "centralized_train_frozen_layer_flags_and_ema_clone_policy"
+            or metadata.get("local_step_policy") != "execute_all_remaining_steps_in_final_iteration"
             or metadata.get("patched_train_py_sha256") != expected_train_hash
             or metadata.get("proximal_objective_py_sha256") != expected_objective_hash):
         raise SystemExit("patched DeepVariant source does not place its round-fixed proximal loss before gradients, or hashes differ")
@@ -153,6 +155,7 @@ def main() -> int:
         "training_image_sha256": args.training_image_sha256,
         "freeze_through": args.freeze_through,
         "freeze_policy": "centralized_train_frozen_layer_flags_and_ema_clone_policy",
+        "local_step_policy": "execute_all_remaining_steps_in_final_iteration",
         "patched_train_py_sha256": expected_train_hash,
         "proximal_objective_py_sha256": expected_objective_hash,
         "mu": mu,
