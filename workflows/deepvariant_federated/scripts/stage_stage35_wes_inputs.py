@@ -38,6 +38,14 @@ INVENTORY_FIELDS = (
     "confident_bed", "target_bed_sha256", "cram_sha256", "cram_index_sha256",
     "truth_vcf_sha256", "truth_vcf_index_sha256", "confident_bed_sha256",
 )
+CHECKSUM_FIELDS = {
+    "target_bed": "target_bed_sha256",
+    "cram_path": "cram_sha256",
+    "cram_index_path": "cram_index_sha256",
+    "truth_vcf": "truth_vcf_sha256",
+    "truth_vcf_index": "truth_vcf_index_sha256",
+    "confident_bed": "confident_bed_sha256",
+}
 METADATA_FIELDS = {
     "sample_id", "capture_kit", "target_bed", "callable_bed", "data_source_id", "reference_build",
     "target_bed_coordinate_system", "callable_bed_coordinate_system", "metadata_basis",
@@ -473,8 +481,8 @@ def stage_sample(
             atomic_copy(truth_vcf, truth_path, root)
             atomic_copy(Path(f"{truth_vcf}.tbi"), truth_index_path, root)
             stable_hashes = {
-                "cram_path_sha256": sha256(cram_path),
-                "cram_index_path_sha256": sha256(cram_index_path),
+                "cram_sha256": sha256(cram_path),
+                "cram_index_sha256": sha256(cram_index_path),
                 "truth_vcf_sha256": sha256(truth_path),
                 "truth_vcf_index_sha256": sha256(truth_index_path),
             }
@@ -508,10 +516,15 @@ def stage_sample(
                     "confident_bed": str(confident_bed.resolve()),
                 }
                 for field in ("target_bed", "cram_path", "cram_index_path", "truth_vcf", "truth_vcf_index", "confident_bed"):
+                    checksum_field = CHECKSUM_FIELDS[field]
                     row[f"{field}_sha256"] = (
-                        stable_hashes[f"{field}_sha256"] if field in stable_hashes
+                        stable_hashes[checksum_field] if checksum_field in stable_hashes
                         else sha256(Path(row[field]))
                     )
+                    # Inventory names for CRAM checksums are concise and fixed
+                    # by build_1kgp_manifests.py; use that same field contract.
+                    if f"{field}_sha256" != checksum_field:
+                        row[checksum_field] = row.pop(f"{field}_sha256")
                 region_rows.append((owner, row))
 
         for owner in owners:
