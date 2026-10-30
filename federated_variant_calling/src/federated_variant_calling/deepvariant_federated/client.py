@@ -345,6 +345,15 @@ def run_deepvariant_fedprox_client(
             raise ContractError("reused train examples must be a directory inside the site input allowlist")
         if not skip_tfrecord_shuffle:
             raise ContractError("reusing train examples requires skip_tfrecord_shuffle=true")
+    reuse_validation_examples_dir = None
+    reuse_validation_examples_raw = local_cfg.get("reuse_validation_examples_dir")
+    if reuse_validation_examples_raw is not None:
+        reuse_validation_examples_dir = Path(reuse_validation_examples_raw).expanduser().resolve(strict=True)
+        if (not reuse_validation_examples_dir.is_dir()
+                or not _within(reuse_validation_examples_dir, input_root)):
+            raise ContractError("reused validation examples must be a directory inside the site input allowlist")
+        if not skip_tfrecord_shuffle:
+            raise ContractError("reusing validation examples requires skip_tfrecord_shuffle=true")
     runtime_root = Path(local_cfg["runtime_allowlist_root"]).expanduser().resolve(strict=True)
     shared_root = Path(local_cfg["shared_checkpoint_root"]).expanduser().resolve(strict=False)
     output_site_root = Path(local_cfg["output_allowlist_root"]).expanduser().resolve(strict=False)
@@ -454,6 +463,31 @@ def run_deepvariant_fedprox_client(
         runtime_paths[name] = str(resolved)
 
     attempt_id = f"flower_{uuid.uuid4().hex}"
+    input_hashes = {"train_manifest": sha256_file(train_manifest),
+                    "validation_manifest": sha256_file(validation_manifest),
+                    "reference": sha256_file(reference),
+                    "parabricks_reference": sha256_file(parabricks_reference),
+                    "checkpoint_schema": sha256_file(schema_path),
+                    "dv_config": sha256_file(dv_config),
+                    "example_info": sha256_file(example_info)}
+    if reuse_validation_examples_dir is not None:
+        reuse_validation_manifest = reuse_validation_examples_dir / "validation_examples_manifest.json"
+        if not reuse_validation_manifest.is_file():
+            raise ContractError("reused validation examples lack validation_examples_manifest.json")
+        try:
+            reuse_validation_provenance = json.loads(reuse_validation_manifest.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ContractError(f"could not read validation example provenance: {exc}") from exc
+        for provenance_key, input_key in (("validation_manifest_sha256", "validation_manifest"),
+                                          ("reference_sha256", "reference"),
+                                          ("parabricks_reference_sha256", "parabricks_reference"),
+                                          ("example_info_sha256", "example_info")):
+            if reuse_validation_provenance.get(provenance_key) != input_hashes[input_key]:
+                raise ContractError(f"reused validation examples do not match current {input_key}")
+        if (reuse_validation_provenance.get("site_id") != trusted_site_id
+                or reuse_validation_provenance.get("reference_build") != fed_config["data"]["reference_build"]):
+            raise ContractError("reused validation examples have a different site or reference build")
+        input_hashes["reuse_validation_examples_manifest"] = sha256_file(reuse_validation_manifest)
     attempt_root = create_attempt(experiment_root, trusted_site_id, round_id, attempt_id,
                                   site_allowlist_root=output_site_root,
                                   request={
@@ -464,18 +498,15 @@ def run_deepvariant_fedprox_client(
                                       "freeze_through": freeze_through,
                                       "optimizer": str(fit_config["optimizer"]),
                                       "learning_rate": float(fit_config["learning_rate"]),
-                                      "input_hashes": {"train_manifest": sha256_file(train_manifest),
-                                                       "validation_manifest": sha256_file(validation_manifest),
-                                                       "reference": sha256_file(reference),
-                                                      "parabricks_reference": sha256_file(parabricks_reference),
-                                                       "checkpoint_schema": sha256_file(schema_path),
-                                                       "dv_config": sha256_file(dv_config),
-                                                       "example_info": sha256_file(example_info)},
+                                      "input_hashes": input_hashes,
                                       "inputs": [{"role": "train_manifest", "path": str(train_manifest)},
                                                  {"role": "validation_manifest", "path": str(validation_manifest)},
                                                  {"role": "reference", "path": str(reference)},
                                                  {"role": "parabricks_reference", "path": str(parabricks_reference)},
-                                                 {"role": "round_start_bundle", "path": str(round_bundle)}],
+                                                 {"role": "round_start_bundle", "path": str(round_bundle)},
+                                                 *([{"role": "reused_validation_examples_manifest",
+                                                    "path": str(reuse_validation_manifest)}]
+                                                   if reuse_validation_examples_dir is not None else [])],
                                   })
     params: dict[str, Any] = {
         "attempt_id": attempt_id, "round_start_bundle": str(round_bundle),
@@ -506,6 +537,8 @@ def run_deepvariant_fedprox_client(
         "skip_tfrecord_shuffle": skip_tfrecord_shuffle,
         "reuse_train_examples_dir": (str(reuse_train_examples_dir)
                                       if reuse_train_examples_dir is not None else None),
+        "reuse_validation_examples_dir": (str(reuse_validation_examples_dir)
+                                           if reuse_validation_examples_dir is not None else None),
         "reference_build": fed_config["data"]["reference_build"],
         "nextflow_threads": nextflow_threads,
     }

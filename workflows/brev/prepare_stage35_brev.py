@@ -371,6 +371,10 @@ def finalize(repo: Path, private: Path, stage_out: Path, audit: Path,
             "shared_checkpoint_root": str(private / "shared-global-models" / site),
             "train_manifest": str(site_root / f"manifests/{site}_train.csv"),
             "validation_manifest": str(site_root / f"manifests/{site}_validation.csv"),
+            "reuse_validation_examples_dir": (
+                str(site_root / "prepared_validation_examples")
+                if (site_root / "prepared_validation_examples").is_dir() else None
+            ),
             "reference": str(site_root / "reference/GRCh38_full.fa"),
             "parabricks_reference": str(site_root / "reference/GRCh38_pb.fa"),
             "reference_fai": str(site_root / "reference/GRCh38_full.fa.fai"),

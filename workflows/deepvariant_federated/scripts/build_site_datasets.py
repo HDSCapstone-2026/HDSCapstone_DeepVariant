@@ -13,7 +13,9 @@ from __future__ import annotations
 import argparse
 import csv
 from collections import defaultdict
+import hashlib
 import gzip
+import json
 from pathlib import Path
 import re
 import struct
@@ -86,6 +88,14 @@ def count_tfrecord_examples(paths: list[Path]) -> int:
     return total
 
 
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def link_or_copy(source: Path, destination: Path) -> None:
     try:
         destination.hardlink_to(source)
@@ -105,6 +115,7 @@ def main() -> int:
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--expected-build", required=True)
     ap.add_argument("--reuse-train-examples-dir", type=Path)
+    ap.add_argument("--reuse-validation-examples-dir", type=Path)
     ap.add_argument("--skip-shuffle", action="store_true",
                     help="use the original TFRecord shards directly (the centralized WES path does this)")
     args = ap.parse_args()
@@ -117,6 +128,13 @@ def main() -> int:
             raise SystemExit("reused training examples must be a directory inside the site input allowlist")
         if not args.skip_shuffle:
             raise SystemExit("reusing train examples requires --skip-shuffle")
+    reuse_validation_dir = None
+    if args.reuse_validation_examples_dir is not None:
+        reuse_validation_dir = args.reuse_validation_examples_dir.expanduser().resolve(strict=True)
+        if not reuse_validation_dir.is_dir() or not within(reuse_validation_dir, root):
+            raise SystemExit("reused validation examples must be a directory inside the site input allowlist")
+        if not args.skip_shuffle:
+            raise SystemExit("reusing validation examples requires --skip-shuffle")
     runtime_root = args.runtime_allowlist_root.expanduser().resolve(strict=True)
     output = args.output_dir.expanduser().resolve(strict=False)
     for label, path in (("train manifest", args.train_manifest), ("validation manifest", args.validation_manifest),
@@ -197,6 +215,65 @@ def main() -> int:
                     destination = target_dir / f"train.{sample}.{shard.name}"
                     link_or_copy(shard, destination)
                     examples.append(destination)
+        elif role == "tune" and reuse_validation_dir is not None:
+            expected_samples = {re.sub(r"[^A-Za-z0-9_.-]", "_", sample_id) for sample_id in grouped}
+            marker_path = reuse_validation_dir / "validation_examples_manifest.json"
+            source_info = reuse_validation_dir / "example_info.json"
+            if not marker_path.is_file() or not source_info.is_file():
+                raise SystemExit("reused validation examples need their provenance manifest and example_info.json")
+            try:
+                marker = json.loads(marker_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise SystemExit(f"could not read validation reuse manifest: {exc}") from exc
+            if (marker.get("schema_version") != "1" or marker.get("site_id") != args.site_id
+                    or marker.get("reference_build") != args.expected_build
+                    or marker.get("validation_manifest_sha256") != sha256_file(args.validation_manifest)
+                    or marker.get("reference_sha256") != sha256_file(args.reference)
+                    or marker.get("parabricks_reference_sha256") != sha256_file(args.parabricks_reference)
+                    or marker.get("example_info_sha256") != sha256_file(args.example_info)
+                    or sha256_file(source_info) != sha256_file(args.example_info)):
+                raise SystemExit("reused validation examples do not match this site's manifest, build, or example_info")
+            shard_records = marker.get("shards")
+            if not isinstance(shard_records, list) or not shard_records:
+                raise SystemExit("validation reuse manifest has no shard records")
+            expected_records = {item.get("name"): item for item in shard_records
+                                if isinstance(item, dict) and isinstance(item.get("name"), str)}
+            if len(expected_records) != len(shard_records):
+                raise SystemExit("validation reuse manifest contains invalid or duplicate shard records")
+            actual_shards = sorted(reuse_validation_dir.glob("tune*.tfrecord-*-of-*.gz"))
+            if {path.name for path in actual_shards} != set(expected_records):
+                raise SystemExit("reused validation shard files differ from the provenance manifest")
+            for sample in sorted(expected_samples):
+                shards = sorted(reuse_validation_dir.glob(f"tune.{sample}.examples.tfrecord-*-of-*.gz"))
+                shard_indices = []
+                shard_count = None
+                for shard in shards:
+                    match = re.fullmatch(rf"tune\.{re.escape(sample)}\.examples\.tfrecord-(\d+)-of-(\d+)\.gz", shard.name)
+                    if not match or not within(shard, root) or shard.stat().st_size == 0:
+                        raise SystemExit(f"invalid or out-of-root reused validation shard: {shard}")
+                    index, total = int(match.group(1)), int(match.group(2))
+                    if shard_count is None:
+                        shard_count = total
+                    if total != shard_count:
+                        raise SystemExit(f"inconsistent validation shard count for {sample}")
+                    shard_indices.append(index)
+                    record = expected_records.get(shard.name, {})
+                    if (record.get("size_bytes") != shard.stat().st_size
+                            or record.get("sha256") != sha256_file(shard)):
+                        raise SystemExit(f"validation shard checksum or size mismatch: {shard}")
+                    destination = target_dir / shard.name
+                    link_or_copy(shard, destination)
+                    examples.append(destination)
+                if not shards or set(shard_indices) != set(range(shard_count or 0)):
+                    raise SystemExit(f"incomplete validation shards for {sample}")
+            source_config = (reuse_validation_dir / "tune.dataset_config.pbtxt").read_text(encoding="utf-8")
+            match_examples = re.search(r"(?m)^num_examples:\s*(\d+)\s*$", source_config)
+            expected_count = marker.get("num_examples")
+            if (f'name: "{args.site_id}_tune"' not in source_config or not match_examples
+                    or int(match_examples.group(1)) != expected_count):
+                raise SystemExit("reused validation dataset config does not match its provenance manifest")
+            if count_tfrecord_examples(examples) != expected_count:
+                raise SystemExit("reused validation TFRecord count differs from its provenance manifest")
         else:
             for sample_id, group in grouped.items():
                 sample = re.sub(r"[^A-Za-z0-9_.-]", "_", sample_id)

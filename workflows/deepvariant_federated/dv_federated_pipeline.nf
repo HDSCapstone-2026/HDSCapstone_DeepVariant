@@ -66,6 +66,7 @@ process PrepareTrainingDatasets {
 
     script:
     def reuseTrainArg = params.reuse_train_examples_dir ? "--reuse-train-examples-dir ${params.reuse_train_examples_dir}" : ''
+    def reuseValidationArg = params.reuse_validation_examples_dir ? "--reuse-validation-examples-dir ${params.reuse_validation_examples_dir}" : ''
     def skipShuffleArg = params.skip_tfrecord_shuffle?.toString()?.toBoolean() ? '--skip-shuffle' : ''
     """
     test -e ${config_marker}
@@ -88,7 +89,7 @@ process PrepareTrainingDatasets {
       --make-examples-image ${make_examples_image} --samtools ${samtools_executable} \\
       --singularity ${singularity_executable} --shuffle-python ${shuffle_python} \\
       --shuffle-script ${shuffle_script} --runtime-allowlist-root ${runtime_allowlist_root} \\
-      --threads ${task.cpus} ${reuseTrainArg} ${skipShuffleArg}
+      --threads ${task.cpus} ${reuseTrainArg} ${reuseValidationArg} ${skipShuffleArg}
     """
 }
 

@@ -27,6 +27,7 @@ class DeepVariantSiteControllerAdapter(WorkflowAdapter):
         "ema_momentum", "freeze_through", "make_examples_image", "training_image", "samtools_executable",
         "singularity_executable", "shuffle_python", "shuffle_script", "reference_build",
         "nextflow_threads", "skip_tfrecord_shuffle", "reuse_train_examples_dir",
+        "reuse_validation_examples_dir",
     }
 
     def __init__(self, entrypoint: str | Path, config: str | Path, runner: NextflowRunner | None = None):
@@ -96,6 +97,11 @@ class DeepVariantSiteControllerAdapter(WorkflowAdapter):
             if (not skip_shuffle or not path_is_within(reuse_examples, input_root)
                     or not Path(reuse_examples).is_dir()):
                 raise ContractError("reused train examples must be inside the site input allowlist and use direct TFRecords")
+        reuse_validation_examples = request.params.get("reuse_validation_examples_dir")
+        if reuse_validation_examples is not None:
+            if (not skip_shuffle or not path_is_within(reuse_validation_examples, input_root)
+                    or not Path(reuse_validation_examples).is_dir()):
+                raise ContractError("reused validation examples must be inside the site input allowlist and use direct TFRecords")
         if request.params.get("site_id") != request.silo_id or int(request.params.get("round_id", -1)) != request.round_id:
             raise ContractError("site/round parameters do not match the immutable workflow request")
 
