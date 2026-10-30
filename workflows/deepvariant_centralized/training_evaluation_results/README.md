@@ -91,10 +91,8 @@ One line on hardware (Brev, 1× L40S) and wall-clock time.
 
 ## Files
 
-- [run_notes.txt](./run_notes.txt): run name, git commit, task counts, freezing, example counts, exported checkpoint
-- [happy_<label>.csv](./happy_stage_brev.csv): hap.py per sample, both models, both test sets
-- [<label>_pooled.csv](./stage_brev_pooled.csv): pooled numbers behind Figure 1 and Table 1
-- [tune_<label>.csv](./tune_stage_brev.csv): validation metrics at each checkpoint
-- [timing_<label>.csv](./timing_stage_brev.csv): time and memory per step
-- [model/](./model/): best checkpoint, ONNX, TensorRT engine, dataset configs
-- [logs/](./logs/): Nextflow traces, reports and log
+- [run_notes.txt](./stage_brev/run_notes.txt): run name, git commit, task counts, freezing, example counts, exported checkpoint
+- [happy_stage_brev.csv](./stage_brev/happy_stage_brev.csv): hap.py per sample, both models, both test sets
+- [stage_brev_pooled.csv](./stage_brev/stage_brev_pooled.csv): pooled numbers behind Figure 1 and Table 1
+- [tune_stage_brev.csv](./stage_brev/tune_stage_brev.csv): validation metrics at each checkpoint
+- [timing_stage_brev.csv](./stage_brev/timing_stage_brev.csv): time and memory per step
