@@ -26,7 +26,7 @@ class DeepVariantSiteControllerAdapter(WorkflowAdapter):
         "local_epochs", "batch_size", "learning_rate", "optimizer", "momentum", "use_ema",
         "ema_momentum", "freeze_through", "make_examples_image", "training_image", "samtools_executable",
         "singularity_executable", "shuffle_python", "shuffle_script", "reference_build",
-        "nextflow_threads",
+        "nextflow_threads", "skip_tfrecord_shuffle", "reuse_train_examples_dir",
     }
 
     def __init__(self, entrypoint: str | Path, config: str | Path, runner: NextflowRunner | None = None):
@@ -88,6 +88,14 @@ class DeepVariantSiteControllerAdapter(WorkflowAdapter):
             value = request.params.get(name)
             if not value or not path_is_within(value, runtime_root) or not Path(value).is_file():
                 raise ContractError(f"site runtime {name} is missing or escapes its runtime allowlist")
+        skip_shuffle = request.params.get("skip_tfrecord_shuffle", False)
+        if not isinstance(skip_shuffle, bool):
+            raise ContractError("skip_tfrecord_shuffle must be true or false")
+        reuse_examples = request.params.get("reuse_train_examples_dir")
+        if reuse_examples is not None:
+            if (not skip_shuffle or not path_is_within(reuse_examples, input_root)
+                    or not Path(reuse_examples).is_dir()):
+                raise ContractError("reused train examples must be inside the site input allowlist and use direct TFRecords")
         if request.params.get("site_id") != request.silo_id or int(request.params.get("round_id", -1)) != request.round_id:
             raise ContractError("site/round parameters do not match the immutable workflow request")
 

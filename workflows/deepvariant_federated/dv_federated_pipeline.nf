@@ -65,6 +65,8 @@ process PrepareTrainingDatasets {
     path 'site_datasets/tune'
 
     script:
+    def reuseTrainArg = params.reuse_train_examples_dir ? "--reuse-train-examples-dir ${params.reuse_train_examples_dir}" : ''
+    def skipShuffleArg = params.skip_tfrecord_shuffle?.toString()?.toBoolean() ? '--skip-shuffle' : ''
     """
     test -e ${config_marker}
     python3 ${projectDir}/scripts/validate_manifest.py ${train_manifest} --purpose ${manifest_purpose} \\
@@ -86,7 +88,7 @@ process PrepareTrainingDatasets {
       --make-examples-image ${make_examples_image} --samtools ${samtools_executable} \\
       --singularity ${singularity_executable} --shuffle-python ${shuffle_python} \\
       --shuffle-script ${shuffle_script} --runtime-allowlist-root ${runtime_allowlist_root} \\
-      --threads ${task.cpus}
+      --threads ${task.cpus} ${reuseTrainArg} ${skipShuffleArg}
     """
 }
 
@@ -207,18 +209,26 @@ process DeepVariantFedProxTrain {
 
     script:
     def checkpointPrefix = base_checkpoint_index.name.replaceFirst(/\.index$/, '')
+    def directTfrecords = params.skip_tfrecord_shuffle?.toString()?.toBoolean()
+    def trainGlob = directTfrecords ? 'train*.tfrecord-*-of-*.gz' : 'train.shuffled*.tfrecord.gz'
+    def tuneGlob = directTfrecords ? 'tune*.tfrecord-*-of-*.gz' : 'tune.shuffled*.tfrecord.gz'
     """
     set -euo pipefail
     test -e ${config_marker}
     test -s ${base_checkpoint_index}
     test -s ${base_checkpoint_data}
+    ROUND_START_BUNDLE_PATH=\$(readlink -f "${round_start_bundle}")
+    TRAIN_DATASETS_PATH=\$(readlink -f "${train_datasets}")
+    TUNE_DATASETS_PATH=\$(readlink -f "${tune_datasets}")
+    DV_CONFIG_PATH=\$(readlink -f "${dv_config}")
+    test -s "\${ROUND_START_BUNDLE_PATH}/manifest.json"
     mkdir -p deepvariant_source client_training_outputs
     ${singularity_executable} exec --bind \$(pwd):\$(pwd),${projectDir}:${projectDir} ${training_image} \\
       cat /opt/deepvariant/bin/train.zip > deepvariant_source/train.zip
     python3 ${projectDir}/scripts/patch_deepvariant_fedprox.py \\
       --train-zip deepvariant_source/train.zip --source-root deepvariant_source/source \\
       --metadata deepvariant_source/fedprox_hook.json
-    ${singularity_executable} exec --nv --bind \$(pwd):\$(pwd),${projectDir}:${projectDir} ${training_image} \\
+    ${singularity_executable} exec --nv --bind \$(pwd):\$(pwd),${projectDir}:${projectDir},\${ROUND_START_BUNDLE_PATH}:\${ROUND_START_BUNDLE_PATH} ${training_image} \\
       python3 ${projectDir}/scripts/prepare_fedprox_inputs.py \\
         --bundle ${round_start_bundle} --output-npz round_start.npz --output-schema round_start.schema.json \\
         --expected-schema-hash ${params.schema_hash} \\
@@ -226,17 +236,17 @@ process DeepVariantFedProxTrain {
 
     python3 ${projectDir}/scripts/rewrite_dataset_config.py \\
       --input ${train_datasets}/train.dataset_config.pbtxt --output train_local.dataset_config.pbtxt \\
-      --name ${site_id}_train --tfrecord-pattern "\$(pwd)/${train_datasets}/train.shuffled*.tfrecord.gz"
+      --name ${site_id}_train --tfrecord-pattern "\$(pwd)/${train_datasets}/${trainGlob}"
     python3 ${projectDir}/scripts/rewrite_dataset_config.py \\
       --input ${tune_datasets}/tune.dataset_config.pbtxt --output tune_local.dataset_config.pbtxt \\
-      --name ${site_id}_tune --tfrecord-pattern "\$(pwd)/${tune_datasets}/tune.shuffled*.tfrecord.gz"
+      --name ${site_id}_tune --tfrecord-pattern "\$(pwd)/${tune_datasets}/${tuneGlob}"
 
     CHECKPOINT_PREFIX=\$(basename ${checkpointPrefix})
     cp ${base_checkpoint_index} ./\${CHECKPOINT_PREFIX}.index
     cp ${base_checkpoint_data} ./\${CHECKPOINT_PREFIX}.data-00000-of-00001
     export PYTHONPATH=\$(pwd)/deepvariant_source/source:\${PYTHONPATH:-}
     export TF_CPP_MIN_LOG_LEVEL=2
-    ${singularity_executable} exec --nv --bind \$(pwd):\$(pwd),${projectDir}:${projectDir} ${training_image} \\
+    ${singularity_executable} exec --nv --bind \$(pwd):\$(pwd),${projectDir}:${projectDir},\${TRAIN_DATASETS_PATH}:\${TRAIN_DATASETS_PATH},\${TUNE_DATASETS_PATH}:\${TUNE_DATASETS_PATH},\${DV_CONFIG_PATH}:\${DV_CONFIG_PATH} ${training_image} \\
       env PYTHONPATH=\$(pwd)/deepvariant_source/source \\
       python3 \$(pwd)/deepvariant_source/source/deepvariant/train.py \\
         --config=${dv_config}:exome \\

@@ -320,6 +320,9 @@ def run_deepvariant_fedprox_client(
     if (not isinstance(nextflow_threads, int) or isinstance(nextflow_threads, bool)
             or nextflow_threads < 1 or nextflow_threads > 8):
         raise ContractError("nextflow_threads must be an integer from 1 through 8")
+    skip_tfrecord_shuffle = local_cfg.get("skip_tfrecord_shuffle", False)
+    if not isinstance(skip_tfrecord_shuffle, bool):
+        raise ContractError("skip_tfrecord_shuffle must be true or false")
     if fit_config.get("strategy") != "FedProx" or fit_config.get("fedprox_loss_active") is not True:
         raise ContractError("server did not request an active FedProx client objective")
     try:
@@ -333,6 +336,15 @@ def run_deepvariant_fedprox_client(
         raise ContractError("invalid Flower server round")
 
     input_root = Path(local_cfg["input_allowlist_root"]).expanduser().resolve(strict=True)
+    reuse_train_examples_dir = None
+    reuse_train_examples_raw = local_cfg.get("reuse_train_examples_dir")
+    if reuse_train_examples_raw is not None:
+        reuse_train_examples_dir = Path(reuse_train_examples_raw).expanduser().resolve(strict=True)
+        if (not reuse_train_examples_dir.is_dir()
+                or not _within(reuse_train_examples_dir, input_root)):
+            raise ContractError("reused train examples must be a directory inside the site input allowlist")
+        if not skip_tfrecord_shuffle:
+            raise ContractError("reusing train examples requires skip_tfrecord_shuffle=true")
     runtime_root = Path(local_cfg["runtime_allowlist_root"]).expanduser().resolve(strict=True)
     shared_root = Path(local_cfg["shared_checkpoint_root"]).expanduser().resolve(strict=False)
     output_site_root = Path(local_cfg["output_allowlist_root"]).expanduser().resolve(strict=False)
@@ -491,6 +503,9 @@ def run_deepvariant_fedprox_client(
         "singularity_executable": runtime_paths["singularity_executable"],
         "shuffle_python": runtime_paths["shuffle_python"],
         "shuffle_script": runtime_paths["shuffle_script"],
+        "skip_tfrecord_shuffle": skip_tfrecord_shuffle,
+        "reuse_train_examples_dir": (str(reuse_train_examples_dir)
+                                      if reuse_train_examples_dir is not None else None),
         "reference_build": fed_config["data"]["reference_build"],
         "nextflow_threads": nextflow_threads,
     }
