@@ -5,7 +5,8 @@
      -  25 training exomes, ~950 steps 
      -  Head-only finetuning neither does not substantively impact model performance at this scale; GIAB F1 is unchanged (SNP 0.989, INDEL 0.957 for both models)
      -  On 1KGP, the finetuned model makes slightly fewer calls, primarily dropping false calls (SNP F1 0.9206 v. 0.9211). Unlike training all layers, there was no recall loss. 
--  The pipeline runs end to end on one L40S GPU, with downloads and label extraction creating a bottleneck in runtime
+-  However, the finetuned model is much less confident in its calls (median QUAL 24.8 v. ~10), meaning standard joint genotyping with GLnexus would drop about half of them
+-  The pipeline runs end to end on one L40S GPU, with downloads and label extraction creating the greatest bottleneck in runtime
 
 ## Setup
 
@@ -56,11 +57,26 @@
 
 One line on hardware (Brev, 1× L40S) and wall-clock time.
 
+### 3. Call confidence and joint genotyping
+
+*Table 3: PASS calls and their QUAL, per-sample VCFs (12 test samples: 5 1KGP + GIAB HG001–HG007)*
+
+Model | PASS calls per sample| PASS calls with QUAL < 10 | Median QUAL
+|---|---|---|---|---|
+Stock | 22,100–27,700 | 77–146 per sample (0.3–0.6%) | 24.8
+Finetuned | 22,000–27,500 | 11,761–14,328 per sample (47–55%) | 9.9–10.0
+
+-  The stock and finetuned models produce the same calls, but with much lower confidence 
+-  The finetuned model calls almost exactly the same variants as stock (Finding 1), but its median QUAL drops from 24.8 to about 10, and **approximately half its PASS calls fall below QUAL 10**, which has implications for joint genotyping
+-  GLnexus' standard DeepVariant preset discards alleles below a quality ~10, meaning it would drop about half of the finetuned model's real calls 
+-  This may be due to real variants missing from the 1KGP labels are trained as hom-ref, pushing the model to be less certain about every variant call
+
 ## Interpretation
 
 1.  Training only the classifier head on 1KGP labels does not reproduce the recall loss seen when all layers train
 2.  On a small subsample (25 training exomes, ~950 steps, 2 epochs)  finetuning does not improve on stock model 
 3.  The shift towards fewer, more precise calls is consistent with 1KGP labels, which under-call real variants
+4.  Fine-tuned calls are usable per sample, but joint genotyping needs either a GLnexus preset without a quality filter or a recalibrated QUAL
 
 ## Next steps
 
@@ -69,6 +85,9 @@ One line on hardware (Brev, 1× L40S) and wall-clock time.
 2.  Speed up label extraction before scaling
      -  ExtractTruth (~14 min/sample) would take about 550 CPU-hours at full scale 
      -  Subsetting each chromosome's 1KGP VCF to the exome targets once, then pulling samples may decrease overall runtime
+3. Joint genotyping
+     -  Run GLnexus with the `DeepVariant` and `DeepVariant_unfiltered` presets to measure the loss and confirm the unfiltered preset prevents the drop in performance
+     -  Assess feasibiltiy of `DeepVariant_unfiltered` v. recalibrating the finetuned QUAL
 
 ## Files
 
