@@ -81,7 +81,7 @@ def main() -> int:
     ap.add_argument("--hap-version", default="0.3.14")
     ap.add_argument("--threads", type=int, default=8)
     ap.add_argument("--python-executable", default=sys.executable)
-    ap.add_argument("--roc-plot-script", type=Path, default=HERE.parents[1] / "deepvariant_centralized" / "src" / "roc_plot.py")
+    ap.add_argument("--roc-plot-script", type=Path, default=HERE / "roc_plot.py")
     ap.add_argument("--config-hash", required=True)
     ap.add_argument("--silo-assignments", required=True, type=Path)
     ap.add_argument("--relatedness-audit", required=True, type=Path)
