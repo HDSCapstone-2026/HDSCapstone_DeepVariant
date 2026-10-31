@@ -62,7 +62,29 @@ def safe_name(value: str) -> str:
 
 def alias_bundle(source: Path, destination: Path, *, model_id: str) -> tuple[Path, dict]:
     if destination.exists():
-        raise SystemExit(f"model bundle output already exists and is immutable: {destination}")
+        try:
+            source_manifest = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
+            existing_manifest = json.loads((destination / "manifest.json").read_text(encoding="utf-8"))
+            payload_name = existing_manifest.get("payload_file")
+            source_payload = (source / payload_name).resolve(strict=True)
+            existing_payload = (destination / payload_name).resolve(strict=True)
+        except (OSError, TypeError, json.JSONDecodeError) as exc:
+            raise SystemExit(f"existing model bundle alias is incomplete: {destination}: {exc}") from exc
+        provenance_fields = (
+            "status", "bundle_type", "checkpoint_id", "round_id", "payload_file",
+            "payload_sha256", "schema_hash", "reference_build", "container_image_digest",
+            "initial_checkpoint_files",
+        )
+        if (existing_manifest.get("model_id") != model_id
+                or any(existing_manifest.get(key) != source_manifest.get(key) for key in provenance_fields)
+                or source_manifest.get("status") != "validated"
+                or source_manifest.get("bundle_type") != "global_checkpoint"
+                or not path_is_within(source_payload, source)
+                or not path_is_within(existing_payload, destination)
+                or digest(source_payload) != source_manifest.get("payload_sha256")
+                or digest(existing_payload) != existing_manifest.get("payload_sha256")):
+            raise SystemExit(f"existing model bundle alias does not match the validated source: {destination}")
+        return destination, existing_manifest
     shutil.copytree(source, destination)
     manifest_path = destination / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
