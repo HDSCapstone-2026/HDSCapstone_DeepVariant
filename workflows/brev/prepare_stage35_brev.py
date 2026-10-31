@@ -429,7 +429,10 @@ def finalize(repo: Path, private: Path, stage_out: Path, audit: Path,
     evaluation_runtime = server / "evaluation_runtime.stage35.yaml"
     eval_cfg = {
         "input_allowlist_root": str(server),
-        "artifact_allowlist_root": str(server_out / "artifacts"),
+        # The evaluator reads the final federated bundle from server/global_models
+        # and writes results under server/artifacts/evaluation. Allow both under
+        # the central server root while keeping the output path itself fixed.
+        "artifact_allowlist_root": str(server_out),
         "runtime_allowlist_root": str(runtime),
         "output_root": str(server_out / "artifacts/evaluation"),
         "models_to_evaluate": ["stock", "federated_final"],
