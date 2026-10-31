@@ -359,6 +359,18 @@ def main() -> int:
                 "query_vcf": str(query_vcf), "query_vcf_index": str(Path(str(query_vcf) + ".tbi")),
                 "calling_mode": "per_sample", "caller_settings_hash": caller_settings_hash,
             })
+        # Once both model calls for this sample are indexed, the large BAM and
+        # gVCFs are reproducible intermediates. Keep the final query VCFs for
+        # hap.py, but remove these files so multi-sample WES evaluation fits on
+        # scratch volumes with limited free space.
+        bam.unlink(missing_ok=True)
+        for suffix in (".bai", ".csi"):
+            Path(str(bam) + suffix).unlink(missing_ok=True)
+        for model_id, *_ in model_bundles:
+            gvcf = region_root / model_id / f"{safe_name(sample)}.g.vcf.gz"
+            gvcf.unlink(missing_ok=True)
+            for suffix in (".tbi", ".csi"):
+                Path(str(gvcf) + suffix).unlink(missing_ok=True)
     model_vcfs = artifact_root / "model_vcfs" / f"final_round_{args.round_id:04d}.csv"
     model_vcfs.parent.mkdir(parents=True, exist_ok=True)
     with model_vcfs.open("x", newline="", encoding="utf-8") as stream:
