@@ -372,7 +372,11 @@ def main() -> int:
                 raise SystemExit(f"Parabricks did not emit exactly one query VCF for {model_id}/{sample}/{region}")
             query_vcf = model_dir / f"{safe_name(sample)}.vcf.gz"
             variant_candidates[0].replace(query_vcf)
-            run([cfg["bcftools"], "index", "-t", str(query_vcf)], log=model_dir / "bcftools_index.log")
+            # Parabricks may have already written a tabix index for its query
+            # VCF; force regeneration so the manifest always refers to a
+            # freshly verified index instead of failing on an existing file.
+            run([cfg["bcftools"], "index", "-f", "-t", str(query_vcf)],
+                log=model_dir / "bcftools_index.log")
             vcf_rows.append({
                 "model_id": model_id, "checkpoint_id": model_manifest["checkpoint_id"],
                 "checkpoint_bundle": str(bundle_path), "checkpoint_sha256": model_manifest["payload_sha256"],
