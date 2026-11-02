@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Stage-35 WES Federated E2E Results</title>
+<style>
+:root { --ink:#17243a; --muted:#62718a; --line:#dce4ee; --paper:#ffffff; --page:#f3f6fa; --navy:#10233f; --blue:#1877d2; --teal:#008f86; --green:#157347; --softgreen:#eaf7ef; --softblue:#edf5ff; --amber:#805b00; --softamber:#fff5d8; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--page); color:var(--ink); font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+main { max-width:1180px; margin:34px auto 64px; padding:0 24px; }
+.hero { background:linear-gradient(120deg,#10233f,#174e7b); color:white; border-radius:18px; padding:36px 40px; box-shadow:0 16px 34px #142b4720; }
+.eyebrow { color:#b9daf8; text-transform:uppercase; letter-spacing:.12em; font-size:12px; font-weight:700; }
+h1 { font-size:clamp(30px,4vw,42px); line-height:1.13; margin:12px 0; }
+.hero p { max-width:790px; color:#e2edf8; margin:0; font-size:17px; }
+.passed { display:inline-flex; align-items:center; gap:8px; background:#dff5e8; color:#12633b; border-radius:999px; padding:6px 12px; font-size:13px; font-weight:800; margin-bottom:12px; }
+.dot { width:8px; height:8px; background:#16834d; border-radius:50%; }
+.grid { display:grid; gap:16px; }
+.stats { grid-template-columns:repeat(4,1fr); margin:20px 0; }
+.stat, section { background:var(--paper); border:1px solid var(--line); border-radius:14px; box-shadow:0 3px 12px #17304c08; }
+.stat { padding:18px 20px; }
+.stat strong { display:block; color:var(--navy); font-size:28px; line-height:1.1; }
+.stat span { display:block; color:var(--muted); margin-top:7px; font-size:13px; }
+section { padding:26px 28px; margin:18px 0; }
+h2 { color:var(--navy); font-size:22px; margin:0 0 16px; }
+h3 { margin:0 0 14px; color:var(--navy); font-size:16px; }
+.lead { color:var(--muted); margin:-6px 0 18px; }
+.chart-grid { grid-template-columns:repeat(2,1fr); }
+.chart-card { border:1px solid var(--line); border-radius:12px; padding:18px; background:#fbfdff; }
+.bar-row { display:grid; grid-template-columns:90px 1fr 54px; align-items:center; gap:10px; margin:12px 0; font-size:13px; }
+.track { background:#e8edf4; height:10px; border-radius:999px; overflow:hidden; }
+.bar { height:100%; border-radius:999px; }
+.stock-bar { background:var(--blue); } .fed-bar { background:var(--teal); }
+.table-wrap { width:100%; overflow-x:auto; }
+table { width:100%; border-collapse:collapse; font-size:13px; }
+th,td { border-bottom:1px solid var(--line); padding:10px 9px; text-align:right; white-space:nowrap; }
+th { color:#43536b; background:#f6f9fc; font-weight:700; }
+th:first-child,td:first-child { text-align:left; }
+.summary-table th:first-child,.summary-table td:first-child { text-align:left; }
+.summary-table .delta { color:#40536c; font-variant-numeric:tabular-nums; }
+.detail-table .stock td:nth-child(2) { color:#0e62ad; }
+.detail-table .federated td:nth-child(2) { color:#007a72; }
+.detail-table tbody tr:hover { background:#f7faff; }
+.callout { background:var(--softblue); border-left:4px solid var(--blue); border-radius:8px; padding:14px 16px; color:#294662; }
+.caveat { background:var(--softamber); border-left:4px solid #d9a100; border-radius:8px; padding:14px 16px; color:#584510; }
+ul { margin:10px 0 0; padding-left:21px; }
+li { margin:6px 0; }
+.meta { display:grid; grid-template-columns:190px 1fr; gap:8px 18px; margin:0; }
+.meta dt { color:var(--muted); font-weight:700; }
+.meta dd { margin:0; overflow-wrap:anywhere; }
+code { background:#f0f3f7; border-radius:4px; padding:2px 5px; font-size:.9em; overflow-wrap:anywhere; }
+footer { color:var(--muted); font-size:12px; padding:12px 4px; }
+@media(max-width:760px) { main { margin:18px auto 40px; padding:0 12px; } .hero { padding:26px 22px; } .stats { grid-template-columns:repeat(2,1fr); } .chart-grid { grid-template-columns:1fr; } section { padding:20px 16px; } .meta { grid-template-columns:1fr; gap:2px; } .meta dd { margin-bottom:10px; } }
+@media print { body { background:#fff; } main { max-width:none; margin:0; padding:0; } .hero,section,.stat { box-shadow:none; } .hero { border-radius:0; } section,.stat { break-inside:avoid; } }
+</style>
+</head>
+<body>
+<main>
+<header class="hero">
+  <div class="passed"><span class="dot"></span> E2E PASSED</div>
+  <div class="eyebrow">DeepVariant 1.10 · WES · FedProx · Brev GPU smoke run</div>
+  <h1>Stage-35 federated evaluation</h1>
+  <p>Two Flower rounds completed with updates accepted from all five population sites. The final federated checkpoint and the stock WES seed were evaluated on the same five locked test samples.</p>
+</header>
+<div class="grid stats" aria-label="Run summary">
+  <div class="stat"><strong>2</strong><span>federated rounds completed</span></div>
+  <div class="stat"><strong>5 / 5</strong><span>sites accepted in the round-2 checkpoint</span></div>
+  <div class="stat"><strong>5</strong><span>locked test samples</span></div>
+  <div class="stat"><strong>40</strong><span>normalized metric rows · 10 model/sample comparisons</span></div>
+</div>
+<section>
+  <h2>Performance summary</h2>
+  <p class="lead">Unweighted mean of per-sample hap.py <strong>PASS</strong> rows. Values are calculated separately for SNPs and indels; this is not a pooled count across samples.</p>
+  <div class="grid chart-grid"><article class="chart-card">
+      <h3>SNP mean F1</h3>
+      <div class="bar-row"><span>Stock</span><div class="track"><div class="bar stock-bar" style="width:92.020%"></div></div><strong>0.9202</strong></div>
+      <div class="bar-row"><span>Federated</span><div class="track"><div class="bar fed-bar" style="width:92.027%"></div></div><strong>0.9203</strong></div>
+    </article><article class="chart-card">
+      <h3>INDEL mean F1</h3>
+      <div class="bar-row"><span>Stock</span><div class="track"><div class="bar stock-bar" style="width:49.944%"></div></div><strong>0.4994</strong></div>
+      <div class="bar-row"><span>Federated</span><div class="track"><div class="bar fed-bar" style="width:49.974%"></div></div><strong>0.4997</strong></div>
+    </article></div>
+  <div class="table-wrap" style="margin-top:18px">
+    <table class="summary-table">
+      <thead><tr><th rowspan="2">Variant type</th><th colspan="3">Recall</th><th colspan="3">Precision</th><th colspan="3">F1</th></tr>
+      <tr><th>Stock</th><th>Federated</th><th>Δ Fed − stock</th><th>Stock</th><th>Federated</th><th>Δ Fed − stock</th><th>Stock</th><th>Federated</th><th>Δ Fed − stock</th></tr></thead>
+      <tbody><tr><th scope="row">SNP</th><td>0.9450</td><td>0.9450</td><td class="delta">-0.0001</td><td>0.8967</td><td>0.8969</td><td class="delta">0.0002</td><td>0.9202</td><td>0.9203</td><td class="delta">0.0001</td></tr><tr><th scope="row">INDEL</th><td>0.5729</td><td>0.5729</td><td class="delta">0.0000</td><td>0.4438</td><td>0.4442</td><td class="delta">0.0005</td><td>0.4994</td><td>0.4997</td><td class="delta">0.0003</td></tr></tbody>
+    </table>
+  </div>
+  <p class="lead" style="margin:14px 0 0">The two models are very close on this five-sample pilot. The federated model has slightly higher mean precision and F1 in these results; this small run does not establish a general performance advantage.</p>
+</section>
+<section>
+  <h2>Per-sample PASS metrics</h2>
+  <p class="lead">Recall, precision, and F1 are shown for each test sample, model, and variant class.</p>
+  <div class="table-wrap"><table class="detail-table">
+    <thead><tr><th>Test sample</th><th>Model</th><th>Variant</th><th>Recall</th><th>Precision</th><th>F1</th></tr></thead>
+    <tbody><tr class="stock"><td>HG01140</td><td>Stock WES seed</td><td>SNP</td><td>0.9517</td><td>0.8986</td><td>0.9244</td></tr><tr class="federated"><td>HG01140</td><td>Federated final (round 2)</td><td>SNP</td><td>0.9515</td><td>0.8986</td><td>0.9243</td></tr><tr class="stock"><td>HG01140</td><td>Stock WES seed</td><td>INDEL</td><td>0.5576</td><td>0.4342</td><td>0.4882</td></tr><tr class="federated"><td>HG01140</td><td>Federated final (round 2)</td><td>INDEL</td><td>0.5576</td><td>0.4354</td><td>0.4890</td></tr><tr class="stock"><td>HG01617</td><td>Stock WES seed</td><td>SNP</td><td>0.9250</td><td>0.8955</td><td>0.9100</td></tr><tr class="federated"><td>HG01617</td><td>Federated final (round 2)</td><td>SNP</td><td>0.9248</td><td>0.8956</td><td>0.9100</td></tr><tr class="stock"><td>HG01617</td><td>Stock WES seed</td><td>INDEL</td><td>0.5283</td><td>0.4677</td><td>0.4962</td></tr><tr class="federated"><td>HG01617</td><td>Federated final (round 2)</td><td>INDEL</td><td>0.5283</td><td>0.4677</td><td>0.4962</td></tr><tr class="stock"><td>HG02121</td><td>Stock WES seed</td><td>SNP</td><td>0.9395</td><td>0.8920</td><td>0.9152</td></tr><tr class="federated"><td>HG02121</td><td>Federated final (round 2)</td><td>SNP</td><td>0.9395</td><td>0.8925</td><td>0.9154</td></tr><tr class="stock"><td>HG02121</td><td>Stock WES seed</td><td>INDEL</td><td>0.5560</td><td>0.4303</td><td>0.4851</td></tr><tr class="federated"><td>HG02121</td><td>Federated final (round 2)</td><td>INDEL</td><td>0.5560</td><td>0.4303</td><td>0.4851</td></tr><tr class="stock"><td>HG03428</td><td>Stock WES seed</td><td>SNP</td><td>0.9531</td><td>0.9027</td><td>0.9272</td></tr><tr class="federated"><td>HG03428</td><td>Federated final (round 2)</td><td>SNP</td><td>0.9530</td><td>0.9029</td><td>0.9273</td></tr><tr class="stock"><td>HG03428</td><td>Stock WES seed</td><td>INDEL</td><td>0.6151</td><td>0.4341</td><td>0.5090</td></tr><tr class="federated"><td>HG03428</td><td>Federated final (round 2)</td><td>INDEL</td><td>0.6151</td><td>0.4352</td><td>0.5098</td></tr><tr class="stock"><td>HG03709</td><td>Stock WES seed</td><td>SNP</td><td>0.9559</td><td>0.8946</td><td>0.9242</td></tr><tr class="federated"><td>HG03709</td><td>Federated final (round 2)</td><td>SNP</td><td>0.9560</td><td>0.8948</td><td>0.9244</td></tr><tr class="stock"><td>HG03709</td><td>Stock WES seed</td><td>INDEL</td><td>0.6074</td><td>0.4526</td><td>0.5187</td></tr><tr class="federated"><td>HG03709</td><td>Federated final (round 2)</td><td>INDEL</td><td>0.6074</td><td>0.4526</td><td>0.5187</td></tr></tbody>
+  </table></div>
+</section>
+<section>
+  <h2>Run and evaluation record</h2>
+  <dl class="meta">
+    <dt>Run status</dt><dd>PASSED</dd>
+    <dt>Completed</dt><dd>2026-10-31T02:56:24.661458Z (UTC)</dd>
+    <dt>Accepted sites</dt><dd>AFR, AMR, EAS, EUR, SAS</dd>
+    <dt>Locked test samples</dt><dd>HG01140, HG01617, HG02121, HG03428, HG03709</dd>
+    <dt>Models evaluated</dt><dd>Stock official WES seed; final federated model after round 2</dd>
+    <dt>Round-2 checkpoint</dt><dd><code>fedprox-round-0002-625cf5312a2bd5b0</code></dd>
+    <dt>Checkpoint bundle</dt><dd><code>/home/ubuntu/workspace/dvfed-stage35/experiments/wes_deepvariant_fedprox_stage35_v1/server/global_models/fedprox-round-0002-625cf5312a2bd5b0</code></dd>
+    <dt>Normalized metrics</dt><dd><code>/home/ubuntu/workspace/dvfed-stage35/experiments/wes_deepvariant_fedprox_stage35_v1/server/artifacts/evaluation_retry_20261031T024727Z/hap.py/normalized_metrics.csv</code></dd>
+    <dt>Run logs</dt><dd><code>/home/ubuntu/workspace/dvfed-stage35/runs/stage35_brev_20261030T235844Z</code></dd>
+  </dl>
+  <p class="callout" style="margin-top:18px"><strong>Metric interpretation:</strong> hap.py/vcfeval compared the sample WES calls with matched 1KGP WGS genotype labels. Interpret these results as WES-to-WGS genotype concordance, not as independent truth accuracy.</p>
+</section>
+<section>
+  <h2>Scope and limitations</h2>
+  <div class="caveat"><strong>This was a single-host Brev software/GPU E2E run, not an isolated federated deployment.</strong> It verifies that client updates, aggregation, model export, calls, and server-side evaluation run end to end on the VM. It does not demonstrate silo privacy or access isolation.</div>
+  <ul>
+    <li>Site identity came from client claims on one host: <strong>UNTRUSTED_CLIENT_CLAIMS</strong>.</li>
+    <li>Family/relatedness review was <strong>NOT_AUDITED</strong>.</li>
+    <li>Capture metadata used centralized defaults and remains unverified: <strong>CENTRALIZED_DEFAULTS_UNVERIFIED</strong>.</li>
+    <li>The tested comparison was the stock WES seed versus the federated final checkpoint. It did not include a centrally fine-tuned comparator.</li>
+    <li>The private Brev execution config had checkpoint and FedProx gates validated. The checked-in federation config was left unchanged at <code>gate_status: blocked</code> and <code>fedprox_hook_status: implemented</code>.</li>
+  </ul>
+</section>
+<footer>Generated from the recorded Brev E2E completion record and normalized hap.py metrics. The report includes PASS rows for comparison; the source CSV also contains ALL rows.</footer>
+</main>
+</body>
+</html>
