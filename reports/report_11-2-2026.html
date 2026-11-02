@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Centralized and Federated DeepVariant: Stage-35 Comparison</title>
+<style>
+:root { --ink:#17243a; --muted:#5e6d82; --line:#dce4ee; --paper:#fff; --page:#f3f6fa; --navy:#10233f; --blue:#2369a8; --teal:#16847c; --amber:#916500; --softblue:#eef6ff; --softamber:#fff7df; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--page); color:var(--ink); font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+main { max-width:1080px; margin:32px auto; padding:0 22px 48px; }
+header { background:linear-gradient(120deg,#10233f,#174e7b); color:#fff; border-radius:18px; padding:36px 40px; box-shadow:0 16px 34px #142b4720; }
+.kicker { color:#c5d9ed; text-transform:uppercase; letter-spacing:.12em; font-weight:700; font-size:12px; }
+h1 { font-size:clamp(28px,4vw,42px); line-height:1.15; margin:10px 0 12px; }
+header p { max-width:820px; color:#e1edf7; margin:0; font-size:17px; }
+.pill { display:inline-block; border-radius:999px; padding:5px 11px; background:#dff5e8; color:#12633b; font-size:12px; font-weight:800; margin-bottom:12px; }
+.grid { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; margin:18px 0; }
+.card, section { background:var(--paper); border:1px solid var(--line); border-radius:14px; box-shadow:0 3px 12px #17304c08; }
+.card { padding:18px 20px; }
+.card strong { display:block; color:var(--navy); font-size:23px; }
+.card span { color:var(--muted); font-size:13px; }
+section { margin-top:18px; padding:24px 26px; }
+h2 { color:var(--navy); font-size:22px; line-height:1.25; margin:0 0 12px; }
+h3 { color:var(--navy); font-size:17px; margin:18px 0 8px; }
+p { margin:8px 0 12px; }
+.lead { color:#35465d; }
+.callout { background:var(--softblue); border-left:4px solid var(--blue); border-radius:8px; padding:15px 17px; }
+.warning { background:var(--softamber); border-left:4px solid #d9a100; border-radius:8px; padding:15px 17px; }
+.table-wrap { width:100%; overflow-x:auto; margin:13px 0; }
+table { border-collapse:collapse; width:100%; min-width:720px; font-variant-numeric:tabular-nums; }
+th,td { padding:10px 11px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
+thead th { color:#43536b; background:#f6f9fc; font-weight:700; }
+tbody th { font-weight:700; }
+.up { color:#12633b; } .down { color:#8a4b00; } .flat { color:var(--muted); }
+.key { color:var(--muted); font-size:13px; }
+ul { padding-left:22px; } li { margin:6px 0; }
+.sources a { color:#145d99; }
+footer { color:var(--muted); font-size:12px; padding:20px 3px; }
+@media(max-width:720px) { main { margin:16px auto; padding:0 12px 32px; } header { padding:26px 22px; } .grid { grid-template-columns:1fr; } section { padding:20px 17px; } }
+@media print { body { background:#fff; } main { max-width:none; margin:0; padding:0; } header,section,.card { box-shadow:none; } header { border-radius:0; } section,.card { break-inside:avoid; } }
+</style>
+</head>
+<body><main>
+<header>
+  <div class="pill">COMPARATIVE PILOT · COMPLETED</div>
+  <div class="kicker">DeepVariant 1.10 · Exome data · Five held-out people</div>
+  <h1>Centralized and federated training produced very similar results</h1>
+  <p>We compared the centralized fine-tuned model with the final federated model using the same five test samples. Their overall scores were close: the centralized model was slightly higher on the balanced score for both SNPs and indels. This small pilot does not show a meaningful performance advantage for either approach.</p>
+</header>
+<div class="grid" aria-label="Study summary">
+  <div class="card"><strong>Same 5 people</strong><span>Both models were evaluated on the identical held-out test set.</span></div>
+  <div class="card"><strong>Same 25 + 5</strong><span>Training and validation sample lists were identical across approaches.</span></div>
+  <div class="card"><strong>2 rounds</strong><span>All five federated sites contributed to the final model.</span></div>
+</div>
+<section>
+  <h2>Study question and design</h2>
+  <p>Does training one model across five population-based sites produce test results similar to training one model centrally on the combined training set?</p>
+  <ul>
+    <li>Both approaches started from the official DeepVariant 1.10 model prepared for exome data.</li>
+    <li>They used the same 25 training samples and the same five samples set aside to check the models during training. I checked the saved sample lists and they match exactly.</li>
+    <li>The centralized run trained one model using all 25 training samples together. The federated run trained across five population groups, each with five training samples, then combined their model updates twice.</li>
+    <li>In both approaches, only the model’s final decision layer was allowed to change.</li>
+    <li>Both were tested on the same five held-out exomes: HG01140, HG01617, HG02121, HG03428, HG03709.</li>
+    <li>Each person’s exome calls were compared with their 1000 Genomes whole-genome call labels, within exome regions.</li>
+  </ul>
+  <p class="key">In the centralized run, the model went through the training samples twice. In the federated run, each population group used its training samples once in each of two update-and-combine cycles.</p>
+</section>
+<section>
+  <h2>Main results</h2>
+  <p class="lead">Scores below combine the variant counts across the five people. The starting model is included as a reference. “Found” means labeled variants the model called; “present in label set” means model calls also listed in the whole-genome labels. The balanced score combines those two measures. SNPs are single-letter DNA changes; indels are small insertions or deletions.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Variant type</th><th>Measure</th><th>Starting model</th><th>Centralized fine-tuning</th><th>Federated training</th><th>Federated minus centralized</th></tr></thead>
+    <tbody><tr><th scope="row">SNP</th><td>Found among labeled variants</td><td>94.54%</td><td>94.44%</td><td>94.53%</td><td class="up">+0.10 percentage points</td></tr><tr><th scope="row">SNP</th><td>Calls present in label set</td><td>89.70%</td><td>89.89%</td><td>89.72%</td><td class="down">-0.17 percentage points</td></tr><tr><th scope="row">SNP</th><td>Balanced score</td><td>92.06%</td><td>92.11%</td><td>92.06%</td><td class="down">-0.05 percentage points</td></tr><tr><th scope="row">INDEL</th><td>Found among labeled variants</td><td>57.35%</td><td>56.90%</td><td>57.35%</td><td class="up">+0.45 percentage points</td></tr><tr><th scope="row">INDEL</th><td>Calls present in label set</td><td>43.64%</td><td>44.03%</td><td>43.69%</td><td class="down">-0.33 percentage points</td></tr><tr><th scope="row">INDEL</th><td>Balanced score</td><td>49.56%</td><td>49.64%</td><td>49.60%</td><td class="down">-0.05 percentage points</td></tr></tbody>
+  </table></div>
+  <p class="key">Differences are in percentage points. For example, +0.10 means one tenth of one percentage point higher. The centralized and federated balanced scores differ by about 0.05 points for both variant types.</p>
+  <h3>What changed in the combined counts?</h3>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Variant type</th><th>Count</th><th>Centralized</th><th>Federated</th></tr></thead>
+    <tbody><tr><th scope="row">SNP</th><td>Labeled variants correctly called</td><td>92,618</td><td>92,712</td></tr><tr><th scope="row">SNP</th><td>Labeled variants missed</td><td>5,455</td><td>5,361</td></tr><tr><th scope="row">SNP</th><td>Calls absent from label set</td><td>10,415</td><td>10,626</td></tr><tr><th scope="row">INDEL</th><td>Labeled variants correctly called</td><td>763</td><td>769</td></tr><tr><th scope="row">INDEL</th><td>Labeled variants missed</td><td>578</td><td>572</td></tr><tr><th scope="row">INDEL</th><td>Calls absent from label set</td><td>970</td><td>991</td></tr></tbody>
+  </table></div>
+  <p>The federated model recovered 94 more labeled SNPs and six more labeled indels than the centralized model. It also produced 211 more SNP calls and 21 more indel calls that were not listed in the WGS labels. The resulting balanced scores remained nearly unchanged.</p>
+</section>
+<section>
+  <h2>Results by person</h2>
+  <p class="lead">Balanced score for each held-out person. Positive differences favor federated training; negative differences favor centralized training.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Test sample</th><th>Variant type</th><th>Centralized</th><th>Federated</th><th>Difference</th></tr></thead>
+    <tbody><tr><th scope="row">HG01140</th><td>SNP</td><td>92.46%</td><td>92.43%</td><td class="down">-0.028 pp</td></tr><tr><th scope="row">HG01140</th><td>INDEL</td><td>49.12%</td><td>48.90%</td><td class="down">-0.222 pp</td></tr><tr><th scope="row">HG01617</th><td>SNP</td><td>91.01%</td><td>91.00%</td><td class="down">-0.014 pp</td></tr><tr><th scope="row">HG01617</th><td>INDEL</td><td>49.17%</td><td>49.62%</td><td class="up">+0.444 pp</td></tr><tr><th scope="row">HG02121</th><td>SNP</td><td>91.61%</td><td>91.54%</td><td class="down">-0.069 pp</td></tr><tr><th scope="row">HG02121</th><td>INDEL</td><td>48.58%</td><td>48.51%</td><td class="down">-0.071 pp</td></tr><tr><th scope="row">HG03428</th><td>SNP</td><td>92.80%</td><td>92.73%</td><td class="down">-0.075 pp</td></tr><tr><th scope="row">HG03428</th><td>INDEL</td><td>51.27%</td><td>50.98%</td><td class="down">-0.294 pp</td></tr><tr><th scope="row">HG03709</th><td>SNP</td><td>92.48%</td><td>92.44%</td><td class="down">-0.040 pp</td></tr><tr><th scope="row">HG03709</th><td>INDEL</td><td>51.89%</td><td>51.87%</td><td class="down">-0.018 pp</td></tr></tbody>
+  </table></div>
+  <p>For SNPs, the centralized model had a slightly higher score for all five people. For indels, the direction varied: federated training was higher for one person and lower or nearly equal for the others.</p>
+</section>
+<section>
+  <h2>Interpretation</h2>
+  <div class="callout"><strong>Finding:</strong> On this five-person test, federated training preserved performance close to centralized fine-tuning. The centralized model’s balanced score was marginally higher; federated training found slightly more labeled variants while also producing slightly more calls absent from the label set. The differences are small, and this pilot is too limited to establish that either approach is better.</div>
+  <p>These results support that the federated training and evaluation path completed and produced a model with similar measured performance under this setup. They do not establish that federated training will generalize equally well to a larger or different group.</p>
+</section>
+<section>
+  <h2>Important limits</h2>
+  <ul>
+    <li>Only five people were held out for testing. The report is descriptive; it does not claim a statistically reliable difference.</li>
+    <li>The WGS labels are a comparison reference, not a complete independent truth set. A WES call missing from the labels is not necessarily biologically wrong, especially for indels.</li>
+    <li>The federated run took place on one Brev machine. It demonstrates the training and model-combination steps, but it does not demonstrate privacy or separation between real institutions.</li>
+    <li>Family relationships were not audited, and sample-specific capture-kit details were not verified. These limits may affect how broadly the result can be interpreted.</li>
+  </ul>
+</section>
+<section class="sources">
+  <h2>Study records</h2>
+  <ul>
+    <li><a href="../workflows/deepvariant_centralized/training_evaluation_results/stage_brev/happy_stage_brev_1kgp.csv">Centralized per-sample results</a></li>
+    <li><a href="../workflows/deepvariant_centralized/training_evaluation_results/README.md">Centralized WES run summary and methods</a></li>
+    <li><a href="../workflows/deepvariant_centralized/training_evaluation_results/stage_brev/run_notes.txt">Centralized run record</a></li>
+    <li><a href="stage35_brev_federated_e2e_report_2026-10-31.html">Federated run record and per-sample results</a></li>
+  </ul>
+  <p class="key">The federated summary was recalculated from the run’s saved quality-filtered results for each person. The training, validation, and test sample lists were checked against the project’s saved sample records.</p>
+</section>
+<footer>Prepared 2 November 2026 from the repository’s centralized stage-Brev results and the completed stage-35 Brev federated run. Scores are rounded for display; underlying counts are shown where useful.</footer>
+</main></body></html>
