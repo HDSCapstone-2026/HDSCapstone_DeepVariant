@@ -28,7 +28,7 @@
 ### 1. Stock vs fine-tuned on the test sets
 
 *Figure 1: pooled recall, stock vs fine-tuned (1KGP test and GIAB)*
-![](./stage_brev/stage_brev_recall.png)
+![](./stage_brev_recall.png)
 
 *Table 1: pooled results, stock v. fine-tuned* (from [stage_brev_pooled.csv](./stage_brev_pooled.csv))
 
@@ -49,7 +49,7 @@
 ### 2. Validation during training
 
 *Figure 2: validation recall per class at each checkpoint*
-![](./stage_brev/tune_stage_brev_recall.png)
+![](./tune_stage_brev_recall.png)
 
 - Shape of the curve (flat / rising / falling), best step, and what het/hom-alt recall did.
 - Note: validation uses 1000G labels, so hom-ref recall is understated; compare the shape, not the level.
@@ -91,8 +91,8 @@ One line on hardware (Brev, 1× L40S) and wall-clock time.
 
 ## Files
 
-- [run_notes.txt](./stage_brev/run_notes.txt): run name, git commit, task counts, freezing, example counts, exported checkpoint
-- [happy_stage_brev.csv](./stage_brev/happy_stage_brev.csv): hap.py per sample, both models, both test sets
-- [stage_brev_pooled.csv](./stage_brev/stage_brev_pooled.csv): pooled numbers behind Figure 1 and Table 1
-- [tune_stage_brev.csv](./stage_brev/tune_stage_brev.csv): validation metrics at each checkpoint
-- [timing_stage_brev.csv](./stage_brev/timing_stage_brev.csv): time and memory per step
+- [run_notes.txt](./run_notes.txt): run name, git commit, task counts, freezing, example counts, exported checkpoint
+- [happy_stage_brev.csv](./happy_stage_brev.csv): hap.py per sample, both models, both test sets
+- [stage_brev_pooled.csv](./stage_brev_pooled.csv): pooled numbers behind Figure 1 and Table 1
+- [tune_stage_brev.csv](./tune_stage_brev.csv): validation metrics at each checkpoint
+- [timing_stage_brev.csv](./timing_stage_brev.csv): time and memory per step
