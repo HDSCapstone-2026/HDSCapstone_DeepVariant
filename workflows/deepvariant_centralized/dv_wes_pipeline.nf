@@ -249,6 +249,7 @@ process Train {
     script:
     def checkpoint_prefix = checkpoint_index.name.replace('.index', '')
     """
+    [ -e example_info.json ] || cp -L ${example_info} example_info.json
     TRAIN_N=\$(grep num_examples ${train_pbtxt_ref} | awk '{print \$2}')
     TUNE_N=\$(grep num_examples ${tune_pbtxt_ref} | awk '{print \$2}')
     TRAIN_PAT='*_train.tfrecord-*.gz'
@@ -783,6 +784,10 @@ process StreamCall {
     def PB  = "singularity exec --nv -B ${params.bind_dir} ${projectDir}/containers/parabricks_4.7.1-1.sif"
     """
     export SINGULARITYENV_SSL_CERT_FILE=${params.cert_path} SINGULARITYENV_CURL_CA_BUNDLE=${params.cert_path}
+    
+    for g in 0 1 2 3; do exec 9>/tmp/dv_gpu_\$g.lock; flock -n 9 && { export CUDA_VISIBLE_DEVICES=\$g; break; }; done
+    echo "using GPU \$CUDA_VISIBLE_DEVICES" >&2
+    
     ${SAM} samtools view -b -@ ${task.cpus} -T ${ref} -o reads.bam ${cram}
     ${SAM} samtools index -@ ${task.cpus} reads.bam
 

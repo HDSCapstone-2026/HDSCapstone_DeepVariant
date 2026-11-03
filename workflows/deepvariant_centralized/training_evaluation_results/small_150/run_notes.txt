@@ -1,0 +1,31 @@
+label:      small_150
+collected:  2026-11-03 05:29 UTC on brev-he0zskk34
+run:        2026-11-03 02:50:50 2h 33m 32s angry_bassi OK 6f8e305aa0 5c70ebd7-c73a-4922-b9a7-8c4adb6f109a nextflow run /home/ubuntu/workspace/HDSCapstone_DeepVariant/workflows/deepvariant_centralized/dv_wes_pipeline.nf -profile brev_full,small -resume -with-trace trace_small3.txt -with-report report_small3.html 
+git commit: 0bffd03
+test set:   50 1KGP exomes (10 per superpopulation, 1000G truth) + GIAB HG001-HG007 (NIST)
+
+== tasks by process and status
+      1 BuildPbEngine	CACHED
+      1 ConvertOnnx	CACHED
+      2 CountExamples	CACHED
+      1 ExportSavedModel	CACHED
+     50 ExtractTruth	CACHED
+     57 FetchCram	CACHED
+    114 HapPyEval	COMPLETED
+     57 IntersectConfidentBed	CACHED
+    114 ROCplot	COMPLETED
+     57 RegionBed	CACHED
+     57 StreamCall	COMPLETED
+      1 Train	CACHED
+
+== failed or skipped tasks (samples dropped after all retries)
+
+== freezing
+I1103 02:04:31.748560 138533396811776 train_frozen.py:40] FREEZE freeze_through=mixed10: 3 of 314 layers trainable, 6147 of 21810083 variables trainable
+
+== examples
+train: 4021458
+tune: 1315352
+
+== exported checkpoint
+Exporting checkpoints/ema/checkpoint-7680-0.89140-1

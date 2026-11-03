@@ -1,0 +1,9 @@
+run,test,type,model,samples,tp,fn,fp,recall,precision,f1
+1KGP test,"50 1KGP exomes (10 per superpopulation, 1000G truth) + GIAB HG001-HG007 (NIST)",INDEL,finetuned,50,6994,6460,8227,0.5198,0.4595,0.4878
+1KGP test,"50 1KGP exomes (10 per superpopulation, 1000G truth) + GIAB HG001-HG007 (NIST)",INDEL,stock,50,7079,6375,8601,0.5262,0.4515,0.4860
+1KGP test,"50 1KGP exomes (10 per superpopulation, 1000G truth) + GIAB HG001-HG007 (NIST)",SNP,finetuned,50,886052,90470,104390,0.9074,0.8946,0.9009
+1KGP test,"50 1KGP exomes (10 per superpopulation, 1000G truth) + GIAB HG001-HG007 (NIST)",SNP,stock,50,887994,88528,110064,0.9093,0.8897,0.8994
+GIAB,"HG001-HG007, NIST truth",INDEL,finetuned,7,3478,279,31,0.9257,0.9912,0.9573
+GIAB,"HG001-HG007, NIST truth",INDEL,stock,7,3483,274,41,0.9271,0.9884,0.9567
+GIAB,"HG001-HG007, NIST truth",SNP,finetuned,7,153716,3211,282,0.9795,0.9982,0.9888
+GIAB,"HG001-HG007, NIST truth",SNP,stock,7,153800,3127,350,0.9801,0.9977,0.9888
