@@ -48,3 +48,8 @@ workflows/deepvariant_centralized/runs
 workflows/deepvariant_centralized/training_evaluation_results/stage_brev/model
 workflows/deepvariant_centralized/training_evaluation_results/stage_brev/vcfs
 workflows/deepvariant_centralized/training_evaluation_results/*.tar.gz
+workflows/deepvariant_centralized/examples_*/
+setup.log
+workflows/deepvariant_centralized/src/wes/done_*
+workflows/deepvariant_centralized/src/wes/small_*.tsv
+workflows/deepvariant_centralized/src/wes/split_tmp.tsv

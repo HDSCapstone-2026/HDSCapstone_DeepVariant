@@ -281,7 +281,7 @@ process Train {
         --config.batch_size=1024 \\
         --config.warmup_steps=0 \\
         --config.num_epochs=${params.num_epochs} \\
-        --config.tune_every_steps=5000 \\
+        --config.tune_every_steps=${params.tune_every_steps} \\
         --experiment_dir=\$(pwd)
     rm -rf dvzip
     """
@@ -682,7 +682,7 @@ process FetchCram {
     pids=()
     for i in \$(seq 0 \$((N-1))); do
         a=\$(( i*S/N )); b=\$(( (i+1)*S/N - 1 ))
-        curl -sS --fail --retry 5 --retry-delay 30 -r \$a-\$b -o part\$i "${url}" &
+        curl -sS --fail --retry 5 --retry-all-errors --retry-delay 30 -r \$a-\$b -o part\$i "${url}" &
         pids+=(\$!)
     done
     for p in "\${pids[@]}"; do wait \$p; done
@@ -691,6 +691,27 @@ process FetchCram {
     for i in \$(seq 0 \$((N-1))); do
         a=\$(( i*S/N )); b=\$(( (i+1)*S/N - 1 ))
         [ \$(stat -c%s part\$i) -eq \$(( b-a+1 )) ] || { echo "part\$i wrong size" >&2; exit 1; }
+    done
+    # EBI sometimes writes "<Error><Code>ConnectionClosedException..." (~250 bytes) over real data,
+    # keeping the size: re-fetch 1 MB around each one and patch it in place
+    fix_part() {
+        local i=\$1 a=\$2 b=\$3 tries=0 off s e max
+        max=\$(( b-a ))
+        while off=\$(grep -abo '<Error><Code>' part\$i | head -1 | cut -d: -f1); [ -n "\$off" ]; do
+            tries=\$((tries+1))
+            [ \$tries -le 50 ] || { echo "part\$i: could not repair error text" >&2; return 1; }
+            s=\$(( off > 4096 ? off-4096 : 0 )); e=\$(( s+1048575 )); [ \$e -gt \$max ] && e=\$max
+            curl -sS --fail --retry 5 --retry-all-errors --retry-delay 10 -r \$((a+s))-\$((a+e)) -o fix.bin "${url}" || continue
+            [ \$(stat -c%s fix.bin) -eq \$(( e-s+1 )) ] || continue
+            grep -aq '<Error><Code>' fix.bin && continue
+            dd if=fix.bin of=part\$i bs=1M conv=notrunc oflag=seek_bytes seek=\$s status=none
+            echo "part\$i: patched EBI error text at byte \$(( a+off ))" >&2
+        done
+        rm -f fix.bin
+    }
+    for i in \$(seq 0 \$((N-1))); do
+        a=\$(( i*S/N )); b=\$(( (i+1)*S/N - 1 ))
+        fix_part \$i \$a \$b
     done
     cat \$(for i in \$(seq 0 \$((N-1))); do echo part\$i; done) > in.${ext} && rm -f part*
     [ \$(stat -c%s in.${ext}) -eq \$S ]
@@ -821,6 +842,16 @@ EOF
 
 
 workflow {
+    // train samples whose examples were already made in an earlier launch
+    def done_train = params.extra_train_examples ?
+        file(params.extra_train_examples).list().collect { it.replaceAll(/_train\.tfrecord-.*/, '') }.toSet() : [] as Set
+    log.info "train samples with finished examples: ${done_train.size()}"
+
+    // sample_split names whose examples already exist (made in an earlier run)
+    def premade = params.premade_examples ?
+        file(params.premade_examples).list().collect { it.replaceAll(/\.tfrecord-.*/, '') }.toSet() : [] as Set
+    log.info "samples with premade examples: ${premade.size()}"
+
     ref_ch          = Channel.fromPath(params.ref_path)
     ref_fai_ch      = Channel.fromPath(params.ref_fai_path)
     pb_ref_ch       = Channel.fromPath(params.pb_ref_path)
@@ -832,6 +863,7 @@ workflow {
 
     training_samples_ch = Channel.fromPath(params.training_samples).splitCsv(header: true)
         .map { row -> tuple(row.sample, row.split, row.region) }
+        .filter { s, split, r -> !premade.contains("${s}_${split}".toString()) }
     samples_ch = Channel.fromPath(params.samples).splitCsv(header: true)
         .map { row -> tuple(row.sample, row.region) }
 
@@ -864,8 +896,16 @@ workflow {
         .combine(crams, by: 0)
         .map { s, split, r, tvcf, ttbi, cbed, tbed, cram, crai -> tuple(s, cram, crai, split, r, tvcf, ttbi, cbed, tbed) }
 
-    examples_out = StreamMakeExamples(train_input,
-        ref_ch.first(), ref_fai_ch.first(), pb_ref_ch.first(), pb_ref_fai_ch.first(), example_info_ch.first())
+    examples_out = StreamMakeExamples(train_input, ref_ch.first(), ref_fai_ch.first(), pb_ref_ch.first(), pb_ref_fai_ch.first(), example_info_ch.first())
+
+    // finished train examples from an earlier launch (their CRAMs were deleted after use)
+    if (params.premade_examples) {
+        premade_out = Channel.fromPath("${params.premade_examples}/*.tfrecord-*.gz")
+            .map { f -> def m = (f.name =~ /^(.+)_(train|tune)\.tfrecord-/); tuple(m[0][1], m[0][2], f) }
+            .groupTuple(by: [0,1])
+            .combine(example_info_ch)                    // (s, split, [shards], example_info)
+        examples_out = examples_out.mix(premade_out)
+    }
 
     grouped = examples_out
         .map { s, split, tf, info -> tuple(params.experiment, split, tf, info) }
