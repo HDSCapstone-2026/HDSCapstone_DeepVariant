@@ -30,10 +30,10 @@
 *Figure 1: pooled recall, stock vs fine-tuned (1KGP test and GIAB)*
 ![](./small_150_recall.png)
 
-*Table 1: pooled results, stock v. fine-tuned* (from [stage_brev_pooled.csv](./stage_brev_pooled.csv))
+*Table 1: pooled results, stock v. fine-tuned* (from [small_150_pooled.csv](./small_150_pooled.csv))
 
 | Test set (truth) | SNP recall | SNP precision | SNP F1 | INDEL recall | INDEL precision | INDEL F1 |
-|---|---|---|---|---|---|
+|---|---|---|---|---|---|---|
 | 1KGP (50 exomes, 1KGP) | -0.0020 | +0.0049 | +0.0015 | -0.0063 | +0.0080 | +0.0018 |
 | GIAB HG001–007 (NIST) | -0.0002 | +0.0002 | 0.0000 | -0.0013 | +0.0028 | +0.0006 |
 
@@ -46,7 +46,7 @@
 -  The 1KGP labels are incomplete (expected) 
      -  Stock indel precision is 0.45 against 1KGP labels but 0.99 against NIST
      -  Most "false" indels on 1KGP are likely real variants missing from the labels, **absolute 1KGP numbers understate both models**
-- Per-sample values: [happy_stage_brev_1kgp.csv](./happy_stage_brev_1kgp.csv), [happy_stage_brev_giab.csv](./happy_stage_brev_giab.csv).
+- Per-sample values: [happy_small_150_1kgp.csv](./happy_small_150_1kgp.csv), [happy_small_150_giab.csv](./happy_small_150_giab.csv).
 
 ### 2. Validation during training
 
