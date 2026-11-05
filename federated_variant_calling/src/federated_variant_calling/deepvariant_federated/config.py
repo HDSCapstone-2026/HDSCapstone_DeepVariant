@@ -33,6 +33,7 @@ EXPECTED_KEYS = {
 COHORT_DESIGNS = {
     (70, (30, 20, 20)): ("1kgp_wes_matched_wgs_30_20_20_v1", "wes_deepvariant_fedprox_v1"),
     (35, (25, 5, 5)): ("1kgp_wes_matched_wgs_stage35_v1", "wes_deepvariant_fedprox_stage35_v1"),
+    (257, (150, 50, 57)): ("1kgp_wes_matched_wgs_small150_v1", "wes_deepvariant_fedprox_small150_v1"),
 }
 
 
@@ -43,7 +44,10 @@ def validate_federated_config(config: Any) -> dict[str, Any]:
         value = config[section]
         if not isinstance(value, dict):
             raise ContractError(f"config section {section} must be a mapping")
-        if set(value) != expected:
+        allowed = {frozenset(expected)}
+        if section == "training":
+            allowed.add(frozenset(expected | {"tune_every_steps"}))
+        if frozenset(value) not in allowed:
             raise ContractError(f"{section} keys must be exactly {sorted(expected)}")
 
     exp, fed, execution, training = (config[name] for name in ("experiment", "federation", "execution", "training"))
@@ -82,6 +86,11 @@ def validate_federated_config(config: Any) -> dict[str, Any]:
     for key in ("local_epochs", "batch_size"):
         if not isinstance(training[key], int) or isinstance(training[key], bool) or training[key] < 1:
             raise ContractError(f"training.{key} must be a positive integer")
+    if "tune_every_steps" in training:
+        if (not isinstance(training["tune_every_steps"], int)
+                or isinstance(training["tune_every_steps"], bool)
+                or training["tune_every_steps"] < 1):
+            raise ContractError("training.tune_every_steps must be a positive integer")
     if isinstance(training["learning_rate"], bool):
         raise ContractError("training.learning_rate must be finite and positive")
     try:
@@ -121,7 +130,7 @@ def validate_federated_config(config: Any) -> dict[str, Any]:
         raise ContractError("cohort.role_counts must contain positive integer train, validation, and server_eval_test counts")
     design = (cohort["roster_size"], tuple(role_counts[role] for role in roles))
     if design not in COHORT_DESIGNS:
-        raise ContractError("only the 70-person 30/20/20 protocol and 35-person stage pilot 25/5/5 protocol are supported")
+        raise ContractError("unsupported cohort design; expected 70-person, stage-35, or small-150 protocol")
     expected_manifest, expected_experiment_id = COHORT_DESIGNS[design]
     if config["data"]["manifest_version"] != expected_manifest:
         raise ContractError("data.manifest_version does not match the selected cohort design")
@@ -130,14 +139,15 @@ def validate_federated_config(config: Any) -> dict[str, Any]:
     if sum(role_counts.values()) != cohort["roster_size"]:
         raise ContractError("cohort role counts must equal the frozen roster size")
     family_audit_policy = cohort["family_audit_policy"]
-    if design == (35, (25, 5, 5)):
+    if design in {(35, (25, 5, 5)), (257, (150, 50, 57))}:
         if family_audit_policy not in {"required", "waived_unverified"}:
-            raise ContractError("stage35 cohort.family_audit_policy must be required or waived_unverified")
+            raise ContractError("pilot cohort.family_audit_policy must be required or waived_unverified")
     elif family_audit_policy != "required":
-        raise ContractError("family audit may only be waived for the stage35 pilot")
+        raise ContractError("family audit may only be waived for pilot protocols")
     required_hg001_policy = (
         "not_verified_family_audit_waived"
-        if design == (35, (25, 5, 5)) and family_audit_policy == "waived_unverified"
+        if design in {(35, (25, 5, 5)), (257, (150, 50, 57))}
+        and family_audit_policy == "waived_unverified"
         else "reserve_relatedness_component_in_test_or_exclude_before_roster_freeze"
     )
     if cohort["hg001_policy"] != required_hg001_policy:
@@ -161,6 +171,11 @@ def validate_federated_config(config: Any) -> dict[str, Any]:
         raise ContractError("checkpoint.schema_version must be a non-empty string")
     if checkpoint["gate_status"] == "validated" and checkpoint["schema_version"].startswith("draft"):
         raise ContractError("a validated checkpoint gate requires a non-draft schema version")
+    if design == (257, (150, 50, 57)):
+        if sites != ["AFR", "AMR"] or fed["rounds"] != 1 or fed["min_clients"] != 2:
+            raise ContractError("small-150 protocol requires AFR and AMR clients with one complete round")
+        if training.get("tune_every_steps") != 500:
+            raise ContractError("small-150 protocol requires centralized WES tune_every_steps=500")
     runtime = config["runtime"]
     expected_images = {
         "make_examples_image": "nvcr.io/nvidia/clara/deepvariant_train:4.3.2-1",

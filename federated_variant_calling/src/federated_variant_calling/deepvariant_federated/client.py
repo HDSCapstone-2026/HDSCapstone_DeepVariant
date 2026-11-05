@@ -307,6 +307,9 @@ def run_deepvariant_fedprox_client(
     freeze_through = fed_config["training"]["freeze_through"]
     if fit_config.get("freeze_through") != freeze_through:
         raise ContractError("server and client DeepVariant freeze policies differ")
+    tune_every_steps = int(fed_config["training"].get("tune_every_steps", 5000))
+    if fit_config.get("tune_every_steps") != tune_every_steps:
+        raise ContractError("server and client DeepVariant tune intervals differ")
     nextflow_profile = local_cfg.get("nextflow_profile", "slurm")
     if nextflow_profile not in {"slurm", "local"}:
         raise ContractError("site nextflow_profile must be slurm or local")
@@ -528,6 +531,7 @@ def run_deepvariant_fedprox_client(
         "momentum": float(fit_config["momentum"]), "use_ema": bool(fit_config["use_ema"]),
         "ema_momentum": float(fit_config["ema_momentum"]),
         "freeze_through": freeze_through,
+        "tune_every_steps": tune_every_steps,
         "make_examples_image": runtime_paths["make_examples_image"],
         "training_image": runtime_paths["training_image"],
         "samtools_executable": runtime_paths["samtools_executable"],

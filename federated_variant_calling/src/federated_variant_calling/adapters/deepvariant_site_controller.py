@@ -25,6 +25,7 @@ class DeepVariantSiteControllerAdapter(WorkflowAdapter):
         "experiment_id", "config_hash", "round_start_checkpoint_id", "schema_hash", "mu",
         "local_epochs", "batch_size", "learning_rate", "optimizer", "momentum", "use_ema",
         "ema_momentum", "freeze_through", "make_examples_image", "training_image", "samtools_executable",
+        "tune_every_steps",
         "singularity_executable", "shuffle_python", "shuffle_script", "reference_build",
         "nextflow_threads", "skip_tfrecord_shuffle", "reuse_train_examples_dir",
         "reuse_validation_examples_dir",

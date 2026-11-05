@@ -66,6 +66,7 @@ def build_fedprox_strategy(
     use_ema = training.get("use_ema")
     ema_momentum = float(training.get("ema_momentum", 0.0))
     freeze_through = str(training.get("freeze_through", ""))
+    tune_every_steps = int(training.get("tune_every_steps", 5000))
     if local_epochs < 1 or batch_size < 1 or not np.isfinite(learning_rate) or learning_rate <= 0 or not optimizer:
         raise ContractError("FedProx local training settings are incomplete")
     sites = tuple(federation.get("sites", federation.get("silos", ())))
@@ -145,6 +146,7 @@ def build_fedprox_strategy(
             "freeze_through": freeze_through,
             "learning_rate": learning_rate,
             "batch_size": batch_size,
+            "tune_every_steps": tune_every_steps,
         }
 
     class StrictFedProx(FedAvg):

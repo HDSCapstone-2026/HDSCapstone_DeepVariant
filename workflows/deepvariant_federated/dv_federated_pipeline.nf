@@ -199,6 +199,7 @@ process DeepVariantFedProxTrain {
     val round_start_checkpoint_id
     val mu
     val local_epochs
+    val tune_every_steps
     val batch_size
     val learning_rate
     val optimizer
@@ -281,7 +282,8 @@ process DeepVariantFedProxTrain {
         --config.learning_rate=${learning_rate} --config.batch_size=${batch_size} \\
         --config.optimizer=${optimizer} --config.momentum=${momentum} \\
         --config.use_ema=${use_ema} --config.ema_momentum=${ema_momentum} \\
-        --config.num_epochs=${local_epochs} --experiment_dir=\$(pwd) \\
+        --config.num_epochs=${local_epochs} --config.tune_every_steps=${tune_every_steps} \\
+        --experiment_dir=\$(pwd) \\
         --freeze_through=${freeze_through} --fedprox_mu=${mu} \\
         --fedprox_round_start_npz=\$(pwd)/round_start.npz \\
         --fedprox_schema_json=\$(pwd)/round_start.schema.json \\
@@ -553,7 +555,8 @@ workflow {
             Channel.value(params.site_id), Channel.value(params.round_id), Channel.value(params.attempt_id),
             Channel.value(params.attempt_root), Channel.value(params.experiment_id), Channel.value(params.config_hash),
             Channel.value(params.round_start_checkpoint_id), Channel.value(fedproxMu),
-            Channel.value(params.local_epochs ?: 1), Channel.value(params.batch_size ?: 1024),
+            Channel.value(params.local_epochs ?: 1), Channel.value(params.tune_every_steps ?: 5000),
+            Channel.value(params.batch_size ?: 1024),
             Channel.value(params.learning_rate ?: 0.0001), Channel.value(params.optimizer ?: 'sgd'),
             Channel.value(params.momentum ?: 0.9), Channel.value(params.use_ema ?: true),
             Channel.value(params.ema_momentum ?: 0.99), Channel.value(params.freeze_through),
