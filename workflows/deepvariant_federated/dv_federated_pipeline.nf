@@ -68,18 +68,19 @@ process PrepareTrainingDatasets {
     def reuseTrainArg = params.reuse_train_examples_dir ? "--reuse-train-examples-dir ${params.reuse_train_examples_dir}" : ''
     def reuseValidationArg = params.reuse_validation_examples_dir ? "--reuse-validation-examples-dir ${params.reuse_validation_examples_dir}" : ''
     def skipShuffleArg = params.skip_tfrecord_shuffle?.toString()?.toBoolean() ? '--skip-shuffle' : ''
+    def cachedReadArg = (params.reuse_train_examples_dir && params.reuse_validation_examples_dir) ? '--allow-cached-examples-without-reads' : ''
     """
     test -e ${config_marker}
     python3 ${projectDir}/scripts/validate_manifest.py ${train_manifest} --purpose ${manifest_purpose} \\
       --fai ${reference_fai} --reference-build ${reference_build} --expected-site-id ${site_id} \\
       --silo-assignments ${silo_assignments} --relatedness-audit ${relatedness_audit} \\
       --silo-diagnostics ${silo_diagnostics} --input-allowlist-root ${input_allowlist_root} \\
-      --config ${federation_config}
+      --config ${federation_config} ${cachedReadArg}
     python3 ${projectDir}/scripts/validate_manifest.py ${validation_manifest} --purpose ${manifest_purpose} \\
       --fai ${reference_fai} --reference-build ${reference_build} --expected-site-id ${site_id} \\
       --silo-assignments ${silo_assignments} --relatedness-audit ${relatedness_audit} \\
       --silo-diagnostics ${silo_diagnostics} --input-allowlist-root ${input_allowlist_root} \\
-      --config ${federation_config}
+      --config ${federation_config} ${cachedReadArg}
     python3 ${projectDir}/scripts/build_site_datasets.py \\
       --train-manifest ${train_manifest} --validation-manifest ${validation_manifest} \\
       --reference ${reference} --parabricks-reference ${parabricks_reference} \\

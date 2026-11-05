@@ -175,13 +175,18 @@ def main() -> int:
             region = row.get("region", "")
             if not re.fullmatch(r"[^:\s]+:[0-9]+-[0-9]+", region):
                 raise SystemExit(f"{manifest}:{row_no}: invalid region {region!r}")
-            values = {key: resolve(root, manifest, row[key]) for key in
-                      ("cram_path", "cram_index_path", "truth_vcf", "truth_vcf_index", "confident_bed", "target_bed")}
+            reuse_role_dir = reuse_train_dir if role == "train" else reuse_validation_dir
+            values = {}
+            for key in ("cram_path", "cram_index_path", "truth_vcf", "truth_vcf_index", "confident_bed", "target_bed"):
+                if key in {"cram_path", "cram_index_path"} and not row.get(key, "") and reuse_role_dir is not None:
+                    continue
+                values[key] = resolve(root, manifest, row[key])
             if any(not within(path, root) for path in values.values()):
                 raise SystemExit(f"{manifest}:{row_no}: data path escapes the site allowlist")
 
             sample_id = row["sample_id"]
-            static = {key: values[key] for key in ("cram_path", "cram_index_path", "truth_vcf", "truth_vcf_index")}
+            static = {key: values[key] for key in ("cram_path", "cram_index_path", "truth_vcf", "truth_vcf_index")
+                      if key in values}
             group = grouped.setdefault(sample_id, {
                 "static": static, "target_beds": [], "confident_beds": [], "regions": set(),
             })

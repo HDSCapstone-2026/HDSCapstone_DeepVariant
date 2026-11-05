@@ -356,6 +356,8 @@ def main() -> int:
             truth_source = giab / truth_name
             truth_index_source = giab / f"{truth_name}.tbi"
             confident_source = giab / f"{sample}_GRCh38_1_22_v4.2.1_benchmark.bed"
+            if not confident_source.is_file():
+                confident_source = giab / f"{sample}_GRCh38_1_22_v4.2.1_benchmark_noinconsistent.bed"
             if not all(path.is_file() and path.stat().st_size for path in
                        (truth_source, truth_index_source, confident_source)):
                 raise SystemExit(f"cached GIAB truth/index/confidence BED missing for {sample}; no download attempted")
@@ -364,13 +366,17 @@ def main() -> int:
             truth_index_source = choose(source_index, f"{sample}_exome_truth.vcf.gz.tbi", preferred=preferred)
             confident_source = choose(source_index, f"{sample}_exome_confident.bed", preferred=preferred)
         source_files = {
-            "cram": choose(source_index, f"{sample}.target.cram", preferred=preferred),
-            "cram_index": choose(source_index, f"{sample}.target.cram.crai", preferred=preferred),
             "truth": truth_source.resolve(strict=True),
             "truth_index": truth_index_source.resolve(strict=True),
             "target": choose(source_index, f"{sample}_exome.targets.bed", preferred=preferred),
             "confident": confident_source,
         }
+        # The centralized pipeline deletes its staged CRAM after example
+        # generation. Training/tuning consumes the cached TFRecords directly;
+        # only the locked test split needs read files for variant calling.
+        if role not in {"train", "validation"}:
+            source_files["cram"] = choose(source_index, f"{sample}.target.cram", preferred=preferred)
+            source_files["cram_index"] = choose(source_index, f"{sample}.target.cram.crai", preferred=preferred)
         staged = {}
         for key, source in source_files.items():
             filename = {"cram": "reads.cram", "cram_index": "reads.cram.crai",
@@ -435,11 +441,14 @@ def main() -> int:
                         "site_id": site, "region": f"{contig}:1-{end}", "split": split,
                         "data_source_id": "GIAB_NIST_v4.2.1" if sample in giab_samples else "1KGP_phase3_WGS_truth",
                         "reference_build": "GRCh38", "capture_kit": "centralized_agilent_WES_default_unverified",
-                        "target_bed": str(target), "cram_path": str(source["cram"]),
-                        "cram_index_path": str(source["cram_index"]), "truth_vcf": str(source["truth"]),
+                        "target_bed": str(target),
+                        "cram_path": str(source["cram"]) if "cram" in source else "",
+                        "cram_index_path": str(source["cram_index"]) if "cram_index" in source else "",
+                        "truth_vcf": str(source["truth"]),
                         "truth_vcf_index": str(source["truth_index"]), "confident_bed": str(confident),
-                        "target_bed_sha256": path_hash(target), "cram_sha256": path_hash(source["cram"]),
-                        "cram_index_sha256": path_hash(source["cram_index"]),
+                        "target_bed_sha256": path_hash(target),
+                        "cram_sha256": path_hash(source["cram"]) if "cram" in source else "",
+                        "cram_index_sha256": path_hash(source["cram_index"]) if "cram_index" in source else "",
                         "truth_vcf_sha256": path_hash(source["truth"]),
                         "truth_vcf_index_sha256": path_hash(source["truth_index"]),
                         "confident_bed_sha256": path_hash(confident),

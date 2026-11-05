@@ -143,7 +143,8 @@ def normalize_site(value: str) -> str:
 def validate_manifest(manifest: Path, fai: Path, *, purpose: str, expected_build: str | None = None,
                       silo_assignments: Path | None = None, relatedness_audit: Path | None = None,
                       silo_diagnostics: Path | None = None, input_allowlist_root: Path | None = None,
-                      expected_site_id: str | None = None, config_path: Path | None = None) -> int:
+                      expected_site_id: str | None = None, config_path: Path | None = None,
+                      allow_cached_examples_without_reads: bool = False) -> int:
     training_purposes = {"client", "central", "central_baseline"}
     if purpose not in training_purposes | {"server"}:
         raise ValueError("purpose must be client, central, central_baseline, or server")
@@ -151,6 +152,8 @@ def validate_manifest(manifest: Path, fai: Path, *, purpose: str, expected_build
         raise ValueError(f"{purpose} manifest validation requires --expected-site-id")
     if purpose in {"central", "central_baseline"} and expected_site_id != "CENTRAL":
         raise ValueError(f"{purpose} manifests must bind to expected site CENTRAL")
+    if allow_cached_examples_without_reads and purpose != "client":
+        raise ValueError("missing-read waiver is allowed only for client manifests backed by cached examples")
     if purpose == "server" and expected_site_id is not None:
         raise ValueError("--expected-site-id applies only to training manifests")
     if input_allowlist_root is None:
@@ -178,7 +181,9 @@ def validate_manifest(manifest: Path, fai: Path, *, purpose: str, expected_build
     with manifest.open(newline="", encoding="utf-8-sig") as handle:
         reader = csv.DictReader(handle, delimiter=delimiter)
         fields = set(reader.fieldnames or [])
-        missing = REQUIRED - fields
+        required = (REQUIRED - {"cram_path", "cram_index_path", "cram_sha256", "cram_index_sha256"}
+                    if allow_cached_examples_without_reads else REQUIRED)
+        missing = required - fields
         if missing:
             raise ValueError(f"manifest is missing required columns: {sorted(missing)}")
         rows = list(reader)
@@ -292,9 +297,16 @@ def validate_manifest(manifest: Path, fai: Path, *, purpose: str, expected_build
     client_splits = {"train", "validation"}
     for line_no, row in enumerate(rows, 2):
         row = {key: (value or "").strip() for key, value in row.items()}
-        for key in REQUIRED:
+        required_row = (REQUIRED - {"cram_path", "cram_index_path", "cram_sha256", "cram_index_sha256"}
+                        if allow_cached_examples_without_reads else REQUIRED)
+        for key in required_row:
             if not row.get(key):
                 raise ValueError(f"line {line_no}: {key} is required")
+        if allow_cached_examples_without_reads:
+            read_fields = (row.get("cram_path", ""), row.get("cram_index_path", ""),
+                           row.get("cram_sha256", ""), row.get("cram_index_sha256", ""))
+            if any(read_fields) and not all(read_fields):
+                raise ValueError(f"line {line_no}: cached-example read fields must be either all present or all blank")
         split = row["split"]
         if split not in ALLOWED_SPLITS:
             raise ValueError(f"line {line_no}: unrecognized split {split!r}")
@@ -348,6 +360,9 @@ def validate_manifest(manifest: Path, fai: Path, *, purpose: str, expected_build
             families[family].add(split)
         intervals_by_individual[individual].append((contig, start, end, split))
         for key in ("target_bed", "cram_path", "cram_index_path", "truth_vcf", "truth_vcf_index", "confident_bed"):
+            if (allow_cached_examples_without_reads and key in {"cram_path", "cram_index_path"}
+                    and not row.get(key)):
+                continue
             path = _resolved(manifest.parent, row[key])
             if not path_is_within(path, input_root):
                 raise ValueError(f"line {line_no}: {key} escapes the input allowlist")
@@ -417,13 +432,16 @@ def main(argv=None) -> int:
     parser.add_argument("--input-allowlist-root", type=Path, required=True)
     parser.add_argument("--expected-site-id", help="bind a client to its site, or a central training manifest to CENTRAL")
     parser.add_argument("--config", type=Path, help="federation config supplying supported contigs")
+    parser.add_argument("--allow-cached-examples-without-reads", action="store_true",
+                        help="allow blank CRAM/CRAI fields for client manifests whose TFRecords are already prepared")
     args = parser.parse_args(argv)
     try:
         count = validate_manifest(args.manifest, args.fai, purpose=args.purpose,
                                   expected_build=args.reference_build, silo_assignments=args.silo_assignments,
                                   relatedness_audit=args.relatedness_audit, silo_diagnostics=args.silo_diagnostics,
                                   input_allowlist_root=args.input_allowlist_root,
-                                  expected_site_id=args.expected_site_id, config_path=args.config)
+                                  expected_site_id=args.expected_site_id, config_path=args.config,
+                                  allow_cached_examples_without_reads=args.allow_cached_examples_without_reads)
     except (OSError, ValueError) as exc:
         print(f"manifest validation failed: {exc}", file=sys.stderr)
         return 2
