@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Small-150 Federated WES Pilot — 6 November 2026</title>
+<style>
+:root{--ink:#17212b;--muted:#536273;--line:#d9e1e8;--blue:#214f78;--pale:#f2f6f9;--green:#176b4d}
+*{box-sizing:border-box}body{margin:0;background:#edf2f6;color:var(--ink);font:16px/1.58 Georgia,"Times New Roman",serif}
+main{max-width:980px;margin:36px auto;padding:54px 64px;background:white;box-shadow:0 8px 32px #18334a18}
+.kicker{font:700 12px/1.4 Arial,sans-serif;letter-spacing:.13em;text-transform:uppercase;color:var(--blue)}
+h1{font-size:35px;line-height:1.16;margin:12px 0 8px}h2{font:700 21px/1.3 Arial,sans-serif;margin:34px 0 12px;color:#20384d}
+.subtitle{color:var(--muted);font:15px/1.5 Arial,sans-serif}.summary{border-left:4px solid var(--green);background:#f2f8f5;padding:16px 20px;margin:24px 0}
+.summary strong{color:#155a42}.facts{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:24px 0}
+.fact{background:var(--pale);padding:14px 15px}.fact b{display:block;font:700 20px Arial,sans-serif;color:var(--blue)}.fact span{font:13px Arial,sans-serif;color:var(--muted)}
+table{width:100%;border-collapse:collapse;margin:12px 0 18px;font:14px/1.5 Arial,sans-serif}th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left}th{background:var(--pale);color:#314a60}td.num{text-align:right;font-variant-numeric:tabular-nums}
+.note{font-size:14px;color:var(--muted)}.callout{background:#fff8e9;border-left:4px solid #c48a24;padding:14px 18px;margin:16px 0}.foot{border-top:1px solid var(--line);margin-top:34px;padding-top:16px;color:var(--muted);font:12px/1.5 Arial,sans-serif}
+@media(max-width:700px){main{margin:0;padding:28px 20px}.facts{grid-template-columns:repeat(2,1fr)}h1{font-size:29px}}
+</style>
+</head>
+<body><main>
+<div class="kicker">WES variant-calling pilot · Results report</div>
+<h1>Small-150 Federated DeepVariant Evaluation</h1>
+<div class="subtitle">Completed 6 November 2026 · DeepVariant 1.10.0 WES starting checkpoint · one federated update round</div>
+
+<div class="summary"><strong>Outcome.</strong> Two client updates were combined into one federated checkpoint, and the resulting model produced calls for all 57 held-out test samples. The test comparison completed successfully. The run required recovery after the first server attempt rejected its checkpoint save location; the saved client updates were reused, so training was not repeated.</div>
+
+<div class="facts">
+<div class="fact"><b>150</b><span>training samples</span></div>
+<div class="fact"><b>50</b><span>tuning samples</span></div>
+<div class="fact"><b>57</b><span>held-out test samples</span></div>
+<div class="fact"><b>1 round</b><span>two logical clients</span></div>
+</div>
+
+<h2>Study setup</h2>
+<p>The experiment used WES reads over exome regions. The model began from the official DeepVariant 1.10.0 WES checkpoint. Training followed the centralized WES setting: the model was frozen through the mixed10 layer, leaving the classification head trainable. Each client tuned every 500 training steps.</p>
+<p>The two client identities recorded for this run were AFR and AMR. They ran on the same Brev computer, so this demonstrates the training, update-combination, and test-evaluation software path; it does not demonstrate isolated sites or privacy between sites.</p>
+
+<h2>Centralized versus federated test results</h2>
+<p class="kicker">Head-to-head table: equal-weight average across individual samples</p>
+<p>The test roster is identical in both result sets: the same 50 held-out 1KGP samples and seven GIAB samples. The centralized values are from the separately completed small-150 WES fine-tuned model (150 training samples, 50 tuning samples; best checkpoint exported at step 7,680). The federated values are from the one-round aggregate reported here. Both start from the DeepVariant 1.10.0 WES checkpoint and use head-only fine-tuning. The head-to-head comparison is against the centralized fine-tuned model, not the stock model.</p>
+<p>Scores below are arithmetic means of per-sample hap.py values from the centralized fine-tuned and federated-final models, so each sample contributes equally. The README’s pooled centralized fine-tuned values are shown separately below; they are not mixed into this matched per-sample comparison. F1 differences are federated minus centralized fine-tuned, in percentage points.</p>
+<table>
+<thead><tr><th>Test group</th><th>Samples</th><th>Variant type</th><th>Centralized fine-tuned, per-sample mean P / R / F1</th><th>Federated, per-sample mean P / R / F1</th><th>F1 difference</th></tr></thead>
+<tbody>
+<tr><td>1KGP</td><td>50</td><td>SNP</td><td>0.8937 / 0.9055 / 0.8984</td><td>0.8913 / 0.9062 / 0.8976</td><td>−0.085 pp</td></tr>
+<tr><td>1KGP</td><td>50</td><td>Insertion/deletion</td><td>0.4663 / 0.5231 / 0.4901</td><td>0.4634 / 0.5249 / 0.4893</td><td>−0.077 pp</td></tr>
+<tr><td>GIAB</td><td>7</td><td>SNP</td><td>0.9982 / 0.9795 / 0.9888</td><td>0.9979 / 0.9798 / 0.9888</td><td>+0.003 pp</td></tr>
+<tr><td>GIAB</td><td>7</td><td>Insertion/deletion</td><td>0.9913 / 0.9247 / 0.9567</td><td>0.9893 / 0.9248 / 0.9559</td><td>−0.081 pp</td></tr>
+</tbody></table>
+<p class="note">P = precision; R = recall; F1 balances the two. The mean F1 difference is less than one tenth of a percentage point in each group and variant type. This is a descriptive comparison, not evidence of statistical equivalence: no uncertainty intervals or paired significance test were calculated. The 1KGP and GIAB groups have different truth sources and are shown separately.</p>
+
+<div class="callout"><b>Why the recall values differ:</b> For 1KGP SNPs, <b>0.9055</b> is the equal-weight mean of the 50 individual sample recalls in the head-to-head table. The supplied pooled table reports <b>0.9074</b>, calculated from 886,052 true positives and 90,470 false negatives (886,052 ÷ 976,522). The provided table reports 0.9074, not 0.9077.</div>
+
+<h3>Centralized fine-tuned results from the supplied pooled table</h3>
+<p>These are the centralized fine-tuned scores shown in the supplied screenshot and published <code>small_150_pooled.csv</code>. They summarize calls pooled across samples; the stock model is omitted here because the requested comparison is against centralized fine-tuning.</p>
+<table>
+<thead><tr><th>Test group</th><th>Samples</th><th>Variant type</th><th>Centralized fine-tuned P / R / F1</th></tr></thead>
+<tbody>
+<tr><td>1KGP</td><td>50</td><td>SNP</td><td>0.8946 / 0.9074 / 0.9009</td></tr>
+<tr><td>1KGP</td><td>50</td><td>Insertion/deletion</td><td>0.4595 / 0.5198 / 0.4878</td></tr>
+<tr><td>GIAB</td><td>7</td><td>SNP</td><td>0.9982 / 0.9795 / 0.9888</td></tr>
+<tr><td>GIAB</td><td>7</td><td>Insertion/deletion</td><td>0.9912 / 0.9257 / 0.9573</td></tr>
+</tbody></table>
+<p class="note">P = precision; R = recall. These pooled values are reported as published. The direct comparison above uses equal-weight per-sample means for both the centralized fine-tuned and federated models; do not subtract the pooled values here from those per-sample means. A pooled federated score is not available in this report.</p>
+<p class="note">Source: the <a href="https://github.com/hengyuan9713/HDSCapstone_DeepVariant/blob/main/workflows/deepvariant_centralized/training_evaluation_results/small_150/README.md">current GitHub README</a> and its <a href="https://github.com/hengyuan9713/HDSCapstone_DeepVariant/blob/main/workflows/deepvariant_centralized/training_evaluation_results/small_150/small_150_pooled.csv">pooled metrics table</a>. Both were checked against GitHub main on 6 November 2026; the remote and local file hashes match (README <code>ac2317b5</code>; metrics <code>0ffdd15d</code>).</p>
+
+<h2>Training and aggregation</h2>
+<table><thead><tr><th>Client</th><th class="num">Training steps</th><th class="num">Examples processed</th><th class="num">Tune loss</th></tr></thead>
+<tbody><tr><td>AFR</td><td class="num">4,050</td><td class="num">2,073,921</td><td class="num">0.3624</td></tr>
+<tr><td>AMR</td><td class="num">3,802</td><td class="num">1,947,537</td><td class="num">0.3693</td></tr></tbody></table>
+<p>The client updates were combined into checkpoint <code>fedprox-round-0001-1f5edf690524de0c</code>. Its payload SHA-256 begins <code>1f5edf690524de0c</code> and ends <code>ae582472</code>. The recovery reused completed round-one client updates; no client training was repeated.</p>
+
+<h2>Recovery and completion record</h2>
+<div class="callout"><b>First attempt:</b> the server checkpoint guard rejected the proposed aggregate checkpoint location. A recovery step reused the saved AFR and AMR updates and produced the aggregate checkpoint. The first test-evaluation attempt then rejected the test manifest's audit split label. After correcting that label, the retry completed with exit status 0. The final evaluation covered all 57 samples and produced indexed call VCFs for all 57.</div>
+<p>The first failure is retained in the run logs. The final result came from recovery: the team reused the completed client updates and then reran evaluation after correcting the test-manifest split label.</p>
+
+<h2>Limits</h2>
+<ul>
+<li>This was a one-round, two-client software and model-update pilot on one shared VM, not a privacy-isolated federation.</li>
+<li>The client identities were recorded as claims by the runner and were not independently verified.</li>
+<li>The family/relatedness review was waived for this run; the results do not establish family-independent sample assignment.</li>
+<li>The centralized comparator was run separately on the same roster; the comparison is post hoc across two runs, with no paired significance test.</li>
+<li>The small-150 test set and its truth sources support a pilot assessment; broader performance claims require a larger, independently reviewed evaluation.</li>
+</ul>
+
+<div class="foot">Sources: Brev run on 6 November 2026; <a href="../workflows/deepvariant_centralized/training_evaluation_results/small_150/happy_small_150.csv">centralized per-sample results</a>, <a href="https://github.com/hengyuan9713/HDSCapstone_DeepVariant/blob/main/workflows/deepvariant_centralized/training_evaluation_results/small_150/README.md">centralized run notes on GitHub</a>, and <a href="https://github.com/hengyuan9713/HDSCapstone_DeepVariant/blob/main/workflows/deepvariant_centralized/training_evaluation_results/small_150/small_150_pooled.csv">centralized pooled metrics on GitHub</a>. Test metrics: normalized hap.py per-sample metrics, using the ALL filter rows, summarized separately for 50 1KGP and seven GIAB samples. Aggregate model: <code>fedprox-round-0001-1f5edf690524de0c</code>. VM-side normalized metrics: <code>~/.local/share/dvfed/small150_cache_reuse_20261105_v2/experiments/wes_deepvariant_fedprox_small150_v1/server/artifacts/evaluation/hap.py/normalized_metrics.csv</code>.</div>
+</main></body></html>

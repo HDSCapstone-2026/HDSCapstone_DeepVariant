@@ -118,8 +118,14 @@ def bed_covers_bed(container: Path, contained: Path) -> bool:
     container_intervals = read_bed_intervals(container)
     for contig, intervals in read_bed_intervals(contained).items():
         available = container_intervals.get(contig, [])
+        available_index = 0
         for start, end in intervals:
-            if not any(outer_start <= start and outer_end >= end for outer_start, outer_end in available):
+            while available_index < len(available) and available[available_index][1] <= start:
+                available_index += 1
+            if available_index >= len(available):
+                return False
+            outer_start, outer_end = available[available_index]
+            if outer_start > start or outer_end < end:
                 return False
     return True
 

@@ -9,6 +9,96 @@ This directory has two separate paths:
 - **Synthetic smoke:** a quick Flower/PyTorch check with generated toy data.
   It is not a WES, DeepVariant, FedProx, or genomic evaluation.
 
+## Small-150 E2E: completed run and workflow roles
+
+The two-client small-150 E2E completed on the Brev VM on 6 November 2026.
+After recovering from a rejected checkpoint location by reusing both saved
+client updates, the corrected test evaluation exited successfully and produced
+indexed calls for all 57 held-out samples. See the [E2E report](../../reports/small150_federated_e2e_report_2026-11-06.html)
+and the [methods and results report](../../reports/small150_federated_methodology_results_2026-11-06.md)
+for cohort allocation, training details, evaluation, recovery history, and
+limitations.
+
+The small-150 scripts support preparing or repeating that experiment:
+
+- `prepare_small150_brev.nf` stages inputs and generates train/tune examples;
+  it does not train a model.
+- `finalize_small150_preparation.py` checks the staged preparation and writes
+  dataset configs and an inventory.
+- `finalize_small150_test_manifest.py` builds the locked server-evaluation
+  manifest from staged test assets.
+- `resume_small150_cache_reuse.py` assembles manifests/configs and provenance
+  around existing cached inputs and examples, without downloading or generating
+  those data again.
+- `run_small150_brev.py` launches the one-round two-client FedProx run and
+  checks its evaluation outputs.
+
+The successful run used two logical clients on one Brev host and account. It
+demonstrates the training, aggregation, checkpoint, and evaluation path; it is
+not evidence of independent-site privacy or isolation.
+
+## Small-150 two-client preparation
+
+The `small` manifests define 150 training and 50 tune samples, plus 50 1KGP
+and 7 GIAB test samples. `build_small150_plan.py` verifies the intended two
+client split: AFR has 74 train/25 tune; the mixed client has 76 train/25 tune
+(73 AMR train plus the EAS, EUR, and SAS singleton train samples, with 25 AMR
+tune). Test data is placed under `SERVER_EVAL`.
+
+`prepare_small150_brev.nf` prepares the inputs only; it does not launch
+centralized training. It runs up to 10 CRAM range-download/filter jobs, 8
+parallel 1KGP truth-extraction jobs, 12 CRAM-to-BAM conversions, and 4
+simultaneous Parabricks example jobs, guarded by one lock per L40S. Raw CRAMs
+are removed after filtering to the centralized Agilent target BED. Keep all
+data and run output outside the checkout. This uses one Brev account, so the
+two client folders are organizational boundaries only and do not provide
+privacy isolation.
+
+After the runtime bootstrap finishes, run on the `wes-fed-scale` VM:
+
+```bash
+REPO="$HOME/workspace/HDSCapstone_DeepVariant"
+PRIVATE_ROOT="$HOME/workspace/dvfed-small150"
+WES="$REPO/workflows/deepvariant_centralized"
+export NXF_HOME="$PRIVATE_ROOT/nextflow_home"
+mkdir -p "$PRIVATE_ROOT/inputs" "$PRIVATE_ROOT/examples" "$PRIVATE_ROOT/gpu_locks"
+
+"$REPO/workflows/brev/build_small150_plan.py" \
+  --centralized-wes-dir "$WES/src/wes" \
+  --output "$PRIVATE_ROOT/small150_plan.tsv"
+
+"$REPO/workflows/brev/download_small150_giab_truth.sh" "$PRIVATE_ROOT"
+
+"$PRIVATE_ROOT/runtime/bin/nextflow" run \
+  "$REPO/workflows/brev/prepare_small150_brev.nf" \
+  -c "$REPO/workflows/brev/nextflow.small150.config" \
+  -work-dir "$PRIVATE_ROOT/nextflow_work" \
+  --plan "$PRIVATE_ROOT/small150_plan.tsv" \
+  --input_root "$PRIVATE_ROOT/inputs" \
+  --example_root "$PRIVATE_ROOT/examples" \
+  --capture_bed "$PRIVATE_ROOT/bootstrap/agilent.targets.grch38.bed" \
+  --exome_bed "$PRIVATE_ROOT/bootstrap/1kg_exome_targets.grch38.bed" \
+  --label_dir "$PRIVATE_ROOT/bootstrap/1kg_labels" \
+  --reference "$PRIVATE_ROOT/bootstrap/reference/GRCh38_full.fa" \
+  --parabricks_reference "$PRIVATE_ROOT/bootstrap/reference/GRCh38_pb.fa" \
+  --example_info "$PRIVATE_ROOT/bootstrap/wes_pretrained/model.example_info.json" \
+  --samtools_image quay.io/biocontainers/samtools:1.22.1--h96c455f_0 \
+  --bcftools_image quay.io/biocontainers/bcftools:1.24--h118bc1c_2 \
+  --bedtools_image quay.io/biocontainers/bedtools:2.31.1--h13024bc_3 \
+  --make_examples_image nvcr.io/nvidia/clara/deepvariant_train:4.3.2-1
+
+"$REPO/workflows/brev/finalize_small150_preparation.py" \
+  --plan "$PRIVATE_ROOT/small150_plan.tsv" --private-root "$PRIVATE_ROOT"
+```
+
+The 257 unfiltered source alignments total about 885 GiB by their advertised
+sizes. They are streamed through a bounded queue and deleted after each
+filtered CRAM is made; they are not all retained at once. Check the available
+disk and the Nextflow log before restarting an interrupted run. The resulting
+TFRecord dataset configs and inventory are organizational preparation
+artifacts; the separate two-client federated training config and its 500-step
+tuning setting must be selected for the training run.
+
 ## Stage-35 E2E: scope and limits
 
 The experiment has 25 training samples (five in each of AFR, AMR, EAS, EUR,
