@@ -85,6 +85,34 @@ Hardware: Brev, 4xL40S GPU
 -  **This may be due to real variants missing from the 1KGP labels are trained as hom-ref, pushing the model to be less certain about every variant call**
 - Per-sample values: [qual_run600.csv](./qual_run600.csv)
 
+### 4. QUAL Distribution
+
+*Figure 3: QUAL of PASS calls inside the evaluation regions, split by hap.py status (TP/FP), stock v. fine-tuned; dashed line = QUAL 10*
+![](./qual_dist/qual_hist_run600.png)
+
+*Table 4: median QUAL, and share of true calls a QUAL >= 10 filter would remove* 
+(from [qual_summary.csv](./qual_dist/qual_summary.csv) and [qual_filter_effect.csv](./qual_dist/qual_filter_effect.csv))
+
+| Test set, type | Stock median QUAL, TP/FP| Fine-tuned median QUAL, TP / FP | True calls lost at QUAL 10, stock/fine-tuned | False calls removed at QUAL 10, stock/fine-tuned |
+|---|---|---|---|---|
+| GIAB SNP | 24.8/24.3 | 11.0/6.1 | 0.0% / 13.5% | 6.6% / 97.3% |
+| GIAB INDEL | 24.8/24.6 | 10.5 / 5.4 | 0.1% / 35.3% | 7.3% / 96.0% |
+| 1KGP SNP | 24.8/24.8 | 10.3 / 9.3 | 0.1% / 40.0% | 2.1% / 64.9% |
+| 1KGP INDEL | 24.8/24.8 | 9.7 / 8.9 | 0.5% / 55.8% | 2.1% / 69.2% |
+
+- The fine-tuned QUAL is miscalibrated, but it ranks calls more meaningfully than the stock model
+     - Stock gives almost every call QUAL ~25, true or false, so quality scores barely differentiate errors from real variants
+     - The fine-tuned model compresses QUAL into a narrow band, (~4–13), with almost no calls above 15
+     - Within that band, false calls sit clearly lower: on GIAB, the median is 5-6 for false calls vs 10.5–11 for true ones.
+- At a fixed QUAL 10 cutoff, (the usual default and roughly what GLnexus DeepVariant preset applies): 
+     - Removes almost all fine-tuned false calls on GIAB
+     - Also removes 13.5% of real SNPs and 35% of real indels
+     - On 1KGP, where the labels are incomplete, the separation is weaker.
+- At QUAL == 5, the fine-tuned model keeps 99.8% of true GIAB SNPs and 98.7% of true indels, and s**till removes about a quarter of its false calls**
+- The drop happens at the very start of training. We scored the same validation examples with every saved checkpoint and computed QUAL from the predicted probabilities (this is a preliminary trial on 2,000 examples; the 100k-example run is pending)
+- The median QUAL of correctly called variants f**alls from 24.8 for stock to 9.5 at the first checkpoint (step 2,560)**
+     - Quality scores then increase gradually over training, to about 10.0 by step 48,256, as **the share below 10 falls from 62% to 49% for 1KGP**
+
 ## Interpretation
 
 1.  Training only the classifier head on 1KGP labels does not reproduce the recall loss seen when all layers train
