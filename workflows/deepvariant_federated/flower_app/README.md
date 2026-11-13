@@ -10,7 +10,7 @@ remain behind explicit runtime/data gates described below.
 ## Run
 
 ```bash
-cd federated_variant_calling
+cd workflows/deepvariant_federated/flower_app
 pip install -e '.[test]'
 bash scripts/run_local_test.sh
 ```
@@ -69,7 +69,7 @@ the separate DeepVariant FedProx workflow.
 
 ## DeepVariant FedProx integration status
 
-The separate implementation area is [`../workflows/deepvariant_federated/README.md`](../workflows/deepvariant_federated/README.md). The DeepVariant Flower client dispatch and source-patched proximal loss are implemented in that path. The patch inserts the proximal penalty in DeepVariant 1.10's gradient-tape loss and the server uses example-count-weighted averaging over approved trainable, EMA, and non-trainable state tensors. The proximal penalty applies only to trainable weights. Neither the exact pinned-container patch run nor the optimizer-step comparison has been executed on Cannon. Do not label a run FedProx until the runtime evidence exists.
+The separate implementation area is [`../README.md`](../README.md). The DeepVariant Flower client dispatch and source-patched proximal loss are implemented in that path. The patch inserts the proximal penalty in DeepVariant 1.10's gradient-tape loss and the server uses example-count-weighted averaging over approved trainable, EMA, and non-trainable state tensors. The proximal penalty applies only to trainable weights. Neither the exact pinned-container patch run nor the optimizer-step comparison has been executed on Cannon. Do not label a run FedProx until the runtime evidence exists.
 
 The checkpoint gate is still blocked because the raw trainable tensors, EMA inference tensors, and any non-trainable inference state have not been experimentally mapped and round-tripped. The WES input manifests are also not staged or audited. The workflow correctly refuses to train until both gates are validated. No WES or federated performance result is available.
 

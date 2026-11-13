@@ -7,7 +7,7 @@ import argparse
 from pathlib import Path
 import sys
 
-REPO_PACKAGE = Path(__file__).resolve().parents[3] / "federated_variant_calling" / "src"
+REPO_PACKAGE = Path(__file__).resolve().parents[3] / "workflows" / "deepvariant_federated" / "flower_app" / "src"
 sys.path.insert(0, str(REPO_PACKAGE))
 
 from federated_variant_calling.deepvariant_federated.config import load_federated_config

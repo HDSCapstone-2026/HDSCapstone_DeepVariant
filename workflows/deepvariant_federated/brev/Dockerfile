@@ -14,9 +14,9 @@ RUN python -m pip install --no-cache-dir --upgrade pip \
       --index-url https://download.pytorch.org/whl/cu128 \
       torch==2.7.1
 
-COPY federated_variant_calling /opt/federated_variant_calling
-COPY workflows/brev/gpu_probe.py workflows/brev/prepare_flower_smoke.py \
-     workflows/brev/run_smoke.sh /opt/dvfed-brev/
+COPY workflows/deepvariant_federated/flower_app /opt/federated_variant_calling
+COPY workflows/deepvariant_federated/brev/gpu_probe.py workflows/deepvariant_federated/brev/prepare_flower_smoke.py \
+     workflows/deepvariant_federated/brev/run_smoke.sh /opt/dvfed-brev/
 
 RUN python -m pip install --no-cache-dir -e /opt/federated_variant_calling
 

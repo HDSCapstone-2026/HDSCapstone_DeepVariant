@@ -183,7 +183,7 @@ def main() -> int:
     runtime_root = Path(first_site["runtime_allowlist_root"]).expanduser().resolve(strict=True)
     private_root = runtime_root.parent
     env["PATH"] = f"{runtime_root / 'controller/bin'}:{runtime_root / 'bin'}:{env.get('PATH', '')}"
-    source_root = str(repo / "federated_variant_calling" / "src")
+    source_root = str(repo / "workflows" / "deepvariant_federated" / "flower_app" / "src")
     existing_pythonpath = env.get("PYTHONPATH", "")
     env["PYTHONPATH"] = (
         f"{source_root}{os.pathsep}{existing_pythonpath}" if existing_pythonpath else source_root

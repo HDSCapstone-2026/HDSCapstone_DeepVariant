@@ -72,7 +72,7 @@ fi
 "$CONTROLLER/bin/python" -m pip install --upgrade pip
 "$CONTROLLER/bin/python" -m pip install \
   'numpy>=1.24,<2' 'PyYAML>=6,<7' 'flwr==1.22.0'
-"$CONTROLLER/bin/python" -m pip install --no-deps -e "$REPO/federated_variant_calling"
+"$CONTROLLER/bin/python" -m pip install --no-deps -e "$REPO/workflows/deepvariant_federated/flower_app"
 
 if [[ ! -x "$RUNTIME/bin/nextflow" ]]; then
   (cd "$RUNTIME/bin" && curl -fsSL https://get.nextflow.io | bash)
@@ -113,7 +113,7 @@ if [[ -n "$RTG_CFG" ]] && ! grep -q '^RTG_MEM=' "$RTG_CFG"; then
   printf '\nRTG_MEM=12G\n' >> "$RTG_CFG"
 fi
 
-cp "$REPO/workflows/brev/singularity_docker_wrapper.py" "$RUNTIME/bin/singularity_wrapper"
+cp "$REPO/workflows/deepvariant_federated/brev/singularity_docker_wrapper.py" "$RUNTIME/bin/singularity_wrapper"
 chmod 755 "$RUNTIME/bin/singularity_wrapper"
 
 pull_and_save() {
@@ -154,7 +154,7 @@ for target in shuffle onnx; do
   tag="dvfed-brev-${target}:stage35-${DV_TF_VERSION}"
   archive="$IMAGES/dv_${target}.tar"
   if [[ ! -s "$archive" ]]; then
-    docker build --file "$REPO/workflows/brev/Dockerfile.deepvariant-tools" \
+    docker build --file "$REPO/workflows/deepvariant_federated/brev/Dockerfile.deepvariant-tools" \
       --build-arg "DV_TF_VERSION=$DV_TF_VERSION" --target "$target" --tag "$tag" "$REPO"
     docker save --output "$archive" "$tag"
   fi

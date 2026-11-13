@@ -48,7 +48,7 @@ apptainer exec workflows/deepvariant_centralized/containers/deepvariant_latest-g
 ```
 
 The deployment template is
-`federated_variant_calling/configs/deepvariant_federated.yaml`. Replace its
+`workflows/deepvariant_federated/flower_app/configs/deepvariant_federated.yaml`. Replace its
 `/REPLACE/...` paths with the Cannon checkout, shared output root, and a
 train/validation manifest for each silo. Set
 `DEEPVARIANT_FEDERATED_CONFIG` to that YAML for the Flower server and client
@@ -57,7 +57,7 @@ processes.
 ## Build per-silo train/validation manifests
 
 The Cannon configuration is
-`federated_variant_calling/configs/deepvariant_federated.cannon.yaml`. First
+`workflows/deepvariant_federated/flower_app/configs/deepvariant_federated.cannon.yaml`. First
 rebuild assignments from the curated 3,202-sample manifest with
 `--override-data-role train_validation_test`; the override promotes every row
 in its input, so do not point it at the broader EDA manifest. The command below
@@ -72,18 +72,18 @@ complete family groups deterministically.
 ```bash
 cd "$HOME/HDSCapstone_DeepVariant"
 SOURCE_MANIFEST="$PWD/eda/data/processed/sample_manifest_3202.tsv"
-ASSIGNMENTS="$PWD/federated_variant_calling/outputs/cannon_3202_silo_assignments.tsv"
-SUMMARY="$PWD/federated_variant_calling/outputs/cannon_3202_silo_summary.tsv"
-DIAGNOSTICS="$PWD/federated_variant_calling/outputs/cannon_3202_silo_diagnostics.json"
-REGIONS="$PWD/federated_variant_calling/outputs/cannon_chr20_22_smoke_regions.txt"
-OUT="$PWD/federated_variant_calling/outputs/cannon_3202_silo_manifests"
+ASSIGNMENTS="$PWD/workflows/deepvariant_federated/flower_app/outputs/cannon_3202_silo_assignments.tsv"
+SUMMARY="$PWD/workflows/deepvariant_federated/flower_app/outputs/cannon_3202_silo_summary.tsv"
+DIAGNOSTICS="$PWD/workflows/deepvariant_federated/flower_app/outputs/cannon_3202_silo_diagnostics.json"
+REGIONS="$PWD/workflows/deepvariant_federated/flower_app/outputs/cannon_chr20_22_smoke_regions.txt"
+OUT="$PWD/workflows/deepvariant_federated/flower_app/outputs/cannon_3202_silo_manifests"
 BED="$PWD/workflows/deepvariant_centralized/training_config/wgs_calling_regions.hg38.bed"
 test "$(wc -l < "$SOURCE_MANIFEST")" -eq 3203
 test -s "$BED"
 mkdir -p "$OUT"
 
 "$CONDA" run -n silo_builder python \
-  federated_variant_calling/scripts/build_population_silos.py \
+  workflows/deepvariant_federated/flower_app/scripts/build_population_silos.py \
   --manifest "$SOURCE_MANIFEST" \
   --output "$ASSIGNMENTS" \
   --summary-output "$SUMMARY" \
@@ -133,7 +133,7 @@ PY
 
 for SILO in silo_AFR silo_AMR silo_EAS silo_EUR silo_SAS; do
   "$CONDA" run -n silo_builder python \
-    federated_variant_calling/scripts/prepare_silo_training_manifest.py \
+    workflows/deepvariant_federated/flower_app/scripts/prepare_silo_training_manifest.py \
     --assignments "$ASSIGNMENTS" \
     --regions "$REGIONS" \
     --silo-id "$SILO" \
@@ -150,12 +150,12 @@ groups deterministically. Do not use that option for the run intended to train
 on every assigned member. Keep the separate test CSVs out of Flower and all
 training-mode workflow inputs.
 
-The Flower application is registered in `federated_variant_calling/pyproject.toml`.
+The Flower application is registered in `workflows/deepvariant_federated/flower_app/pyproject.toml`.
 With Flower 1.21–1.22 installed in the Cannon Python 3.10 environment, run the
 local simulation inside a SLURM allocation with five supernodes:
 
 ```bash
-cd federated_variant_calling
+cd workflows/deepvariant_federated/flower_app
 python -m pip install -e .
 export DEEPVARIANT_FEDERATED_CONFIG="$PWD/configs/deepvariant_federated.cannon.yaml"
 flwr run . --run-config "mode=deepvariant num-server-rounds=2" --stream

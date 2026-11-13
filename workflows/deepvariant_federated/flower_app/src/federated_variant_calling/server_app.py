@@ -57,7 +57,7 @@ def run_federated(config, data_root=None, output_dir=None):
     """Run synthetic FedAvg with strict all-client validation and checkpoints."""
     experiment, federation, data_cfg, silo_names = _settings(config)
     output_dir = Path(output_dir or config.get("storage", {}).get("root") or config.get("output", {}).get("directory", "outputs"))
-    data_root = Path(data_root or Path(__file__).resolve().parents[3] / "data")
+    data_root = Path(data_root or Path(__file__).resolve().parents[2] / "data")
     required_clients = federation["num_clients"]
     if required_clients < 1:
         raise ValueError("at least one logical silo is required")

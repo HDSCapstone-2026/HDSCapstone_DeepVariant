@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "federated_variant_calling" / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "workflows" / "deepvariant_federated" / "flower_app" / "src"))
 from federated_variant_calling.schemas import ContractError, SILO_IDS, path_is_within
 
 

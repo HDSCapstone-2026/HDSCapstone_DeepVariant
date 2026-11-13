@@ -6,8 +6,8 @@ import numpy as np
 
 
 def _root() -> Path:
-    # Package source is .../federated_variant_calling/src/...; data is project-local.
-    return Path(__file__).resolve().parents[3]
+    # Keep synthetic partitions under the Flower project, beside src/ and outputs/.
+    return Path(__file__).resolve().parents[2]
 
 
 def site_path(site_id: int, data_root: str | Path | None = None) -> Path:

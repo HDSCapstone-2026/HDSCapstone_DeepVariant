@@ -14,7 +14,7 @@ import tempfile
 import yaml
 
 import sys
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "federated_variant_calling" / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "workflows" / "deepvariant_federated" / "flower_app" / "src"))
 from federated_variant_calling.deepvariant_federated.config import canonical_config_hash
 
 

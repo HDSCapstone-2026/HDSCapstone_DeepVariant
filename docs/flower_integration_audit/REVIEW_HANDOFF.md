@@ -68,14 +68,14 @@ The other agent should preserve the current centralized workflow and add an adap
 ### New modules recommended
 
 ```text
-federated_variant_calling/src/federated_variant_calling/adapters/deepvariant.py
-federated_variant_calling/src/federated_variant_calling/checkpoint.py
-federated_variant_calling/src/federated_variant_calling/nextflow_runner.py
-federated_variant_calling/src/federated_variant_calling/slurm_runner.py
-federated_variant_calling/src/federated_variant_calling/schemas.py
-federated_variant_calling/src/federated_variant_calling/client_runtime.py
-federated_variant_calling/configs/deepvariant_federated.yaml
-federated_variant_calling/slurm/flower_client.sbatch
+workflows/deepvariant_federated/flower_app/src/federated_variant_calling/adapters/deepvariant.py
+workflows/deepvariant_federated/flower_app/src/federated_variant_calling/checkpoint.py
+workflows/deepvariant_federated/flower_app/src/federated_variant_calling/runners/nextflow.py
+workflows/deepvariant_federated/flower_app/src/federated_variant_calling/runners/slurm.py
+workflows/deepvariant_federated/flower_app/src/federated_variant_calling/schemas.py
+workflows/deepvariant_federated/flower_app/src/federated_variant_calling/client_runtime.py
+workflows/deepvariant_federated/flower_app/configs/deepvariant_federated.yaml
+workflows/deepvariant_federated/flower_app/slurm/flower_client.sbatch
 ```
 
 The existing `workflows/deepvariant_centralized/dv_central_pipeline.nf` and `nextflow.config` should be parameterized rather than duplicated initially.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 PRIVATE_ROOT="${DVFED_SMALL150_ROOT:-$HOME/workspace/dvfed-small150}"
 export NXF_HOME="$PRIVATE_ROOT/nextflow_home"
 mkdir -p "$NXF_HOME" "$PRIVATE_ROOT/nextflow_work" "$PRIVATE_ROOT/logs" "$PRIVATE_ROOT/raw_cache"
@@ -9,8 +9,8 @@ cd "$REPO"
 
 "$PRIVATE_ROOT/runtime/bin/nextflow" run \
   -ansi-log false \
-  "$REPO/workflows/brev/prepare_small150_brev.nf" \
-  -c "$REPO/workflows/brev/nextflow.small150.config" \
+  "$REPO/workflows/deepvariant_federated/brev/prepare_small150_brev.nf" \
+  -c "$REPO/workflows/deepvariant_federated/brev/nextflow.small150.config" \
   -work-dir "$PRIVATE_ROOT/nextflow_work" \
   -resume \
   --cram_only true \

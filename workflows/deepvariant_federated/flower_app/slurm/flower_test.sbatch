@@ -9,5 +9,5 @@
 set -euo pipefail
 : "${PROJECT_ROOT:?Set PROJECT_ROOT to this checkout}"
 if [[ -n "${ENVIRONMENT:-}" ]]; then source "$ENVIRONMENT"; fi
-cd "$PROJECT_ROOT/federated_variant_calling"
+cd "$PROJECT_ROOT/workflows/deepvariant_federated/flower_app"
 bash scripts/run_local_test.sh

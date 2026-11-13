@@ -63,14 +63,14 @@ def main() -> int:
     parser.add_argument("--window-size", type=int, default=5_000_000)
     args = parser.parse_args()
 
-    repo_root = Path(__file__).resolve().parents[2]
+    repo_root = Path(__file__).resolve().parents[3]
     fed_scripts = repo_root / "workflows/deepvariant_federated/scripts"
     sys.path.insert(0, str(fed_scripts))
     import stage_stage35_wes_inputs as stage
 
     # Use the repository's canonical interval and config parsers so the
     # recovered inventory follows exactly the original staging rules.
-    sys.path.insert(0, str(repo_root / "federated_variant_calling/src"))
+    sys.path.insert(0, str(repo_root / "workflows/deepvariant_federated/flower_app/src"))
     from federated_variant_calling.deepvariant_federated.config import load_federated_config
 
     config_path = args.config.expanduser().resolve(strict=True)

@@ -50,7 +50,7 @@ def main(argv: list[str] | None = None) -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--execute", action="store_true", help="Actually start the controller")
     mode.add_argument("--dry-run", action="store_true", help="Construct and validate only (the default)")
-    parser.add_argument("--repo-root", default=str(Path(__file__).resolve().parents[2]))
+    parser.add_argument("--repo-root", default=str(Path(__file__).resolve().parents[4]))
     args = parser.parse_args(argv)
 
     repo_root = Path(args.repo_root).resolve()

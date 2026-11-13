@@ -73,16 +73,16 @@ Rare/private variant proportions are diagnostics rather than assignment targets.
 Build assignments and a silo summary:
 
 ```bash
-python3 federated_variant_calling/scripts/build_population_silos.py \\
+python3 workflows/deepvariant_federated/flower_app/scripts/build_population_silos.py \\
   --manifest /path/to/sample_manifest.tsv \\
   --family /path/to/family_membership.tsv \\
   --relatedness /path/to/relatedness_edges.tsv \\
   --sample-metrics /path/to/sample_variant_metrics.tsv \\
   --population-metrics /path/to/population_variant_metrics.tsv \\
-  --output federated_variant_calling/outputs/population_silo_assignments.tsv \\
-  --summary-output federated_variant_calling/outputs/population_silo_summary.tsv \\
-  --relatedness-audit-output federated_variant_calling/outputs/relatedness_audit.tsv \\
-  --diagnostics-output federated_variant_calling/outputs/population_silo_diagnostics.json \\
+  --output workflows/deepvariant_federated/flower_app/outputs/population_silo_assignments.tsv \\
+  --summary-output workflows/deepvariant_federated/flower_app/outputs/population_silo_summary.tsv \\
+  --relatedness-audit-output workflows/deepvariant_federated/flower_app/outputs/relatedness_audit.tsv \\
+  --diagnostics-output workflows/deepvariant_federated/flower_app/outputs/population_silo_diagnostics.json \\
   --seed 20261007 \\
   --cross-population-fraction 0.20 \\
   --validation-fraction 0.10 \\

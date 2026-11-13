@@ -5,13 +5,13 @@ REPO_ROOT="${1:?usage: run_smoke.sh REPO_ROOT RUNS_ROOT}"
 RUNS_ROOT="${2:?usage: run_smoke.sh REPO_ROOT RUNS_ROOT}"
 REPO_ROOT="$(realpath "$REPO_ROOT")"
 RUNS_ROOT="$(realpath -m "$RUNS_ROOT")"
-FED_PROJECT="$REPO_ROOT/federated_variant_calling"
+FED_PROJECT="$REPO_ROOT/workflows/deepvariant_federated/flower_app"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 RUN_ID="brev_flower_$(date -u +%Y%m%dT%H%M%SZ)"
 RUN_ROOT="$RUNS_ROOT/$RUN_ID"
 
 test -d "$FED_PROJECT/src/federated_variant_calling" || {
-  echo "Missing federated_variant_calling source under $REPO_ROOT" >&2
+  echo "Missing Flower project source under $REPO_ROOT/workflows/deepvariant_federated/flower_app" >&2
   exit 2
 }
 mkdir -p "$RUN_ROOT" "${HOME:?}/.cache"

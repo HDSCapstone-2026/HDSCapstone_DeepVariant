@@ -28,16 +28,16 @@ The following are the implementation units. Some already exist for synthetic or 
 
 | Path | Responsibility |
 |---|---|
-| `federated_variant_calling/src/federated_variant_calling/adapters/deepvariant_federated.py` | New `FederatedModelAdapter` for local DeepVariant rounds. Keep `adapters/deepvariant.py` as the existing execution-only `WorkflowAdapter`. |
-| `federated_variant_calling/src/federated_variant_calling/deepvariant_checkpoint.py` | New DeepVariant tensor bundle codec; validate variable names, shapes, dtypes, architecture hash, and `example_info.json`. Keep the existing synthetic `checkpoint.py` contract separate. |
-| `federated_variant_calling/src/federated_variant_calling/runners/nextflow.py` | Extend the existing runner to construct and launch the parameterized Nextflow command; capture run ID, work directory, and completion state. |
-| `federated_variant_calling/src/federated_variant_calling/runners/slurm.py` | Extend only if needed for client-controller allocation/submission; poll `squeue`/`sacct`, cancel with `scancel`, enforce timeouts, and collect logs. Do not wrap Nextflow task submissions in another `sbatch` layer. |
-| `federated_variant_calling/src/federated_variant_calling/schemas.py` | Extend existing typed workflow schemas with round requests, checkpoint manifests, local results, and approved metrics. |
-| `federated_variant_calling/src/federated_variant_calling/client_runtime.py` | New runtime dispatch connecting the Flower client lifecycle to the selected adapter and round runner. |
-| `federated_variant_calling/configs/deepvariant_federated.yaml` | Five-silo paths, round policy, resources, checkpoint policy, timeouts, and metric allowlist. |
-| `federated_variant_calling/slurm/flower_client.sbatch` | Optional thin controller wrapper if the client process itself must be placed on a compute node. |
-| `federated_variant_calling/tests/test_deepvariant_federated_adapter.py` | Unit tests using a fake runner and tiny checkpoint fixture; no genomic data required. |
-| `federated_variant_calling/tests/test_slurm_runner.py` | Tests fake `sbatch`/`sacct` states, timeout, cancellation, retry, and malformed outputs. |
+| `workflows/deepvariant_federated/flower_app/src/federated_variant_calling/adapters/deepvariant_federated.py` | New `FederatedModelAdapter` for local DeepVariant rounds. Keep `adapters/deepvariant.py` as the existing execution-only `WorkflowAdapter`. |
+| `workflows/deepvariant_federated/flower_app/src/federated_variant_calling/deepvariant_checkpoint.py` | New DeepVariant tensor bundle codec; validate variable names, shapes, dtypes, architecture hash, and `example_info.json`. Keep the existing synthetic `checkpoint.py` contract separate. |
+| `workflows/deepvariant_federated/flower_app/src/federated_variant_calling/runners/nextflow.py` | Extend the existing runner to construct and launch the parameterized Nextflow command; capture run ID, work directory, and completion state. |
+| `workflows/deepvariant_federated/flower_app/src/federated_variant_calling/runners/slurm.py` | Extend only if needed for client-controller allocation/submission; poll `squeue`/`sacct`, cancel with `scancel`, enforce timeouts, and collect logs. Do not wrap Nextflow task submissions in another `sbatch` layer. |
+| `workflows/deepvariant_federated/flower_app/src/federated_variant_calling/schemas.py` | Extend existing typed workflow schemas with round requests, checkpoint manifests, local results, and approved metrics. |
+| `workflows/deepvariant_federated/flower_app/src/federated_variant_calling/client_runtime.py` | New runtime dispatch connecting the Flower client lifecycle to the selected adapter and round runner. |
+| `workflows/deepvariant_federated/flower_app/configs/deepvariant_federated.yaml` | Five-silo paths, round policy, resources, checkpoint policy, timeouts, and metric allowlist. |
+| `workflows/deepvariant_federated/flower_app/slurm/flower_client.sbatch` | Optional thin controller wrapper if the client process itself must be placed on a compute node. |
+| `workflows/deepvariant_federated/flower_app/tests/test_deepvariant_federated_adapter.py` | Unit tests using a fake runner and tiny checkpoint fixture; no genomic data required. |
+| `workflows/deepvariant_federated/flower_app/tests/test_slurm_runner.py` | Tests fake `sbatch`/`sacct` states, timeout, cancellation, retry, and malformed outputs. |
 
 The existing `FederatedModelAdapter` in `adapters/base.py` can remain the abstract boundary, but its `Any` data type should become a typed round/checkpoint contract once implementation begins.
 

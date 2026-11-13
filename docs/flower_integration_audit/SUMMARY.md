@@ -54,8 +54,8 @@ This reuses the existing DeepVariant commands, containers, reference resources, 
 - DeepVariant `make_examples`, `train`, and `run_deepvariant` invocations.
 - EMA checkpoint selection through `ema/checkpoint`.
 - Singularity images and conda environments described by `environment_setup.sh`.
-- Family-safe, population-enriched silo assignments in `federated_variant_calling/scripts/build_population_silos.py`.
-- Flower-facing adapter interface in `federated_variant_calling/src/federated_variant_calling/adapters/base.py`.
+- Family-safe, population-enriched silo assignments in `workflows/deepvariant_federated/flower_app/scripts/build_population_silos.py`.
+- Flower-facing adapter interface in `workflows/deepvariant_federated/flower_app/src/federated_variant_calling/adapters/base.py`.
 - Synthetic FedAvg weighting and metrics schema as a prototype.
 
 ## Missing components

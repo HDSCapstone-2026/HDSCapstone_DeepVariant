@@ -223,7 +223,7 @@ def main() -> int:
 
     env = os.environ.copy()
     env["DVFED_BREV_UNISOLATED_E2E"] = "1"
-    env["PYTHONPATH"] = str(repo / "federated_variant_calling/src") + os.pathsep + env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = str(repo / "workflows/deepvariant_federated/flower_app/src") + os.pathsep + env.get("PYTHONPATH", "")
     nextflow_bin = repo / "workflows/deepvariant_centralized/bin"
     env["PATH"] = (str(private / "runtime/controller/bin") + os.pathsep
                    + str(private / "runtime/bin") + os.pathsep

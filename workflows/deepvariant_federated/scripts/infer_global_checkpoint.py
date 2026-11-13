@@ -20,7 +20,7 @@ import subprocess
 import sys
 import yaml
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "federated_variant_calling" / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "workflows" / "deepvariant_federated" / "flower_app" / "src"))
 from bed_utils import merge_bed_files
 
 from federated_variant_calling.schemas import path_is_within

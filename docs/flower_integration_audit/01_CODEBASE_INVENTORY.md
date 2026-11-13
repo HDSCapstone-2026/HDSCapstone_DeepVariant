@@ -27,7 +27,7 @@ No source code, workflow, configuration, or training file was changed for this a
 | Path | Role | Current status |
 |---|---|---|
 | `workflows/deepvariant_centralized/` | Nextflow + SLURM DeepVariant baseline and fine-tuning pipeline | Most complete training implementation. |
-| `federated_variant_calling/` | Flower smoke harness, model adapter boundary, silo builder | Federated infrastructure proof of concept; genomic adapter not implemented. |
+| `workflows/deepvariant_federated/flower_app/` | Flower smoke harness, model adapter boundary, silo builder | Federated infrastructure proof of concept; genomic adapter not implemented. |
 | `eda/` | EDA and metadata/variant summary generation | Descriptive analysis, not a training orchestrator. |
 | `workflows/gatk_centralized/` | GATK baseline | Separate from DeepVariant/Flower integration. |
 | `workflows/gatk_joint_vqsr/` | GATK joint genotyping and VQSR scripts | Separate variant-calling workflow. |
@@ -49,8 +49,8 @@ No source code, workflow, configuration, or training file was changed for this a
 
 | File | Role | Limitation |
 |---|---|---|
-| `federated_variant_calling/pyproject.toml` | Declares Python >=3.10 and Flower simulation, PyTorch, NumPy, pandas, scikit-learn, and PyYAML dependencies. | Does not define production deployment or DeepVariant dependencies. |
-| `federated_variant_calling/configs/test.yaml` | Three-client, three-round synthetic FedAvg configuration. | `data.mode` is `synthetic`; no genomic paths or five-silo configuration. |
+| `workflows/deepvariant_federated/flower_app/pyproject.toml` | Declares Python >=3.10 and Flower simulation, PyTorch, NumPy, pandas, scikit-learn, and PyYAML dependencies. | Does not define production deployment or DeepVariant dependencies. |
+| `workflows/deepvariant_federated/flower_app/configs/test.yaml` | Three-client, three-round synthetic FedAvg configuration. | `data.mode` is `synthetic`; no genomic paths or five-silo configuration. |
 | `src/.../adapters/base.py` | Abstract `get_parameters`, `set_parameters`, `train`, and `evaluate` boundary. | No DeepVariant implementation. |
 | `src/.../adapters/toy_model.py` | PyTorch binary-classifier adapter. | State dict is not a DeepVariant TensorFlow checkpoint. |
 | `src/.../client_app.py` | Optional Flower `NumPyClient` and empty `ClientApp` placeholder. | No registered production ClientApp behavior or job runner. |
@@ -64,8 +64,8 @@ No source code, workflow, configuration, or training file was changed for this a
 
 | File | Role |
 |---|---|
-| `federated_variant_calling/scripts/build_population_silos.py` | Deterministic population-enriched assignment with family/relatedness grouping, 20% default cross-population mixing, role overrides, diagnostics, and summaries. |
-| `federated_variant_calling/POPULATION_SILOING_README.md` | Assignment criteria, controlled metrics, evaluation matrix, and output contracts. |
+| `workflows/deepvariant_federated/flower_app/scripts/build_population_silos.py` | Deterministic population-enriched assignment with family/relatedness grouping, 20% default cross-population mixing, role overrides, diagnostics, and summaries. |
+| `workflows/deepvariant_federated/flower_app/POPULATION_SILOING_README.md` | Assignment criteria, controlled metrics, evaluation matrix, and output contracts. |
 
 The silo builder produces assignment metadata; it does not create BAM/CRAM layouts, copy genomic data, launch training, or enforce filesystem permissions.
 
@@ -103,4 +103,4 @@ The centralized workflow currently assumes:
 - `results/joint/<model_tag>/` for GLnexus and hap.py outputs;
 - `training/experiment_<sample_id>/checkpoints/` for the fine-tuned checkpoint.
 
-The Flower harness uses `federated_variant_calling/data/site_<id>/{train.npz,test.npz,metadata.json}` and `outputs/{clients,rounds,summary}`. This is a synthetic contract, not a genomic one.
+The Flower harness uses `workflows/deepvariant_federated/flower_app/data/site_<id>/{train.npz,test.npz,metadata.json}` and `outputs/{clients,rounds,summary}`. This is a synthetic contract, not a genomic one.

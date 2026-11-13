@@ -12,7 +12,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "federated_variant_calling" / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "workflows" / "deepvariant_federated" / "flower_app" / "src"))
 from federated_variant_calling.deepvariant_federated.rounds import create_attempt
 from federated_variant_calling.deepvariant_federated.proximal import validate_mu
 from federated_variant_calling.schemas import ContractError, path_is_within

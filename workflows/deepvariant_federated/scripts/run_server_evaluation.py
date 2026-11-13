@@ -18,7 +18,7 @@ import subprocess
 import sys
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent.parent.parent / "federated_variant_calling" / "src"))
+sys.path.insert(0, str(HERE.parent.parent.parent / "workflows" / "deepvariant_federated" / "flower_app" / "src"))
 from federated_variant_calling.schemas import path_is_within
 from federated_variant_calling.deepvariant_federated.config import (
     canonical_config_hash,

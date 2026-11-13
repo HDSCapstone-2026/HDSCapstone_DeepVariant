@@ -14,8 +14,8 @@ This directory has two separate paths:
 The two-client small-150 E2E completed on the Brev VM on 6 November 2026.
 After recovering from a rejected checkpoint location by reusing both saved
 client updates, the corrected test evaluation exited successfully and produced
-indexed calls for all 57 held-out samples. See the [E2E report](../../reports/small150_federated_e2e_report_2026-11-06.html)
-and the [methods and results report](../../reports/small150_federated_methodology_results_2026-11-06.md)
+indexed calls for all 57 held-out samples. See the [E2E report](../../../reports/small150_federated_e2e_report_2026-11-06.html)
+and the [methods and results report](../../../reports/small150_federated_methodology_results_2026-11-06.md)
 for cohort allocation, training details, evaluation, recovery history, and
 limitations.
 
@@ -63,15 +63,15 @@ WES="$REPO/workflows/deepvariant_centralized"
 export NXF_HOME="$PRIVATE_ROOT/nextflow_home"
 mkdir -p "$PRIVATE_ROOT/inputs" "$PRIVATE_ROOT/examples" "$PRIVATE_ROOT/gpu_locks"
 
-"$REPO/workflows/brev/build_small150_plan.py" \
+"$REPO/workflows/deepvariant_federated/brev/build_small150_plan.py" \
   --centralized-wes-dir "$WES/src/wes" \
   --output "$PRIVATE_ROOT/small150_plan.tsv"
 
-"$REPO/workflows/brev/download_small150_giab_truth.sh" "$PRIVATE_ROOT"
+"$REPO/workflows/deepvariant_federated/brev/download_small150_giab_truth.sh" "$PRIVATE_ROOT"
 
 "$PRIVATE_ROOT/runtime/bin/nextflow" run \
-  "$REPO/workflows/brev/prepare_small150_brev.nf" \
-  -c "$REPO/workflows/brev/nextflow.small150.config" \
+  "$REPO/workflows/deepvariant_federated/brev/prepare_small150_brev.nf" \
+  -c "$REPO/workflows/deepvariant_federated/brev/nextflow.small150.config" \
   -work-dir "$PRIVATE_ROOT/nextflow_work" \
   --plan "$PRIVATE_ROOT/small150_plan.tsv" \
   --input_root "$PRIVATE_ROOT/inputs" \
@@ -87,7 +87,7 @@ mkdir -p "$PRIVATE_ROOT/inputs" "$PRIVATE_ROOT/examples" "$PRIVATE_ROOT/gpu_lock
   --bedtools_image quay.io/biocontainers/bedtools:2.31.1--h13024bc_3 \
   --make_examples_image nvcr.io/nvidia/clara/deepvariant_train:4.3.2-1
 
-"$REPO/workflows/brev/finalize_small150_preparation.py" \
+"$REPO/workflows/deepvariant_federated/brev/finalize_small150_preparation.py" \
   --plan "$PRIVATE_ROOT/small150_plan.tsv" --private-root "$PRIVATE_ROOT"
 ```
 
@@ -161,7 +161,7 @@ put it in the command line:
 ```bash
 read -s -p 'NGC API key: ' NGC_API_KEY; echo
 export NGC_API_KEY
-bash "$REPO/workflows/brev/setup_stage35_runtime.sh"
+bash "$REPO/workflows/deepvariant_federated/brev/setup_stage35_runtime.sh"
 unset NGC_API_KEY
 df -h "$PRIVATE_ROOT"
 ```
@@ -188,7 +188,7 @@ another.
 cd "$HOME/workspace/HDSCapstone_DeepVariant"
 export REPO="$HOME/workspace/HDSCapstone_DeepVariant"
 export PRIVATE_ROOT="$HOME/workspace/dvfed-stage35"
-bash "$REPO/workflows/brev/stage_stage35_brev.sh"
+bash "$REPO/workflows/deepvariant_federated/brev/stage_stage35_brev.sh"
 ```
 
 The command uses Nextflow's local executor inside the VM (no `-profile slurm`).
@@ -215,7 +215,7 @@ its status unchanged.
 cd "$HOME/workspace/HDSCapstone_DeepVariant"
 export REPO="$HOME/workspace/HDSCapstone_DeepVariant"
 export PRIVATE_ROOT="$HOME/workspace/dvfed-stage35"
-bash "$REPO/workflows/brev/validate_stage35_compatibility.sh"
+bash "$REPO/workflows/deepvariant_federated/brev/validate_stage35_compatibility.sh"
 ```
 
 These commands use the Brev GPU. They can take several minutes. Stage-35
@@ -230,7 +230,7 @@ cd "$HOME/workspace/HDSCapstone_DeepVariant"
 export REPO="$HOME/workspace/HDSCapstone_DeepVariant"
 export PRIVATE_ROOT="$HOME/workspace/dvfed-stage35"
 export DVFED_BREV_MAX_HOURS=36
-bash "$REPO/workflows/brev/run_stage35_e2e.sh"
+bash "$REPO/workflows/deepvariant_federated/brev/run_stage35_e2e.sh"
 ```
 
 The runner starts one Flower server and five real site clients, performs the
@@ -266,10 +266,10 @@ need the stage-35 data, checkpoint, runtime gates, or server evaluation.
 
 ```bash
 cd "$HOME/workspace/HDSCapstone_DeepVariant"
-docker build -f workflows/brev/Dockerfile -t dvfed-brev-smoke:0.1 .
+docker build -f workflows/deepvariant_federated/brev/Dockerfile -t dvfed-brev-smoke:0.1 .
 docker run --rm --gpus all --shm-size=2g \
   --user "$(id -u):$(id -g)" \
   -e HOME=/runs/.home -e FLWR_HOME=/runs/.flwr \
-  -v "$PWD:/repo:ro" -v "$PWD/workflows/brev/runs:/runs" \
+  -v "$PWD:/repo:ro" -v "$PWD/workflows/deepvariant_federated/brev/runs:/runs" \
   dvfed-brev-smoke:0.1 /repo /runs
 ```

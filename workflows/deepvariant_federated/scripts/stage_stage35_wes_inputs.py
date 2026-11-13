@@ -623,7 +623,7 @@ def main() -> int:
     ):
         require_file(path, label)
 
-    sys_path = Path(__file__).resolve().parents[3] / "federated_variant_calling" / "src"
+    sys_path = Path(__file__).resolve().parents[3] / "workflows" / "deepvariant_federated" / "flower_app" / "src"
     sys.path.insert(0, str(sys_path))
     from federated_variant_calling.deepvariant_federated.config import load_federated_config
 

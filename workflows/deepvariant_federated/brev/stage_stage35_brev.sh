@@ -34,7 +34,7 @@ for path in "$PY" "$NEXTFLOW" "$RUNTIME/bin/singularity_wrapper" \
 done
 [[ -x "$PY" && -x "$NEXTFLOW" ]] || { echo "Controller Python or Nextflow is not executable" >&2; exit 1; }
 
-"$PY" "$REPO/workflows/brev/prepare_stage35_brev.py" initialize \
+"$PY" "$REPO/workflows/deepvariant_federated/brev/prepare_stage35_brev.py" initialize \
   --repo "$REPO" --private-root "$PRIVATE_ROOT"
 "$PY" "$FED/scripts/validate_config.py" \
   "$PRIVATE_ROOT/roots/SERVER_EVAL/inputs/config/federation.stage35.yaml"
@@ -89,9 +89,9 @@ STAGE_OUT="$(find "$STAGE_PUBLISH" -type f -name test_inventory.tsv -printf '%h\
   --site-inventory-dir "$STAGE_OUT/site_inventory_dir" \
   --test-inventory "$STAGE_OUT/test_inventory.tsv" \
   --config "$PRIVATE_ROOT/roots/SERVER_EVAL/inputs/config/federation.stage35.yaml"
-"$PY" "$REPO/workflows/brev/prepare_stage35_brev.py" audit \
+"$PY" "$REPO/workflows/deepvariant_federated/brev/prepare_stage35_brev.py" audit \
   --repo "$REPO" --private-root "$PRIVATE_ROOT" \
   --stage-out "$STAGE_OUT" --audit-dir "$ASSIGN_DIR"
 
 echo "All 11 stage-35 manifests validated. This one-host run is not silo-isolated."
-echo "Continue with: workflows/brev/validate_stage35_compatibility.sh"
+echo "Continue with: workflows/deepvariant_federated/brev/validate_stage35_compatibility.sh"

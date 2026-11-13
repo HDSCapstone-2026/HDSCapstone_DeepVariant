@@ -172,7 +172,7 @@ def validate_manifest(manifest: Path, fai: Path, *, purpose: str, expected_build
     lengths = read_fai(fai)
     if config_path is None:
         config_path = Path(__file__).resolve().parents[1] / "config" / "federation.yaml"
-    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "federated_variant_calling" / "src"))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "workflows" / "deepvariant_federated" / "flower_app" / "src"))
     from federated_variant_calling.deepvariant_federated.config import load_federated_config
     config = load_federated_config(config_path.expanduser().resolve(strict=True))
     supported_contigs = set(config["cohort"]["supported_contigs"])

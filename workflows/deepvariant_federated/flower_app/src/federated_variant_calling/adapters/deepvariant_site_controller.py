@@ -115,7 +115,7 @@ class DeepVariantSiteControllerAdapter(WorkflowAdapter):
         if request.profile == "slurm":
             argv.extend(["-profile", "slurm"])
         elif request.profile == "local":
-            brev_config = self.entrypoint.parent.parent / "brev" / "nextflow.config"
+            brev_config = self.entrypoint.parent / "brev" / "nextflow.config"
             if not brev_config.is_file():
                 raise ContractError(f"Brev local resource config is missing: {brev_config}")
             argv.extend(["-c", str(brev_config)])

@@ -179,7 +179,7 @@ def main() -> int:
     env = os.environ.copy()
     env["DVFED_CANNON_UNISOLATED_SMOKE"] = "1"
     env["PATH"] = str(Path(args.nextflow).expanduser().resolve().parent) + os.pathsep + env.get("PATH", "")
-    package_root = repo / "federated_variant_calling" / "src"
+    package_root = repo / "workflows" / "deepvariant_federated" / "flower_app" / "src"
     env["PYTHONPATH"] = str(package_root) + os.pathsep + env.get("PYTHONPATH", "")
     cert_path = Path(server_config["tls"]["root_certificate"]).expanduser().resolve(strict=True)
     logs = []

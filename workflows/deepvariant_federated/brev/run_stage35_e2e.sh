@@ -4,7 +4,7 @@ set -euo pipefail
 # Finalize the private stage-35 runtime and launch the actual five-client,
 # two-round DeepVariant FedProx run followed by locked-test evaluation.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-REPO="${REPO:-$(cd "$SCRIPT_DIR/../.." && pwd -P)}"
+REPO="${REPO:-$(cd "$SCRIPT_DIR/../../.." && pwd -P)}"
 PRIVATE_ROOT="${PRIVATE_ROOT:-$HOME/workspace/dvfed-stage35}"
 REPO="$(cd "$REPO" && pwd -P)"
 PRIVATE_ROOT="$(cd "$PRIVATE_ROOT" && pwd -P)"
@@ -23,12 +23,12 @@ RUN_DIR="$PRIVATE_ROOT/runs/stage35_brev_$RUN_ID"
 [[ -s "$SCHEMA" ]] || { echo "Validated checkpoint schema is missing; run validate_stage35_compatibility.sh" >&2; exit 1; }
 mkdir -p "$(dirname "$RUN_DIR")"
 
-"$PY" "$REPO/workflows/brev/prepare_stage35_brev.py" finalize \
+"$PY" "$REPO/workflows/deepvariant_federated/brev/prepare_stage35_brev.py" finalize \
   --repo "$REPO" --private-root "$PRIVATE_ROOT" \
   --stage-out "$STAGE_OUT" --audit-dir "$ASSIGN_DIR" \
   --checkpoint-source "$SERVER_ROOT/checkpoints/wes_pretrained" --schema "$SCHEMA"
 
-"$PY" "$REPO/workflows/brev/run_stage35_brev.py" \
+"$PY" "$REPO/workflows/deepvariant_federated/brev/run_stage35_brev.py" \
   --server-config "$PRIVATE_ROOT/server-config/server.stage35.json" \
   --site-config-dir "$PRIVATE_ROOT/site-configs" \
   --repo "$REPO" --python "$PY" --run-dir "$RUN_DIR" \

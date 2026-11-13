@@ -41,7 +41,7 @@ the current protocol does not add GIAB as an external test set.
 - The centralized baseline is `workflows/deepvariant_centralized/dv_central_pipeline.nf`, using Nextflow and SLURM. It streams CRAM regions, builds training examples, fine-tunes DeepVariant, converts checkpoints to Parabricks engines, calls variants, and evaluates against GIAB truth with hap.py/vcfeval.
 - Its current manifests are small WGS-style regions: calling uses chr20:1–2 Mb and the training manifest uses chr1–21 windows. The centralized README says WES data sourcing and workflow adaptation are still planned. Do not call these checked-in inputs WES.
 - The existing evaluation process `HapPyEval` is a useful implementation reference. It uses the sample-specific truth VCF, region-restricted confident BED, matching reference/SDF, and hap.py 0.3.14. The PASS rows in `.summary.csv` are the stated primary accuracy metrics; ALL rows can be retained as secondary metrics.
-- Existing Flower orchestration is under `federated_variant_calling/`, and the configured five silos are AFR, AMR, EAS, EUR, SAS. It currently trains a synthetic PyTorch classifier; it is not DeepVariant training.
+- Existing Flower orchestration is under `workflows/deepvariant_federated/flower_app/`, and the configured five silos are AFR, AMR, EAS, EUR, SAS. It currently trains a synthetic PyTorch classifier; it is not DeepVariant training.
 - `adapters/deepvariant.py` intentionally fails closed. It documents that the current Nextflow workflow has no round-specific output root or external global-checkpoint parameter. The Flower integration audit also says TensorFlow checkpoint variable compatibility, EMA handling, and averaging safety are unresolved.
 - Current DeepVariant summaries in `reports/happy/deepvariant/` compare one NA12878/HG001 region for stock and fine-tuned models. They are baselines, not federated or WES results.
 
@@ -81,7 +81,7 @@ workflows/deepvariant_federated/
   work/                            # runtime only; ignored by git
 ```
 
-Integrate reusable Flower code under `federated_variant_calling/src/federated_variant_calling/` rather than cloning the Flower implementation. Add or adapt a DeepVariant client adapter, a round/checkpoint bridge, FedProx strategy/config, and a server evaluation controller. Keep per-site paths and credentials site-local. Do not commit paths containing private data or credentials.
+Integrate reusable Flower code under `workflows/deepvariant_federated/flower_app/src/federated_variant_calling/` rather than cloning the Flower implementation. Add or adapt a DeepVariant client adapter, a round/checkpoint bridge, FedProx strategy/config, and a server evaluation controller. Keep per-site paths and credentials site-local. Do not commit paths containing private data or credentials.
 
 ## Proposed execution model
 

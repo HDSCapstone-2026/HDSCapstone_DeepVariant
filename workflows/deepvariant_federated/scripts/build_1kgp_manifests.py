@@ -125,7 +125,7 @@ def main() -> int:
                     help="validated federation config defining cohort role counts")
     args = ap.parse_args()
 
-    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "federated_variant_calling" / "src"))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "workflows" / "deepvariant_federated" / "flower_app" / "src"))
     from federated_variant_calling.deepvariant_federated.config import load_federated_config
     config = load_federated_config(args.config.expanduser().resolve(strict=True))
     role_counts = config["cohort"]["role_counts"]

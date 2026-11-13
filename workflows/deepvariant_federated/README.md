@@ -1,5 +1,14 @@
 # Federated WES DeepVariant with Flower and FedProx
 
+## Directory layout
+
+- `scripts/`, `config/`, `manifests/`, and `schemas/` contain the DeepVariant
+  federation workflow, its configuration, input contracts, and validation
+  tools.
+- `flower_app/` is the installable Python/Flower project. Its import package
+  remains `federated_variant_calling` under `flower_app/src/`.
+- `brev/` contains the Brev-specific preparation, smoke, and E2E runners.
+
 ## Readiness
 
 This README follows the target protocol in
@@ -17,7 +26,7 @@ changes do not substitute for those data and runtime gates.
 ## Separate 35-sample stage pilot
 
 For the single-host Brev software/GPU E2E path, see
-[`workflows/brev/README.md`](../brev/README.md). That run is separate from the
+[`workflows/deepvariant_federated/brev/README.md`](brev/README.md). That run is separate from the
 Cannon-isolated protocol and records its identity and data-audit limitations.
 
 `config/federation.stage35.yaml` is a separate configuration for the currently

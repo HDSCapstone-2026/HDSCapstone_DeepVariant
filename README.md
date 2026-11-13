@@ -11,7 +11,7 @@
 | `workflows/deepvariant_centralized` | DeepVariant baseline (Nextflow + Slurm) |
 | `workflows/deepvariant_federated` | Separate Flower/DeepVariant FedProx implementation with isolated storage; WES and checkpoint compatibility gates remain closed |
 | `workflows/gatk_centralized`, `workflows/gatk_joint_vqsr` | GATK baseline and joint genotyping with VQSR |
-| `federated_variant_calling` | Flower proof-of-concept for federated learning on HPC |
+| `workflows/deepvariant_federated/flower_app` | Flower proof-of-concept for federated learning on HPC |
 | `reports` | Result summaries |
 
 ## Data and tools

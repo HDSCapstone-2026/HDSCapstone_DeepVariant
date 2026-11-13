@@ -6,7 +6,7 @@ rounds: 2
 input_root: /n/home12/hwang1/HDSCapstone_DeepVariant
 storage_root: /n/netscratch/sromerobrufau_lab/Lab/amanjon/dv_federated/experiments/dv_1kgp_chr20_22_smoke
 initial_bundle: /n/netscratch/sromerobrufau_lab/Lab/amanjon/dv_federated/experiments/dv_1kgp_chr20_22_smoke/round_zero_parameter_bundle
-tensor_policy: /n/home12/hwang1/HDSCapstone_DeepVariant/federated_variant_calling/configs/deepvariant_tensor_policy.json
+tensor_policy: /n/home12/hwang1/HDSCapstone_DeepVariant/workflows/deepvariant_federated/flower_app/configs/deepvariant_tensor_policy.json
 
 federation:
   silos: [silo_AFR, silo_AMR, silo_EAS, silo_EUR, silo_SAS]
@@ -47,21 +47,21 @@ training:
 silo_sites:
   - site_id: 0
     silo_id: silo_AFR
-    training_manifest: /n/home12/hwang1/HDSCapstone_DeepVariant/federated_variant_calling/outputs/cannon_3202_silo_manifests/silo_AFR_train_validation.csv
+    training_manifest: /n/home12/hwang1/HDSCapstone_DeepVariant/workflows/deepvariant_federated/flower_app/outputs/cannon_3202_silo_manifests/silo_AFR_train_validation.csv
     output_root: /n/netscratch/sromerobrufau_lab/Lab/amanjon/dv_federated/experiments/dv_1kgp_chr20_22_smoke
   - site_id: 1
     silo_id: silo_AMR
-    training_manifest: /n/home12/hwang1/HDSCapstone_DeepVariant/federated_variant_calling/outputs/cannon_3202_silo_manifests/silo_AMR_train_validation.csv
+    training_manifest: /n/home12/hwang1/HDSCapstone_DeepVariant/workflows/deepvariant_federated/flower_app/outputs/cannon_3202_silo_manifests/silo_AMR_train_validation.csv
     output_root: /n/netscratch/sromerobrufau_lab/Lab/amanjon/dv_federated/experiments/dv_1kgp_chr20_22_smoke
   - site_id: 2
     silo_id: silo_EAS
-    training_manifest: /n/home12/hwang1/HDSCapstone_DeepVariant/federated_variant_calling/outputs/cannon_3202_silo_manifests/silo_EAS_train_validation.csv
+    training_manifest: /n/home12/hwang1/HDSCapstone_DeepVariant/workflows/deepvariant_federated/flower_app/outputs/cannon_3202_silo_manifests/silo_EAS_train_validation.csv
     output_root: /n/netscratch/sromerobrufau_lab/Lab/amanjon/dv_federated/experiments/dv_1kgp_chr20_22_smoke
   - site_id: 3
     silo_id: silo_EUR
-    training_manifest: /n/home12/hwang1/HDSCapstone_DeepVariant/federated_variant_calling/outputs/cannon_3202_silo_manifests/silo_EUR_train_validation.csv
+    training_manifest: /n/home12/hwang1/HDSCapstone_DeepVariant/workflows/deepvariant_federated/flower_app/outputs/cannon_3202_silo_manifests/silo_EUR_train_validation.csv
     output_root: /n/netscratch/sromerobrufau_lab/Lab/amanjon/dv_federated/experiments/dv_1kgp_chr20_22_smoke
   - site_id: 4
     silo_id: silo_SAS
-    training_manifest: /n/home12/hwang1/HDSCapstone_DeepVariant/federated_variant_calling/outputs/cannon_3202_silo_manifests/silo_SAS_train_validation.csv
+    training_manifest: /n/home12/hwang1/HDSCapstone_DeepVariant/workflows/deepvariant_federated/flower_app/outputs/cannon_3202_silo_manifests/silo_SAS_train_validation.csv
     output_root: /n/netscratch/sromerobrufau_lab/Lab/amanjon/dv_federated/experiments/dv_1kgp_chr20_22_smoke

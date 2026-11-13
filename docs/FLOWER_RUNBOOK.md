@@ -5,7 +5,7 @@
 From the repository root:
 
 ```bash
-cd federated_variant_calling
+cd workflows/deepvariant_federated/flower_app
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e '.[test]'
@@ -74,7 +74,7 @@ explicitly parameterized in a separate change.
 
 ```bash
 sbatch --export=ALL,PROJECT_ROOT="$PWD" \
-  federated_variant_calling/slurm/flower_test.sbatch
+  workflows/deepvariant_federated/flower_app/slurm/flower_test.sbatch
 ```
 
 This is optional and requires an environment with the declared Python

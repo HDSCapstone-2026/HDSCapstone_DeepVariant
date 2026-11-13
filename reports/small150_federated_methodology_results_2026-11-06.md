@@ -98,4 +98,4 @@ The checked-in `federation.small150.yaml` is a template. Its checkpoint gate is 
 - Central run record: [`run_notes.txt`](../workflows/deepvariant_centralized/training_evaluation_results/small_150/run_notes.txt)
 - Cohort split: [`split_small_150.csv`](../workflows/deepvariant_centralized/src/wes/split_small_150.csv)
 - Federated run summary: [`small150_federated_e2e_report_2026-11-06.html`](small150_federated_e2e_report_2026-11-06.html)
-- Federated runner and template: [`run_small150_brev.py`](../workflows/brev/run_small150_brev.py), [`federation.small150.yaml`](../workflows/deepvariant_federated/config/federation.small150.yaml)
+- Federated runner and template: [`run_small150_brev.py`](../workflows/deepvariant_federated/brev/run_small150_brev.py), [`federation.small150.yaml`](../workflows/deepvariant_federated/config/federation.small150.yaml)

@@ -107,7 +107,7 @@ The silo assignment file is not an access-control mechanism. Before production u
 - independent truth and confident-region resources where required;
 - no sample-level records in centralized logs or metrics.
 
-The existing synthetic test (`federated_variant_calling/tests/test_data_isolation.py`) validates site path mapping only; it does not validate OS permissions, container mounts, or real genomic files.
+The existing synthetic test (`workflows/deepvariant_federated/flower_app/tests/test_data_isolation.py`) validates site path mapping only; it does not validate OS permissions, container mounts, or real genomic files.
 
 ## Lightweight monitoring
 

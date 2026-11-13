@@ -52,7 +52,7 @@ def main() -> int:
     if waived:
         if not args.config:
             raise ValueError("--config is required to authorize a NOT_AUDITED stage35 record")
-        sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "federated_variant_calling" / "src"))
+        sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "workflows" / "deepvariant_federated" / "flower_app" / "src"))
         from federated_variant_calling.deepvariant_federated.config import load_federated_config
         config = load_federated_config(args.config.expanduser().resolve(strict=True))
         if config["cohort"].get("family_audit_policy") != "waived_unverified":
