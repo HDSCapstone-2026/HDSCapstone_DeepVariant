@@ -23,32 +23,31 @@
 - **Software:** Parabricks [v4.7.1-1], DeepVariant training [1.10.0-gpu], training-example preparation [deepvariant_train:4.3.2-1], GATK, GLnexus [v1.4.3], hap.py, Nextflow
 - **Environment:** Brev (NVIDIA cloud compute)
 
-## Action Items (30-Oct)
-1. Evaluate WES fine-tuning configurations over the whole 1KGP cohort (Adriana) --> **IN PROGRESS**
-2. Build the post-aggregation evaluation layer and adapt the federated workflow to the WES pipeline. (Alex) --> **COMPLETED**
-3. Compare fine-tuning over centralized v. federated setting (Adriana & Alex) --> **IN PROGRESS**
+## Action Items (06-Nov)
+1. Request new compute resources from NVIDIA (Adriana & Alex) --> **COMPLETED**
+2. Evaluate centralized WES fine-tuning configurations over the 500+ 1KGP cohort samples (Adriana) --> **COMPLETED**
+3. Evaluate federated fine-tuning with multi-VM isolation (Alex) --> **PLANNED**
 
-## Updates (06-Nov-2026)
-- **Compute Resoources**
-    - Ran central & federated pipelines using NVIDIA remote compute
-    - CRAM downloads were slower than expected, ~854 examples created from primarily AFR and AMR samples
+## Updates (13-Nov-2026)
+- **Compute Resources**
+    - Ran central pipeline using NVIDIA remote compute
+    - Used CPU-only node to download 200 samples each from remaining superpopulations (~884GB), fine-tuned on 4-GPU node
 - **DeepVariant Pipeline:** 
-    - Conducted finetuning over 200-sample population from 1KGP
-    - Quality score issue persists, QUAL recalibration may be necessary for joint genotyping step
+    - Conducted finetuning over 1050-sample population from 1KGP
+    - Quality score issue persists but suggests that further training may improve results, QUAL recalibration may still be necessary for joint genotyping step
     - Freezing layers during the finetuning process mitigates the previously observed drop in performance, but new training runs suggest model may be too stagnant when training only the classifier head
-    - Finetuning process has been validated on new cluster, full-run pending compute resources (see [training_evaluation_results](./workflows/deepvariant_centralized/training_evaluation_results/small_150/) for most recent findings)
+    - Finetuning process has been validated on new cluster, first full-run completed !!  (see [training_evaluation_results](./workflows/deepvariant_centralized/training_evaluation_results/run600/) for most recent findings)
 - **Flower Orchestration Pipeline**
-    - Added site-scoped Flower dispatch, a DeepVariant 1.10 FedProx source hook, strict weighted aggregation, checkpoint bundle helpers, and server-side model inference/hap.py orchestration in the separate [federated workflow](./workflows/deepvariant_federated/README.md).
-    - The image tags match the centralized setup. The 5-site, 2-round pilot uses its centralized WES training settings and explicit `mu=0.01`.
-    - The workflow remains blocked from a real run until the FedProx patch/optimizer behavior and checkpoint/EMA reconstruction are validated on Cannon and the public candidate WES cohort is staged and audited. No federated result is available; see the [comparison status](./reports/happy/deepvariant/federated_comparison_status.md).
+    - Designed multiVM isolation set-up
+    - Designed imbalance experiment, pending mentor review
 
 ## In Progress
-- Create new cloud compute instances for full run; transition to CPU-only node for downloads and transfer remaining cohort data
-- Assess potential for increased compute resources to complete all evaluation and benchmarking steps 
+- Explore additional full-cohort fine-tuning configurations, explore source of QUAL score drop
+- Complete federated fine-tuning run with multi-VM isolation
 
 ## Planned
-- Finetune DeepVariant on whole cohort and individual silos as a baseline (centralized)
-- Complete all benchmarking 
+- Confirm final fine-tuning configuration for deployment (using centralized results)
+- Complete all benchmarking analyses
 - Assess deployment needs and ensure all requirements are met for MVP
 
 ## Project Outline
