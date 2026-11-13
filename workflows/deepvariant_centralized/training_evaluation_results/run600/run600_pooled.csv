@@ -1,0 +1,9 @@
+run,test,type,model,samples,tp,fn,fp,recall,precision,f1
+1KGP test,"head-only, 200 train + 10 val per superpop, test 50 1KGP (10/superpop) + GIAB HG001-007",INDEL,finetuned,50,6973,6481,8083,0.5183,0.4631,0.4892
+1KGP test,"head-only, 200 train + 10 val per superpop, test 50 1KGP (10/superpop) + GIAB HG001-007",INDEL,stock,50,7079,6375,8601,0.5262,0.4515,0.4860
+1KGP test,"head-only, 200 train + 10 val per superpop, test 50 1KGP (10/superpop) + GIAB HG001-007",SNP,finetuned,50,885702,90820,101801,0.9070,0.8969,0.9019
+1KGP test,"head-only, 200 train + 10 val per superpop, test 50 1KGP (10/superpop) + GIAB HG001-007",SNP,stock,50,887994,88528,110064,0.9093,0.8897,0.8994
+GIAB,"HG001-HG007, NIST truth",INDEL,finetuned,7,3473,284,25,0.9244,0.9929,0.9574
+GIAB,"HG001-HG007, NIST truth",INDEL,stock,7,3483,274,41,0.9271,0.9884,0.9567
+GIAB,"HG001-HG007, NIST truth",SNP,finetuned,7,153639,3288,294,0.9790,0.9981,0.9885
+GIAB,"HG001-HG007, NIST truth",SNP,stock,7,153800,3127,350,0.9801,0.9977,0.9888

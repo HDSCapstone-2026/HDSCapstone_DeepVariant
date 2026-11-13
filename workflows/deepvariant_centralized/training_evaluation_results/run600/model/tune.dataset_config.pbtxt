@@ -1,0 +1,3 @@
+name: "tune"
+tfrecord_path: "/home/ubuntu/workspace/HDSCapstone_DeepVariant/workflows/deepvariant_centralized/work_wes_full/0c/8d57814cfdb49aab48366395405f66/.tfrecord-*.gz"
+num_examples: 1232571

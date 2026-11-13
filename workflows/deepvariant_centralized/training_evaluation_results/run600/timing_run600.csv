@@ -1,0 +1,10 @@
+process,tasks,median_min,max_min,total_hours,max_peak_gb
+BuildPbEngine,1,0.75,0.75,0.01,2.2
+ConvertOnnx,1,0.48,0.48,0.01,2.6
+CountExamples,2,69.08,131.65,2.3,0.02
+ExportSavedModel,1,0.65,0.65,0.01,1.1
+HapPyEval,114,1.64,7.82,3.93,20.8
+ROCplot,114,0.03,0.08,0.07,0.09
+StreamCall,57,9.17,21.35,9.58,25.0
+StreamMakeExamples,630,5.7,41.27,66.11,20.2
+Train,1,78.8,78.8,1.31,124.4

@@ -1,0 +1,3 @@
+training_evaluation_results/*/model/*.onnx
+training_evaluation_results/*/model/*.eng
+training_evaluation_results/*/model/checkpoint-*

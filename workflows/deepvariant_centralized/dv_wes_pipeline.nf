@@ -748,6 +748,9 @@ process StreamMakeExamples {
     ${SAM} samtools view -b -@ ${task.cpus} -T ${ref} -o reads.bam ${cram}
     ${SAM} samtools index -@ ${task.cpus} reads.bam
 
+    for g in 0 1 2 3; do exec 9>/tmp/dv_gpu_\$g.lock; flock -n 9 && { export CUDA_VISIBLE_DEVICES=\$g; break; }; done
+    echo "using GPU \$CUDA_VISIBLE_DEVICES" >&2
+
     ${PB} pbrun make_examples \\
         --ref ${pb_ref} --reads reads.bam \\
         --interval-file ${targets_bed} --use-wes-model \\
@@ -857,6 +860,11 @@ workflow {
         file(params.premade_examples).list().collect { it.replaceAll(/\.tfrecord-.*/, '') }.toSet() : [] as Set
     log.info "samples with premade examples: ${premade.size()}"
 
+    // CRAMs downloaded on another instance (sample.target.cram + .crai)
+    def predl = params.predownloaded_crams ?
+        file(params.predownloaded_crams).list().findAll { it.endsWith('.target.cram') }.collect { it - '.target.cram' }.toSet() : [] as Set
+    log.info "predownloaded CRAMs: ${predl.size()}"
+
     ref_ch          = Channel.fromPath(params.ref_path)
     ref_fai_ch      = Channel.fromPath(params.ref_fai_path)
     pb_ref_ch       = Channel.fromPath(params.pb_ref_path)
@@ -884,7 +892,11 @@ workflow {
         .map { s, r -> tuple("${s}_${r}".toString(), s) }
         .join(targets_keyed)
         .map { k, s, tbed -> tuple(s, tbed) }
-    crams = FetchCram(fetch_input, ref_ch.first(), ref_fai_ch.first())     // (s, cram, crai)
+    crams = FetchCram(fetch_input.filter { s, tbed -> !predl.contains(s) }, ref_ch.first(), ref_fai_ch.first())
+    if (params.predownloaded_crams) {
+        crams = crams.mix(Channel.fromPath("${params.predownloaded_crams}/*.target.cram")
+            .map { f -> tuple(f.name - '.target.cram', f, file("${f}.crai")) })
+    }
 
     label_regions = training_samples_ch.map { s, split, r -> tuple(s, r) }
         .mix(samples_ch.filter { s, r -> !(s ==~ /HG00[1-7]/) })      // 1KGP test samples need labels too
