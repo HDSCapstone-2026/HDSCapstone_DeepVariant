@@ -280,8 +280,10 @@ process Train {
         --config.tune_dataset_pbtxt=tune_local.pbtxt \\
         --config.learning_rate=0.0001 \\
         --config.batch_size=1024 \\
-        --config.warmup_steps=0 \\
+        --config.warmup_steps=${params.warmup_steps} \\
         --config.num_epochs=${params.num_epochs} \\
+        --config.learning_rate_num_epochs_per_decay=${params.lr_epochs_per_decay} \\
+        --config.learning_rate_decay_rate=${params.lr_decay_rate} \\
         --config.tune_every_steps=${params.tune_every_steps} \\
         --experiment_dir=\$(pwd)
     rm -rf dvzip

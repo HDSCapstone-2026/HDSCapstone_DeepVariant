@@ -20,6 +20,27 @@ _FREEZE = flags.DEFINE_string(
     'Freeze every layer up to and including this one (by Keras layer name); '
     '"none" disables freezing.')
 
+_SCHED = flags.DEFINE_string(
+    'lr_schedule', 'default',
+    'default: DeepVariant exponential decay; cosine: linear warmup then cosine decay to 0 over the run.')
+_WARM = flags.DEFINE_integer('cosine_warmup_steps', 2000, 'Warmup steps for --lr_schedule=cosine.')
+
+_exp_decay = tf.keras.optimizers.schedules.ExponentialDecay
+
+
+def _lr_schedule(initial_learning_rate, decay_steps, **kwargs):
+  # train.py builds ExponentialDecay(initial_learning_rate=lr, decay_steps=steps_per_epoch *
+  # learning_rate_num_epochs_per_decay, ...). For cosine, the Train command sets
+  # learning_rate_num_epochs_per_decay = num_epochs, so decay_steps = total training steps.
+  if _SCHED.value != 'cosine':
+    return _exp_decay(initial_learning_rate=initial_learning_rate, decay_steps=decay_steps, **kwargs)
+  w = _WARM.value
+  logging.info('LR SCHEDULE cosine: peak %g, warmup %d steps from %g, total %d steps',
+               initial_learning_rate, w, initial_learning_rate / 10, decay_steps)
+  return tf.keras.optimizers.schedules.CosineDecay(
+      initial_learning_rate=initial_learning_rate / 10, decay_steps=decay_steps - w, alpha=0.0,
+      warmup_target=initial_learning_rate, warmup_steps=w)
+
 _build = keras_modeling.inceptionv3
 _clone = tf.keras.models.clone_model
 
@@ -55,6 +76,7 @@ def _clone_keep_trainable(model, *args, **kwargs):
 
 keras_modeling.inceptionv3 = _frozen_inceptionv3
 tf.keras.models.clone_model = _clone_keep_trainable
+tf.keras.optimizers.schedules.ExponentialDecay = _lr_schedule
 
 if __name__ == '__main__':
   logging.set_verbosity(logging.INFO)
