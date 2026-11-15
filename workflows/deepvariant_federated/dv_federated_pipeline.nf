@@ -148,7 +148,7 @@ process DeepVariantCentralWesTrain {
       --singularity ${singularity_executable} --shuffle-python ${params.shuffle_python} \\
       --shuffle-script ${params.shuffle_script}
     mkdir -p central_training_outputs
-    CHECKPOINT_PREFIX=\$(basename ${checkpointPrefix})
+    CHECKPOINT_PREFIX=\$(basename "${base_checkpoint_index}" .index)
     if [[ ! "${base_checkpoint_index}" -ef "./\${CHECKPOINT_PREFIX}.index" ]]; then
       cp "${base_checkpoint_index}" "./\${CHECKPOINT_PREFIX}.index"
     fi
