@@ -149,7 +149,12 @@ def main() -> int:
         if expected_digest != actual_digest:
             raise SystemExit(f"candidate tensor checksum mismatch: {item['name']}")
 
-    project_root = Path(__file__).resolve().parents[3]
+    resolved_script = Path(__file__).resolve()
+    mounted_project_root = resolved_script.parents[1]
+    if mounted_project_root == Path("/workspace") and (mounted_project_root / "flower_app").is_dir():
+        project_root = mounted_project_root
+    else:
+        project_root = resolved_script.parents[3]
     exporter = Path(__file__).with_name("export_global_model.py").resolve(strict=True)
     # Cannon scratch can be backed by a shared filesystem where directory
     # entries may remain visible briefly after the container process exits.
