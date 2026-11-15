@@ -242,7 +242,7 @@ process DeepVariantFedProxTrain {
     mkdir -p "\${FEDERATED_EXPERIMENT_DIR}"
     test -s "\${ROUND_START_BUNDLE_PATH}/manifest.json"
     mkdir -p deepvariant_source client_training_outputs
-    ${singularity_executable} exec --containall --no-home --cleanenv --bind \$(pwd):\$(pwd) ${training_image} \\
+    ${singularity_executable} exec --containall --no-home --cleanenv --pwd \$(pwd) --bind \$(pwd):\$(pwd) ${training_image} \\
       cat /opt/deepvariant/bin/train.zip > deepvariant_source/train.zip
     python3 ${projectDir}/scripts/patch_deepvariant_fedprox.py \\
       --train-zip deepvariant_source/train.zip --source-root deepvariant_source/source \\
@@ -251,9 +251,9 @@ process DeepVariantFedProxTrain {
     test -s "\${PATCHED_TRAIN_PY}"
     DEEPVARIANT_IMPORT_ROOT=\$(dirname "\$(dirname "\${PATCHED_TRAIN_PY}")")
     test -s "\${DEEPVARIANT_IMPORT_ROOT}/deepvariant/train.py"
-    ${singularity_executable} exec --nv --containall --no-home --cleanenv --bind \$(pwd):\$(pwd),${projectDir}/scripts:${projectDir}/scripts:ro,\${ROUND_START_BUNDLE_PATH}:\${ROUND_START_BUNDLE_PATH}:ro ${training_image} \\
+    ${singularity_executable} exec --nv --containall --no-home --cleanenv --pwd \$(pwd) --bind \$(pwd):\$(pwd),${projectDir}/scripts:${projectDir}/scripts:ro,\${ROUND_START_BUNDLE_PATH}:\${ROUND_START_BUNDLE_PATH}:ro ${training_image} \\
       python3 ${projectDir}/scripts/prepare_fedprox_inputs.py \\
-        --bundle ${round_start_bundle} --output-npz round_start.npz --output-schema round_start.schema.json \\
+        --bundle \${ROUND_START_BUNDLE_PATH} --output-npz round_start.npz --output-schema round_start.schema.json \\
         --expected-schema-hash ${params.schema_hash} \\
         --expected-source-model-id ${round_start_checkpoint_id}
 
@@ -266,7 +266,7 @@ process DeepVariantFedProxTrain {
 
     export PYTHONPATH=\${DEEPVARIANT_IMPORT_ROOT}:\${PYTHONPATH:-}
     export TF_CPP_MIN_LOG_LEVEL=2
-    ${singularity_executable} exec --nv --containall --no-home --cleanenv --bind \$(pwd):\$(pwd),${projectDir}/scripts:${projectDir}/scripts:ro,/inputs:/inputs:ro,\${TRAIN_DATASETS_PATH}:\${TRAIN_DATASETS_PATH}:ro,\${TUNE_DATASETS_PATH}:\${TUNE_DATASETS_PATH}:ro,\${DV_CONFIG_PATH}:\${DV_CONFIG_PATH}:ro,\${CHECKPOINT_INDEX_PATH}:\${CHECKPOINT_INDEX_PATH}:ro,\${CHECKPOINT_DATA_PATH}:\${CHECKPOINT_DATA_PATH}:ro,\${ATTEMPT_ROOT_PATH}:\${ATTEMPT_ROOT_PATH} ${training_image} \\
+    ${singularity_executable} exec --nv --containall --no-home --cleanenv --pwd \$(pwd) --bind \$(pwd):\$(pwd),${projectDir}/scripts:${projectDir}/scripts:ro,/inputs:/inputs:ro,\${TRAIN_DATASETS_PATH}:\${TRAIN_DATASETS_PATH}:ro,\${TUNE_DATASETS_PATH}:\${TUNE_DATASETS_PATH}:ro,\${DV_CONFIG_PATH}:\${DV_CONFIG_PATH}:ro,\${CHECKPOINT_INDEX_PATH}:\${CHECKPOINT_INDEX_PATH}:ro,\${CHECKPOINT_DATA_PATH}:\${CHECKPOINT_DATA_PATH}:ro,\${ATTEMPT_ROOT_PATH}:\${ATTEMPT_ROOT_PATH} ${training_image} \\
       env PYTHONPATH=\${DEEPVARIANT_IMPORT_ROOT} DVFED_SEED=${federated_seed} \\
       python3 \${PATCHED_TRAIN_PY} \\
         --config=${dv_config}:exome \\
@@ -288,7 +288,7 @@ process DeepVariantFedProxTrain {
         --fedprox_update_npz=\$(pwd)/fedprox_update.npz \\
         --fedprox_metrics_json=\$(pwd)/fedprox_metrics.json
 
-    ${singularity_executable} exec --containall --no-home --cleanenv --bind \$(pwd):\$(pwd),${projectDir}/scripts:${projectDir}/scripts:ro ${training_image} \\
+    ${singularity_executable} exec --containall --no-home --cleanenv --pwd \$(pwd) --bind \$(pwd):\$(pwd),${projectDir}/scripts:${projectDir}/scripts:ro ${training_image} \\
       python3 ${projectDir}/scripts/package_fedprox_update.py \\
         --update-npz fedprox_update.npz --round-start-npz round_start.npz \\
         --schema-json round_start.schema.json --trainer-metrics fedprox_metrics.json \\
