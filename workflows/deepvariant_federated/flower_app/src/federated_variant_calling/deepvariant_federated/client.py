@@ -847,7 +847,7 @@ def run_deepvariant_fedprox_client(
         if update_metrics.get("proximal_penalty_last_step") is not None:
             response_metrics["proximal_penalty_last_step"] = float(update_metrics["proximal_penalty_last_step"])
     attempt_request = json.loads((attempt_root / "request.json").read_text(encoding="utf-8"))
-    write_terminal_status(attempt_root, {
+    terminal_status = {
         "status": "completed", "experiment_id": experiment_id, "site_id": trusted_site_id,
         "round_id": round_id, "attempt_id": attempt_id,
         "started_at": attempt_request.get("created_at"),
@@ -866,5 +866,20 @@ def run_deepvariant_fedprox_client(
         },
         "validation_metrics": {"loss": float(update_metrics["validation_loss"])},
         "update_norm": float(update_metrics["update_norm"]),
-    })
+    }
+    status_path = attempt_root / "status.json"
+    prior_status = json.loads(status_path.read_text(encoding="utf-8")) if status_path.is_file() else {}
+    if prior_status.get("status") == "completed":
+        # Replaying a previously completed attempt after a server recovery must
+        # return its durable update without rewriting its immutable terminal record.
+        immutable_fields = tuple(terminal_status)
+        mismatched = [key for key in immutable_fields
+                      if prior_status.get(key) != terminal_status[key]]
+        if mismatched:
+            raise ContractError(
+                "completed attempt status differs from its durable update: "
+                + ", ".join(mismatched)
+            )
+    else:
+        write_terminal_status(attempt_root, terminal_status)
     return update_arrays, response_metrics["eligible_examples"], response_metrics
