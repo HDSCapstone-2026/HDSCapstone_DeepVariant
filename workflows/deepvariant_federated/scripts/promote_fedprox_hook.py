@@ -74,6 +74,7 @@ def main() -> int:
             or evidence.get("checkpoint_id") != (bundle.get("model_id") or bundle.get("checkpoint_id"))
             or evidence.get("payload_sha256") != bundle.get("payload_sha256")
             or evidence.get("freeze_through") != config["training"]["freeze_through"]
+            or evidence.get("resume_input_replay_policy") != "replay_dataset_prefix_only_when_optimizer_steps_remain"
             or evidence.get("freeze_policy") != "centralized_train_frozen_layer_flags_and_ema_clone_policy"
             or evidence.get("saved_model_export_policy") != "skip_when_federated_tensor_update_is_requested"
             or evidence.get("ema_finalization_policy") != "refresh_ema_model_from_final_raw_model_before_federated_update"

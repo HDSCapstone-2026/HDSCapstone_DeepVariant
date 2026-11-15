@@ -98,8 +98,10 @@ def main() -> int:
             or numpy_import < 0 or first_numpy_use < 0 or numpy_import > first_numpy_use
             or any(marker not in source for marker in freeze_source_markers)
             or "n_steps_iter = num_train_steps - train_step" not in source
+            or "if federated_resume_steps < num_train_steps:" not in source
             or metadata.get("freeze_policy") != "centralized_train_frozen_layer_flags_and_ema_clone_policy"
             or metadata.get("local_step_policy") != "execute_all_remaining_steps_in_final_iteration"
+            or metadata.get("resume_input_replay_policy") != "replay_dataset_prefix_only_when_optimizer_steps_remain"
             or metadata.get("saved_model_export_policy") != "skip_when_federated_tensor_update_is_requested"
             or metadata.get("ema_finalization_policy") != "refresh_ema_model_from_final_raw_model_before_federated_update"
             or metadata.get("checkpoint_save_policy") != "preserve_verified_resume_checkpoint_until_first_completed_optimizer_step"
@@ -162,6 +164,7 @@ def main() -> int:
         "freeze_through": args.freeze_through,
         "freeze_policy": "centralized_train_frozen_layer_flags_and_ema_clone_policy",
         "local_step_policy": "execute_all_remaining_steps_in_final_iteration",
+        "resume_input_replay_policy": "replay_dataset_prefix_only_when_optimizer_steps_remain",
         "saved_model_export_policy": "skip_when_federated_tensor_update_is_requested",
         "ema_finalization_policy": "refresh_ema_model_from_final_raw_model_before_federated_update",
         "checkpoint_save_policy": "preserve_verified_resume_checkpoint_until_first_completed_optimizer_step",

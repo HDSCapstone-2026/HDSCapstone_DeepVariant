@@ -57,6 +57,7 @@ TRAIN_LOOP_ANCHOR = """      for train_step in range(
           state.global_step.numpy(), num_train_steps, config.steps_per_iter
       ):
 """
+NUM_TRAIN_STEPS_ANCHOR = "  num_train_steps = steps_per_epoch * config.num_epochs\n"
 CKPT_MANAGER_ANCHOR = "      max_to_keep=None,\n"
 
 FLAGS_PATCH = """config_flags.DEFINE_config_file('config', None)
@@ -455,11 +456,14 @@ def patch(source: str) -> str:
     if final_checkpoint_gates != 1:
         raise SystemExit("DeepVariant final checkpoint gate does not match the supported r1.10 source")
     train_iterator_anchor = "  train_ds, tune_ds = iter(train_ds), iter(tune_ds)\n"
-    if source.count(train_iterator_anchor) != 1:
+    if source.count(train_iterator_anchor) != 1 or source.count(NUM_TRAIN_STEPS_ANCHOR) != 1:
         raise SystemExit("DeepVariant dataset iterator anchor does not match r1.10")
+    source = source.replace(NUM_TRAIN_STEPS_ANCHOR, "", 1)
     source = source.replace(train_iterator_anchor, train_iterator_anchor +
-        "  for _ in range(federated_resume_steps):\n"
-        "    next(train_ds)\n", 1)
+        "  num_train_steps = steps_per_epoch * config.num_epochs\n"
+        "  if federated_resume_steps < num_train_steps:\n"
+        "    for _ in range(federated_resume_steps):\n"
+        "      next(train_ds)\n", 1)
     # Model variables and the base checkpoint are both ready at this point,
     # before optimizer state or dataset iteration begins.
     source = source.replace(
@@ -514,7 +518,7 @@ def patch(source: str) -> str:
          'num_epochs': int(config.num_epochs),
          'steps_per_epoch': int(steps_per_epoch),
          'resumed_at_completed_local_steps': bool(federated_resume_steps >= num_train_steps),
-         'checkpoint_dir': use_checkpoint_path,
+         'checkpoint_dir': pre_ema_checkpoint_path,
          'validation_metric_index': len(state.tune_metrics) - 1},
     )
 """
@@ -586,6 +590,7 @@ def main() -> int:
         "proximal_variables": "schema-listed trainable_weight variables",
         "freeze_policy": "centralized_train_frozen_layer_flags_and_ema_clone_policy",
         "local_step_policy": "execute_all_remaining_steps_in_final_iteration",
+        "resume_input_replay_policy": "replay_dataset_prefix_only_when_optimizer_steps_remain",
         "fedavg_behavior": "ordinary DeepVariant task loss with no proximal term",
         "fedprox_behavior": "task loss plus proximal penalty against immutable round-start trainable weights",
         "saved_model_export_policy": "skip_when_federated_tensor_update_is_requested",
