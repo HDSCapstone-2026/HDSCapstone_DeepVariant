@@ -236,7 +236,7 @@ process DeepVariantFedProxTrain {
     DV_CONFIG_PATH=\$(readlink -f "${dv_config}")
     CHECKPOINT_INDEX_PATH=\$(readlink -f "${base_checkpoint_index}")
     CHECKPOINT_DATA_PATH=\$(readlink -f "${base_checkpoint_data}")
-    BASE_CHECKPOINT_PREFIX="\${CHECKPOINT_INDEX_PATH%.index}"
+    BASE_CHECKPOINT_PREFIX="\$(pwd)/deepvariant.wes.ckpt"
     ATTEMPT_ROOT_PATH=\$(readlink -f "${attempt_root}")
     FEDERATED_EXPERIMENT_DIR="\${ATTEMPT_ROOT_PATH}/local_checkpoint/training"
     mkdir -p "\${FEDERATED_EXPERIMENT_DIR}"
