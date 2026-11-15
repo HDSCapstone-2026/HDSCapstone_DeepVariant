@@ -56,6 +56,7 @@ def main() -> int:
     train_path = args.patched_train_py.expanduser().resolve(strict=True)
     objective_path = args.objective_module.expanduser().resolve(strict=True)
     config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    objective_method = config["federation"].get("client_objective_method", "fedprox")
 
     schema_material = {key: value for key, value in schema.items()
                        if key not in {"schema_hash", "compatibility_gate"}}
@@ -72,15 +73,15 @@ def main() -> int:
     if (evidence.get("status") != "passed" or evidence.get("schema_hash") != schema_hash
             or evidence.get("checkpoint_id") != (bundle.get("model_id") or bundle.get("checkpoint_id"))
             or evidence.get("payload_sha256") != bundle.get("payload_sha256")
-            or evidence.get("mu") != config["federation"]["mu"]
             or evidence.get("freeze_through") != config["training"]["freeze_through"]
             or evidence.get("freeze_policy") != "centralized_train_frozen_layer_flags_and_ema_clone_policy"
             or evidence.get("training_image_sha256") != schema.get("container_image_digest", "").removeprefix("sha256:")):
         raise SystemExit("FedProx objective evidence is bound to a different checkpoint, config, or image")
-    if (not isinstance(evidence.get("mu"), (int, float))
-            or evidence["mu"] <= 0
-            or evidence["mu"] != config["federation"]["mu"]):
-        raise SystemExit("FedProx hook promotion requires the configured positive pilot mu")
+    if (not isinstance(evidence.get("mu"), (int, float)) or evidence["mu"] <= 0
+            or (objective_method == "fedprox" and evidence["mu"] != config["federation"]["mu"])
+            or (objective_method == "fedavg" and config["federation"]["mu"] is not None)
+            or objective_method not in {"fedavg", "fedprox"}):
+        raise SystemExit("objective probe mu does not match the configured FedAvg/FedProx contract")
     for name in ("optimizer_step", "positive_mu_gradient", "zero_mu_equivalence"):
         if evidence.get(name, {}).get("status") != "passed":
             raise SystemExit(f"FedProx evidence is missing the {name} proof")

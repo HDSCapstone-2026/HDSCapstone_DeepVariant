@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from ..monitoring.events import utc_now
-from ..schemas import ContractError, SILO_IDS, path_is_within
+from ..schemas import ContractError, path_is_within, validate_client_id
 
 
 def canonical_hash(value: Any) -> str:
@@ -50,8 +50,7 @@ def create_attempt(
     for label, value in (("site_id", site_id), ("attempt_id", attempt_id)):
         if not value or any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-" for ch in value):
             raise ContractError(f"{label} is not a safe identifier")
-    if site_id not in SILO_IDS:
-        raise ContractError(f"site_id must be one of {list(SILO_IDS)}")
+    validate_client_id(site_id, "site_id")
     root = Path(experiment_root).expanduser().resolve(strict=False)
     site_root = Path(site_allowlist_root).expanduser().resolve(strict=False)
     expected_site_root = (root / "sites" / site_id).resolve(strict=False)
@@ -88,6 +87,57 @@ def create_attempt(
     return attempt
 
 
+def load_or_resume_attempt(
+    experiment_root: str | Path,
+    site_id: str,
+    round_id: int,
+    attempt_id: str,
+    *,
+    site_allowlist_root: str | Path,
+    request: dict[str, Any],
+) -> tuple[Path, str]:
+    """Create an immutable attempt or reopen it when its run fingerprint matches.
+
+    A completed attempt is returned for durable update reuse. A transient
+    attempt is returned with its status so the caller can resume its existing
+    Nextflow work directory. Terminal failures are never silently reset.
+    """
+    root = Path(experiment_root).expanduser().resolve(strict=False)
+    site_root = Path(site_allowlist_root).expanduser().resolve(strict=False)
+    expected_site_root = (root / "sites" / site_id).resolve(strict=False)
+    if site_root != expected_site_root:
+        raise ContractError("site allowlist must be exactly this experiment's sites/<site_id> root")
+    attempt = (site_root / "rounds" / str(round_id) / "attempts" / attempt_id).resolve(strict=False)
+    if not path_is_within(attempt, site_root):
+        raise ContractError("resolved site attempt path escapes its site allowlist")
+    if not attempt.exists():
+        return create_attempt(
+            root, site_id, round_id, attempt_id,
+            site_allowlist_root=site_root, request=request,
+        ), "created"
+    request_path = attempt / "request.json"
+    status_path = attempt / "status.json"
+    if not request_path.is_file() or not status_path.is_file():
+        raise ContractError("existing attempt is incomplete; refusing to overwrite or restart it")
+    existing_request = json.loads(request_path.read_text(encoding="utf-8"))
+    recorded_request_hash = existing_request.get("request_sha256")
+    request_material = {key: value for key, value in existing_request.items() if key != "request_sha256"}
+    if (not isinstance(recorded_request_hash, str)
+            or canonical_hash(request_material) != recorded_request_hash):
+        raise ContractError("existing attempt request record is checksum-invalid; refusing to resume")
+    expected_fingerprint = request.get("resume_fingerprint")
+    if (not isinstance(expected_fingerprint, str)
+            or existing_request.get("resume_fingerprint") != expected_fingerprint):
+        raise ContractError("existing attempt fingerprint differs from current run/config/input state")
+    if (existing_request.get("site_id") != site_id or int(existing_request.get("round_id", -1)) != round_id
+            or existing_request.get("attempt_id") != attempt_id):
+        raise ContractError("existing attempt identity differs from the requested site/round/attempt")
+    status = json.loads(status_path.read_text(encoding="utf-8")).get("status")
+    if status not in {"created", "running", "interrupted", "recoverable_failure", "completed"}:
+        raise ContractError(f"existing attempt is terminal ({status}); refusing to restart it")
+    return attempt, status
+
+
 def write_terminal_status(attempt_root: str | Path, status: dict[str, Any]) -> None:
     """Write one terminal status record without replacing an earlier terminal record."""
     if status.get("status") not in {"completed", "failed", "cancelled", "timed_out"}:
@@ -106,6 +156,32 @@ def write_terminal_status(attempt_root: str | Path, status: dict[str, Any]) -> N
         prior = json.loads(path.read_text())
         if prior.get("status") in {"completed", "failed", "cancelled", "timed_out"}:
             raise ContractError("terminal status is immutable")
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def write_attempt_status(attempt_root: str | Path, status: dict[str, Any]) -> None:
+    """Atomically update a nonterminal attempt status or write its terminal result."""
+    if status.get("status") in {"completed", "failed", "cancelled", "timed_out"}:
+        write_terminal_status(attempt_root, status)
+        return
+    if status.get("status") not in {"created", "running", "interrupted", "recoverable_failure"}:
+        raise ContractError("unsupported nonterminal attempt status")
+    root = Path(attempt_root).resolve(strict=False)
+    path = root / "status.json"
+    if not (root / "request.json").is_file() or not path.is_file():
+        raise ContractError("attempt request/status record is missing")
+    prior = json.loads(path.read_text(encoding="utf-8"))
+    if prior.get("status") in {"completed", "failed", "cancelled", "timed_out"}:
+        raise ContractError("terminal status is immutable")
+    temp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    with temp.open("x", encoding="utf-8") as handle:
+        json.dump({**status, "updated_at": utc_now()}, handle, indent=2, sort_keys=True)
+        handle.write("\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+    try:
         os.replace(temp, path)
     finally:
         temp.unlink(missing_ok=True)

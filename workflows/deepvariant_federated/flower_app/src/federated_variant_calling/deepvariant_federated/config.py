@@ -11,7 +11,7 @@ from typing import Any
 import yaml
 
 from .proximal import validate_mu
-from ..schemas import ContractError, SILO_IDS
+from ..schemas import ContractError, SILO_IDS, validate_client_id
 
 
 EXPECTED_KEYS = {
@@ -34,7 +34,15 @@ COHORT_DESIGNS = {
     (70, (30, 20, 20)): ("1kgp_wes_matched_wgs_30_20_20_v1", "wes_deepvariant_fedprox_v1"),
     (35, (25, 5, 5)): ("1kgp_wes_matched_wgs_stage35_v1", "wes_deepvariant_fedprox_stage35_v1"),
     (257, (150, 50, 57)): ("1kgp_wes_matched_wgs_small150_v1", "wes_deepvariant_fedprox_small150_v1"),
+    (1100, (1000, 50, 50)): ("1kgp_wes_matched_wgs_run1050_v1", "wes_deepvariant_run1050_v1"),
 }
+
+RUN1050_FEDERATION_KEYS = {
+    "sites", "rounds", "min_clients", "strategy", "aggregation", "mu", "quorum_policy",
+    "client_objective_method", "aggregation_method", "aggregation_weight_source",
+    "assignment_id", "expected_training_sample_counts",
+}
+RUN1050_EVALUATION_KEYS = {"validation_manifest", "eval_every_round", "happy_version", "engine"}
 
 
 def validate_federated_config(config: Any) -> dict[str, Any]:
@@ -47,6 +55,10 @@ def validate_federated_config(config: Any) -> dict[str, Any]:
         allowed = {frozenset(expected)}
         if section == "training":
             allowed.add(frozenset(expected | {"tune_every_steps"}))
+        if section == "federation":
+            allowed.add(frozenset(RUN1050_FEDERATION_KEYS))
+        if section == "evaluation":
+            allowed.add(frozenset(RUN1050_EVALUATION_KEYS))
         if frozenset(value) not in allowed:
             raise ContractError(f"{section} keys must be exactly {sorted(expected)}")
 
@@ -58,18 +70,48 @@ def validate_federated_config(config: Any) -> dict[str, Any]:
     sites = fed["sites"]
     if not isinstance(sites, list) or not sites or len(sites) != len(set(sites)):
         raise ContractError("federation.sites must be a non-empty unique list")
-    if any(site not in SILO_IDS for site in sites):
-        raise ContractError(f"federation.sites must be drawn from {list(SILO_IDS)}")
+    for site in sites:
+        validate_client_id(site, "federation.sites entry")
     for key in ("rounds", "min_clients"):
         if not isinstance(fed[key], int) or isinstance(fed[key], bool) or fed[key] < 1:
             raise ContractError(f"federation.{key} must be a positive integer")
     if fed["min_clients"] > len(sites):
         raise ContractError("federation.min_clients cannot exceed configured site count")
-    if fed["strategy"] != "fedprox" or fed["aggregation"] != "weighted_mean":
-        raise ContractError("strategy must be fedprox with weighted_mean aggregation")
+    if fed.get("client_objective_method") is None:
+        if fed["strategy"] != "fedprox" or fed["aggregation"] != "weighted_mean":
+            raise ContractError("legacy strategy must be fedprox with weighted_mean aggregation")
+        if any(site not in SILO_IDS for site in sites):
+            raise ContractError(f"legacy federation sites must be drawn from {list(SILO_IDS)}")
+        validate_mu(fed["mu"])
+    else:
+        if fed.get("client_objective_method") not in {"fedavg", "fedprox"}:
+            raise ContractError("client_objective_method must be fedavg or fedprox")
+        if fed["strategy"] != fed["client_objective_method"]:
+            raise ContractError("strategy and client_objective_method must agree")
+        if (fed.get("aggregation") != "person_count_weighted_fedavg"
+                or fed.get("aggregation_method") != "person_count_weighted_fedavg"
+                or fed.get("aggregation_weight_source") != "training_sample_count"):
+            raise ContractError("run1050 must use person-count-weighted FedAvg aggregation")
+        if fed.get("assignment_id") not in {"balanced_mixed", "imbalanced_mixed"}:
+            raise ContractError("run1050 assignment_id must be balanced_mixed or imbalanced_mixed")
+        if sites != ["S1", "S2", "S3", "S4", "S5"]:
+            raise ContractError("run1050 requires configured client IDs S1 through S5 in order")
+        expected_counts = fed.get("expected_training_sample_counts")
+        balanced = {site: 200 for site in sites}
+        imbalanced = dict(zip(sites, (100, 100, 200, 300, 300)))
+        selected_counts = balanced if fed["assignment_id"] == "balanced_mixed" else imbalanced
+        if expected_counts != selected_counts:
+            raise ContractError("per-client training sample counts differ from the frozen run1050 assignment design")
+        if sum(expected_counts.values()) != 1000:
+            raise ContractError("run1050 expected training sample counts must sum to 1,000")
+        if fed["client_objective_method"] == "fedprox":
+            validate_mu(fed["mu"])
+        elif fed["mu"] is not None:
+            raise ContractError("FedAvg configuration must not set a FedProx mu")
     if fed["quorum_policy"] not in {"fail_round", "minimum_quorum"}:
         raise ContractError("federation.quorum_policy must be fail_round or minimum_quorum")
-    validate_mu(fed["mu"])
+    if fed.get("client_objective_method") != "fedavg":
+        validate_mu(fed["mu"])
 
     profile = execution["profile"]
     if profile not in {"testing", "production"}:
@@ -110,9 +152,17 @@ def validate_federated_config(config: Any) -> dict[str, Any]:
         raise ContractError("training.use_ema must be boolean")
     if training["freeze_through"] not in {"none", "mixed8", "mixed10"}:
         raise ContractError("training.freeze_through must be one of none, mixed8, or mixed10")
-    if training["fedprox_hook_status"] not in {"blocked", "implemented", "validated"}:
-        raise ContractError("training.fedprox_hook_status must be blocked, implemented, or validated")
-    if training["fedprox_hook_status"] == "validated" and config["checkpoint"]["gate_status"] != "validated":
+    hook_statuses = {"blocked", "implemented", "validated"}
+    if fed.get("client_objective_method") == "fedavg":
+        hook_statuses.add("not_required")
+    if training["fedprox_hook_status"] not in hook_statuses:
+        raise ContractError("training.fedprox_hook_status is invalid for the selected objective")
+    if ("client_objective_method" in fed
+            and training["fedprox_hook_status"] == "not_required"):
+        raise ContractError("RUN1050 uses the shared federated trainer/recovery hook for both objectives")
+    if (fed.get("client_objective_method") == "fedprox"
+            and training["fedprox_hook_status"] == "validated"
+            and config["checkpoint"]["gate_status"] != "validated"):
         raise ContractError("FedProx hook cannot be validated before the checkpoint gate")
 
     data = config["data"]
@@ -130,7 +180,7 @@ def validate_federated_config(config: Any) -> dict[str, Any]:
         raise ContractError("cohort.role_counts must contain positive integer train, validation, and server_eval_test counts")
     design = (cohort["roster_size"], tuple(role_counts[role] for role in roles))
     if design not in COHORT_DESIGNS:
-        raise ContractError("unsupported cohort design; expected 70-person, stage-35, or small-150 protocol")
+        raise ContractError("unsupported cohort design; expected 70-person, stage-35, small-150, or run1050 protocol")
     expected_manifest, expected_experiment_id = COHORT_DESIGNS[design]
     if config["data"]["manifest_version"] != expected_manifest:
         raise ContractError("data.manifest_version does not match the selected cohort design")
@@ -139,14 +189,14 @@ def validate_federated_config(config: Any) -> dict[str, Any]:
     if sum(role_counts.values()) != cohort["roster_size"]:
         raise ContractError("cohort role counts must equal the frozen roster size")
     family_audit_policy = cohort["family_audit_policy"]
-    if design in {(35, (25, 5, 5)), (257, (150, 50, 57))}:
+    if design in {(35, (25, 5, 5)), (257, (150, 50, 57)), (1100, (1000, 50, 50))}:
         if family_audit_policy not in {"required", "waived_unverified"}:
             raise ContractError("pilot cohort.family_audit_policy must be required or waived_unverified")
     elif family_audit_policy != "required":
         raise ContractError("family audit may only be waived for pilot protocols")
     required_hg001_policy = (
         "not_verified_family_audit_waived"
-        if design in {(35, (25, 5, 5)), (257, (150, 50, 57))}
+        if design in {(35, (25, 5, 5)), (257, (150, 50, 57)), (1100, (1000, 50, 50))}
         and family_audit_policy == "waived_unverified"
         else "reserve_relatedness_component_in_test_or_exclude_before_roster_freeze"
     )
@@ -176,6 +226,13 @@ def validate_federated_config(config: Any) -> dict[str, Any]:
             raise ContractError("small-150 protocol requires AFR and AMR clients with one complete round")
         if training.get("tune_every_steps") != 500:
             raise ContractError("small-150 protocol requires centralized WES tune_every_steps=500")
+    if design == (1100, (1000, 50, 50)):
+        if "client_objective_method" not in fed:
+            raise ContractError("run1050 requires explicit objective and person-count aggregation fields")
+        if fed["rounds"] != 5 or fed["min_clients"] != 5 or training["local_epochs"] != 1:
+            raise ContractError("run1050 requires five clients, five rounds, and one local epoch per round")
+        if sites != ["S1", "S2", "S3", "S4", "S5"]:
+            raise ContractError("run1050 site names must be S1 through S5")
     runtime = config["runtime"]
     expected_images = {
         "make_examples_image": "nvcr.io/nvidia/clara/deepvariant_train:4.3.2-1",
@@ -189,11 +246,13 @@ def validate_federated_config(config: Any) -> dict[str, Any]:
         raise ContractError("evaluation.eval_every_round must be boolean")
     if evaluation["happy_version"] != "0.3.14" or evaluation["engine"] != "vcfeval":
         raise ContractError("evaluation must pin hap.py 0.3.14 and the vcfeval engine")
-    for section, keys in (("evaluation", ("validation_manifest", "test_manifest")),
+    evaluation_paths = ("validation_manifest",) + (("test_manifest",) if "test_manifest" in evaluation else ())
+    for section, keys in (("evaluation", evaluation_paths),
                           ("storage", ("experiment_root", "scratch_root"))):
         if any(not isinstance(config[section][key], str) or not config[section][key].strip() for key in keys):
             raise ContractError(f"{section} paths must be non-empty strings")
-    if config["evaluation"]["validation_manifest"] == config["evaluation"]["test_manifest"]:
+    if "test_manifest" in config["evaluation"] and (
+            config["evaluation"]["validation_manifest"] == config["evaluation"]["test_manifest"]):
         raise ContractError("server validation and locked test manifests must be different files")
     return config
 

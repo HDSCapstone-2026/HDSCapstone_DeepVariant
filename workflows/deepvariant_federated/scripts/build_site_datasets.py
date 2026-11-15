@@ -135,6 +135,7 @@ def main() -> int:
             raise SystemExit("reused validation examples must be a directory inside the site input allowlist")
         if not args.skip_shuffle:
             raise SystemExit("reusing validation examples requires --skip-shuffle")
+    cached_examples_only = reuse_train_dir is not None and reuse_validation_dir is not None
     runtime_root = args.runtime_allowlist_root.expanduser().resolve(strict=True)
     output = args.output_dir.expanduser().resolve(strict=False)
     for label, path in (("train manifest", args.train_manifest), ("validation manifest", args.validation_manifest),
@@ -170,8 +171,24 @@ def main() -> int:
             expected_split = "train" if role == "train" else "validation"
             if row.get("split") != expected_split or row.get("site_id") != args.site_id:
                 raise SystemExit(f"{manifest}:{row_no}: split or site ID changed after manifest validation")
-            if row.get("reference_build") != args.expected_build:
+            if row.get("reference_build") not in (None, "", args.expected_build):
                 raise SystemExit(f"{manifest}:{row_no}: reference build mismatch")
+            if cached_examples_only:
+                if not row.get("sample_id"):
+                    raise SystemExit(f"{manifest}:{row_no}: sample_id is required for cached examples")
+                forbidden = {"cram_path", "cram_index_path", "truth_vcf", "truth_vcf_index",
+                             "confident_bed", "target_bed"}.intersection(row)
+                if forbidden:
+                    raise SystemExit(
+                        f"{manifest}:{row_no}: cached-shards-only manifest exposes raw path columns: "
+                        f"{sorted(forbidden)}"
+                    )
+                sample_id = row["sample_id"]
+                if sample_id in grouped:
+                    raise SystemExit(f"{manifest}:{row_no}: duplicate sample in cached manifest: {sample_id}")
+                grouped[sample_id] = {"static": {}, "target_beds": [],
+                                      "confident_beds": [], "regions": set()}
+                continue
             region = row.get("region", "")
             if not re.fullmatch(r"[^:\s]+:[0-9]+-[0-9]+", region):
                 raise SystemExit(f"{manifest}:{row_no}: invalid region {region!r}")

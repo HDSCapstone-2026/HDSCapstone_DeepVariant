@@ -7,6 +7,7 @@ messages contain only ordered tensors and scalar training settings/metrics.
 from __future__ import annotations
 
 import hashlib
+import csv
 import json
 import math
 import os
@@ -28,12 +29,17 @@ from .config import (
     load_federated_config,
     workflow_job_timeout_seconds,
 )
-from .rounds import create_attempt, sha256_file, write_terminal_status
-from ..schemas import ContractError, SILO_IDS, WorkflowRequest
+from .rounds import (canonical_hash, load_or_resume_attempt, sha256_file,
+                     write_attempt_status, write_terminal_status)
+from ..schemas import ContractError, WorkflowRequest, path_is_within, validate_client_id
 
 
 def canonical_config_hash(config: dict[str, Any]) -> str:
     return _federated_config_hash(config)
+
+
+class SiteTrainingExecutionError(RuntimeError):
+    """A workflow task stopped and must retry through the same attempt state."""
 
 
 def _safe_id(value: str) -> str:
@@ -61,8 +67,21 @@ def _within(path: Path, root: Path) -> bool:
         return False
 
 
+_CONTENT_HASH_CACHE: dict[tuple[str, int, int], str] = {}
+
+
+def _cached_sha256(path: Path) -> str:
+    stat_result = path.stat()
+    key = (str(path.resolve(strict=True)), stat_result.st_size, stat_result.st_mtime_ns)
+    if key not in _CONTENT_HASH_CACHE:
+        _CONTENT_HASH_CACHE[key] = sha256_file(path)
+    return _CONTENT_HASH_CACHE[key]
+
+
 def _validate_client_storage_access(site_id: str, input_root: Path, runtime_root: Path,
-                                    roots_map_path: str | Path) -> dict[str, Any]:
+                                    roots_map_path: str | Path,
+                                    configured_sites: list[str] | tuple[str, ...] | None = None,
+                                    allow_unmounted_server_eval: bool = False) -> dict[str, Any]:
     """Inspect storage isolation and return a report without discarding failures."""
     report: dict[str, Any] = {
         "status": "failed", "checked_at_unix": time.time(),
@@ -80,7 +99,8 @@ def _validate_client_storage_access(site_id: str, input_root: Path, runtime_root
     except (json.JSONDecodeError, OSError) as exc:
         report["errors"].append(f"storage input roots map is invalid or unreadable: {exc}")
         return report
-    required_owners = set(SILO_IDS) | {"SERVER_EVAL"}
+    configured_sites = tuple(configured_sites or ("AFR", "AMR", "EAS", "EUR", "SAS"))
+    required_owners = set(configured_sites) | {"SERVER_EVAL"}
     optional_owners = {"CENTRAL_BASELINE"}
     if (not isinstance(mapping, dict) or not required_owners.issubset(mapping)
             or set(mapping) - (required_owners | optional_owners)):
@@ -113,7 +133,7 @@ def _validate_client_storage_access(site_id: str, input_root: Path, runtime_root
         try:
             mode = root.stat().st_mode
         except FileNotFoundError:
-            if owner == "SERVER_EVAL":
+            if owner == "SERVER_EVAL" and not allow_unmounted_server_eval:
                 report["errors"].append(
                     "SERVER_EVAL input root must be provisioned before client startup "
                     "so its access boundary can be checked"
@@ -138,6 +158,51 @@ def _validate_client_storage_access(site_id: str, input_root: Path, runtime_root
 
     report["status"] = "failed" if report["errors"] else "passed"
     return report
+
+
+def _verify_containerized_site_mount(local_cfg: dict[str, Any], site_id: str) -> dict[str, Any]:
+    """Validate the VM probe record bound into one RUN1050 silo container."""
+    if os.environ.get("DVFED_RUN1050_CONTAINERIZED_PILOT") != "1":
+        raise ContractError("RUN1050 containerized pilot environment marker is missing")
+    contract_raw = local_cfg.get("mount_contract_path")
+    proof_raw = local_cfg.get("isolation_probe_path")
+    if not isinstance(contract_raw, str) or not isinstance(proof_raw, str):
+        raise ContractError("containerized site config must name its mount contract and isolation proof")
+    contract_path = Path(contract_raw).expanduser().resolve(strict=True)
+    proof_path = Path(proof_raw).expanduser().resolve(strict=True)
+    if not contract_path.is_file() or not proof_path.is_file():
+        raise ContractError("containerized site mount contract or isolation proof is missing")
+    contract = json.loads(contract_path.read_text(encoding="utf-8"))
+    proof = json.loads(proof_path.read_text(encoding="utf-8"))
+    if (contract.get("site_id") != site_id or proof.get("site_id") != site_id
+            or proof.get("status") != "PASS"
+            or proof.get("mount_contract_sha256") != sha256_file(contract_path)
+            or proof.get("read_only_inputs") is not True
+            or proof.get("private_output_writable") is not True
+            or proof.get("foreign_cache_and_test_paths_hidden") is not True):
+        raise ContractError("containerized site mount proof does not match this silo and its frozen mount contract")
+    mounts = contract.get("mounts")
+    if not isinstance(mounts, list) or not mounts:
+        raise ContractError("containerized site mount contract has no input mounts")
+    seen_roles: set[str] = set()
+    for mount in mounts:
+        if (not isinstance(mount, dict) or mount.get("read_only") not in {True, "true"}
+                or mount.get("mount_type") != "directory"
+                or not str(mount.get("target_path", "")).startswith("/inputs/")):
+            raise ContractError("containerized site mount contract contains a writable or out-of-scope mount")
+        target = Path(mount["target_path"])
+        if not target.is_dir():
+            raise ContractError(f"containerized site input mount is absent: {target}")
+        seen_roles.add(str(mount.get("role", "")))
+    required_roles = {"client_manifests", "site_local_audit", "cached_train_shards",
+                      "cached_validation_shards", "base_checkpoint_index", "base_checkpoint_data",
+                      "example_info", "checkpoint_schema", "dv_config", "reference",
+                      "parabricks_reference", "reference_fai", "federation_config"}
+    if not required_roles.issubset(seen_roles):
+        raise ContractError(f"containerized site mount contract lacks roles: {sorted(required_roles - seen_roles)}")
+    return {"status": "passed", "site_id": site_id,
+            "mount_contract_sha256": sha256_file(contract_path),
+            "isolation_probe_sha256": sha256_file(proof_path)}
 
 
 def _record_storage_preflight_failure(
@@ -220,6 +285,37 @@ def _load_schema(path: Path) -> tuple[dict[str, Any], list[dict[str, Any]], str]
     return schema, variables, digest
 
 
+def _training_person_count(manifest: Path) -> int:
+    """Count unique people in the silo's audited training manifest."""
+    with manifest.open("r", encoding="utf-8-sig", newline="") as stream:
+        sample = stream.read(4096)
+        stream.seek(0)
+        try:
+            dialect = csv.Sniffer().sniff(sample, delimiters="\t,")
+        except csv.Error:
+            dialect = csv.excel_tab
+        reader = csv.DictReader(stream, dialect=dialect)
+        if not reader.fieldnames or "sample_id" not in reader.fieldnames:
+            raise ContractError("training manifest must contain a sample_id column for person-count weighting")
+        ids = {str(row.get("sample_id", "")).strip() for row in reader}
+    ids.discard("")
+    if not ids:
+        raise ContractError("training manifest contains no sample IDs")
+    return len(ids)
+
+
+def _directory_hash(root: Path) -> str:
+    records = []
+    for path in sorted(root.rglob("*")):
+        if path.is_symlink():
+            raise ContractError(f"reused example view contains a symlink: {path}")
+        if path.is_file():
+            records.append((path.relative_to(root).as_posix(), sha256_file(path)))
+    if not records:
+        raise ContractError(f"reused example view contains no files: {root}")
+    return hashlib.sha256(json.dumps(records, separators=(",", ":")).encode()).hexdigest()
+
+
 def _write_round_start_bundle(
     arrays: list[np.ndarray], *, schema: dict[str, Any], variables: list[dict[str, Any]], schema_hash: str,
     site_config: dict[str, Any], site_id: str, experiment_id: str, server_round: int,
@@ -288,8 +384,7 @@ def run_deepvariant_fedprox_client(
     site_config_path: str | Path,
 ) -> tuple[list[np.ndarray], int, dict[str, Any]]:
     """Run one immutable site attempt and return its validated tensor update."""
-    if trusted_site_id not in SILO_IDS:
-        raise ContractError("trusted Flower site identity is not one of the configured silos")
+    validate_client_id(trusted_site_id, "trusted Flower site identity")
     local_path = Path(site_config_path).expanduser().resolve(strict=True)
     local_cfg = yaml.safe_load(local_path.read_text(encoding="utf-8"))
     if not isinstance(local_cfg, dict) or local_cfg.get("site_id") != trusted_site_id:
@@ -297,13 +392,16 @@ def run_deepvariant_fedprox_client(
 
     fed_config_path = Path(local_cfg["federation_config"]).expanduser().resolve(strict=True)
     fed_config = load_federated_config(fed_config_path)
-    if fed_config["checkpoint"]["gate_status"] != "validated" or fed_config["training"]["fedprox_hook_status"] != "validated":
-        raise ContractError("DeepVariant checkpoint and FedProx compatibility gates must be validated before Flower clients can train")
+    objective = fed_config["federation"].get("client_objective_method", "fedprox")
+    if trusted_site_id not in fed_config["federation"]["sites"]:
+        raise ContractError("trusted site is not in the configured federation")
+    if fed_config["checkpoint"]["gate_status"] != "validated":
+        raise ContractError("DeepVariant checkpoint compatibility gate must be validated before Flower clients can train")
+    if objective == "fedprox" and fed_config["training"]["fedprox_hook_status"] != "validated":
+        raise ContractError("FedProx compatibility gate must be validated before FedProx clients can train")
     expected_hash = canonical_config_hash(fed_config)
     if fit_config.get("config_hash") != expected_hash:
         raise ContractError("server and client federation configuration hashes differ")
-    if trusted_site_id not in fed_config["federation"]["sites"]:
-        raise ContractError("trusted site is not in the configured federation")
     freeze_through = fed_config["training"]["freeze_through"]
     if fit_config.get("freeze_through") != freeze_through:
         raise ContractError("server and client DeepVariant freeze policies differ")
@@ -313,12 +411,18 @@ def run_deepvariant_fedprox_client(
     nextflow_profile = local_cfg.get("nextflow_profile", "slurm")
     if nextflow_profile not in {"slurm", "local"}:
         raise ContractError("site nextflow_profile must be slurm or local")
+    containerized_site_execution = local_cfg.get("containerized_site_execution", False)
+    if not isinstance(containerized_site_execution, bool):
+        raise ContractError("containerized_site_execution must be a boolean")
     if nextflow_profile == "local" and not (
         local_cfg.get("allow_unisolated_brev_e2e") is True
         and fed_config.get("execution", {}).get("profile") == "testing"
         and os.environ.get("DVFED_BREV_UNISOLATED_E2E") == "1"
+    ) and not (
+        containerized_site_execution
+        and os.environ.get("DVFED_RUN1050_CONTAINERIZED_PILOT") == "1"
     ):
-        raise ContractError("local Nextflow execution is restricted to the explicit Brev stage-35 E2E opt-in")
+        raise ContractError("local Nextflow execution requires an explicit testing smoke or verified RUN1050 silo container")
     nextflow_threads = local_cfg.get("nextflow_threads", 2)
     if (not isinstance(nextflow_threads, int) or isinstance(nextflow_threads, bool)
             or nextflow_threads < 1 or nextflow_threads > 8):
@@ -326,15 +430,26 @@ def run_deepvariant_fedprox_client(
     skip_tfrecord_shuffle = local_cfg.get("skip_tfrecord_shuffle", False)
     if not isinstance(skip_tfrecord_shuffle, bool):
         raise ContractError("skip_tfrecord_shuffle must be true or false")
-    if fit_config.get("strategy") != "FedProx" or fit_config.get("fedprox_loss_active") is not True:
-        raise ContractError("server did not request an active FedProx client objective")
+    requested_method = fit_config.get("client_objective_method", "fedprox")
+    if requested_method != objective:
+        raise ContractError("server and client local objective methods differ")
+    if objective == "fedprox":
+        if fit_config.get("fedprox_loss_active") is not True:
+            raise ContractError("server did not request an active FedProx client objective")
+        try:
+            mu = float(fit_config["fedprox_mu"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ContractError("server fit config is missing FedProx mu") from exc
+        if not math.isfinite(mu) or mu <= 0:
+            raise ContractError("FedProx requires mu > 0")
+    else:
+        if fit_config.get("fedprox_loss_active") is not False or fit_config.get("fedprox_mu") is not None:
+            raise ContractError("FedAvg server config must not activate or parameterize a proximal loss")
+        mu = None
     try:
-        mu = float(fit_config["fedprox_mu"])
         round_id = int(fit_config["server_round"])
     except (KeyError, TypeError, ValueError) as exc:
-        raise ContractError("server fit config is missing FedProx round settings") from exc
-    if not math.isfinite(mu) or mu <= 0:
-        raise ContractError("FedProx pilot requires mu > 0")
+        raise ContractError("server fit config is missing round settings") from exc
     if round_id < 1:
         raise ContractError("invalid Flower server round")
 
@@ -357,7 +472,26 @@ def run_deepvariant_fedprox_client(
             raise ContractError("reused validation examples must be a directory inside the site input allowlist")
         if not skip_tfrecord_shuffle:
             raise ContractError("reusing validation examples requires skip_tfrecord_shuffle=true")
+    run1050_cached_examples_only = "client_objective_method" in fed_config["federation"]
+    if run1050_cached_examples_only and (
+            reuse_train_examples_dir is None or reuse_validation_examples_dir is None
+            or not skip_tfrecord_shuffle):
+        raise ContractError(
+            "RUN1050 clients must use both silo-local cached-shard views without shuffling or regeneration"
+        )
+    if containerized_site_execution and not run1050_cached_examples_only:
+        raise ContractError("containerized site execution is enabled only for the cached RUN1050 design")
     runtime_root = Path(local_cfg["runtime_allowlist_root"]).expanduser().resolve(strict=True)
+    if containerized_site_execution:
+        if input_root != Path("/inputs") or runtime_root != Path("/runtime"):
+            raise ContractError("containerized RUN1050 clients must use the narrow /inputs and /runtime roots")
+        for field in ("mount_contract_path", "isolation_probe_path"):
+            path = Path(local_cfg.get(field, "")).expanduser().resolve(strict=True)
+            if not path_is_within(path, runtime_root):
+                raise ContractError(f"containerized site {field} escapes its runtime allowlist")
+        local_cfg["containerized_isolation_check"] = _verify_containerized_site_mount(
+            local_cfg, trusted_site_id,
+        )
     shared_root = Path(local_cfg["shared_checkpoint_root"]).expanduser().resolve(strict=False)
     output_site_root = Path(local_cfg["output_allowlist_root"]).expanduser().resolve(strict=False)
     experiment_root = Path(local_cfg["experiment_root"]).expanduser().resolve(strict=False)
@@ -366,7 +500,9 @@ def run_deepvariant_fedprox_client(
     model_id = _safe_id(fit_config.get("round_start_checkpoint_id"))
     experiment_id = fed_config["experiment"]["id"]
     storage_access_check = _validate_client_storage_access(
-        trusted_site_id, input_root, runtime_root, local_cfg.get("storage_input_roots_file")
+        trusted_site_id, input_root, runtime_root, local_cfg.get("storage_input_roots_file"),
+        configured_sites=fed_config["federation"]["sites"],
+        allow_unmounted_server_eval=containerized_site_execution,
     )
     waived_brev_access = (
         storage_access_check["status"] == "failed"
@@ -433,6 +569,10 @@ def run_deepvariant_fedprox_client(
                                              shared_root=shared_root)
 
     train_manifest = _file(local_cfg.get("train_manifest"), "train manifest", input_root)
+    training_sample_count = _training_person_count(train_manifest)
+    expected_person_count = fed_config["federation"].get("expected_training_sample_counts", {}).get(trusted_site_id)
+    if expected_person_count is not None and training_sample_count != expected_person_count:
+        raise ContractError("local training manifest person count differs from the frozen assignment")
     validation_manifest = _file(local_cfg.get("validation_manifest"), "validation manifest", input_root)
     reference = _file(local_cfg.get("reference"), "reference", input_root)
     parabricks_reference = _file(local_cfg.get("parabricks_reference"), "Parabricks reference", input_root)
@@ -465,7 +605,6 @@ def run_deepvariant_fedprox_client(
             raise ContractError(f"site runtime {name} is missing or escapes its runtime allowlist")
         runtime_paths[name] = str(resolved)
 
-    attempt_id = f"flower_{uuid.uuid4().hex}"
     input_hashes = {"train_manifest": sha256_file(train_manifest),
                     "validation_manifest": sha256_file(validation_manifest),
                     "reference": sha256_file(reference),
@@ -473,6 +612,16 @@ def run_deepvariant_fedprox_client(
                     "checkpoint_schema": sha256_file(schema_path),
                     "dv_config": sha256_file(dv_config),
                     "example_info": sha256_file(example_info)}
+    input_hashes["base_checkpoint_index"] = sha256_file(base_index)
+    input_hashes["base_checkpoint_data"] = sha256_file(base_data)
+    for runtime_name, runtime_path in runtime_paths.items():
+        input_hashes[f"runtime_{runtime_name}"] = _cached_sha256(Path(runtime_path))
+    for audit_name, audit_path in audit_paths.items():
+        input_hashes[audit_name] = sha256_file(audit_path)
+    if reuse_train_examples_dir is not None:
+        input_hashes["reuse_train_examples"] = _directory_hash(reuse_train_examples_dir)
+    if reuse_validation_examples_dir is not None:
+        input_hashes["reuse_validation_examples"] = _directory_hash(reuse_validation_examples_dir)
     if reuse_validation_examples_dir is not None:
         reuse_validation_manifest = reuse_validation_examples_dir / "validation_examples_manifest.json"
         if not reuse_validation_manifest.is_file():
@@ -491,11 +640,27 @@ def run_deepvariant_fedprox_client(
                 or reuse_validation_provenance.get("reference_build") != fed_config["data"]["reference_build"]):
             raise ContractError("reused validation examples have a different site or reference build")
         input_hashes["reuse_validation_examples_manifest"] = sha256_file(reuse_validation_manifest)
-    attempt_root = create_attempt(experiment_root, trusted_site_id, round_id, attempt_id,
-                                  site_allowlist_root=output_site_root,
-                                  request={
+    resume_material = {
+        "experiment_id": experiment_id, "site_id": trusted_site_id, "round_id": round_id,
+        "config_hash": expected_hash, "round_start_checkpoint_id": model_id,
+        "client_objective_method": objective, "assignment_id": fit_config.get("assignment_id"),
+        "seed": fit_config.get("seed"), "input_hashes": input_hashes,
+        "local_epochs": int(fit_config["local_epochs"]), "freeze_through": freeze_through,
+        "optimizer": str(fit_config["optimizer"]), "batch_size": int(fit_config["batch_size"]),
+        "learning_rate": float(fit_config["learning_rate"]),
+        "momentum": float(fit_config["momentum"]), "use_ema": bool(fit_config["use_ema"]),
+        "ema_momentum": float(fit_config["ema_momentum"]), "tune_every_steps": tune_every_steps,
+    }
+    resume_fingerprint = canonical_hash(resume_material)
+    attempt_id = f"flower_{resume_fingerprint[:32]}"
+    attempt_request = {
                                       "experiment_id": experiment_id, "config_hash": expected_hash,
                                       "round_start_checkpoint_id": model_id, "mu": mu,
+                                      "client_objective_method": objective,
+                                      "assignment_id": fit_config.get("assignment_id"),
+                                      "seed": fit_config.get("seed"),
+                                      "resume_fingerprint": resume_fingerprint,
+                                      "resume_material": resume_material,
                                       "storage_access_check": storage_access_check,
                                       "local_epochs": int(fit_config["local_epochs"]),
                                       "freeze_through": freeze_through,
@@ -510,9 +675,17 @@ def run_deepvariant_fedprox_client(
                                                  *([{"role": "reused_validation_examples_manifest",
                                                     "path": str(reuse_validation_manifest)}]
                                                    if reuse_validation_examples_dir is not None else [])],
-                                  })
+                                  }
+    attempt_root, attempt_state = load_or_resume_attempt(
+        experiment_root, trusted_site_id, round_id, attempt_id,
+        site_allowlist_root=output_site_root,
+        request=attempt_request,
+    )
+    resume_attempt = (attempt_state not in {"created", "completed"}
+                      or (attempt_root / "nextflow" / "work" / "command.json").exists())
     params: dict[str, Any] = {
         "attempt_id": attempt_id, "round_start_bundle": str(round_bundle),
+        "resume_attempt": resume_attempt,
         "shared_checkpoint_root": str(shared_root), "train_manifest": str(train_manifest),
         "validation_manifest": str(validation_manifest), "reference": str(reference),
         "parabricks_reference": str(parabricks_reference),
@@ -526,6 +699,12 @@ def run_deepvariant_fedprox_client(
         "site_id": trusted_site_id, "round_id": round_id, "experiment_id": experiment_id,
         "config_hash": expected_hash, "round_start_checkpoint_id": model_id,
         "schema_hash": schema_hash, "mu": mu,
+        "client_objective_method": objective,
+        "resume_fingerprint": resume_fingerprint,
+        "federated_seed": int(fit_config.get("seed", 0)),
+        "assignment_id": str(fit_config.get("assignment_id", "")),
+        "training_sample_count": training_sample_count,
+        "round_start_checkpoint_id": model_id,
         "local_epochs": int(fit_config["local_epochs"]), "batch_size": int(fit_config["batch_size"]),
         "learning_rate": float(fit_config["learning_rate"]), "optimizer": str(fit_config["optimizer"]),
         "momentum": float(fit_config["momentum"]), "use_ema": bool(fit_config["use_ema"]),
@@ -543,11 +722,17 @@ def run_deepvariant_fedprox_client(
                                       if reuse_train_examples_dir is not None else None),
         "reuse_validation_examples_dir": (str(reuse_validation_examples_dir)
                                            if reuse_validation_examples_dir is not None else None),
+        "run1050_cached_examples_only": run1050_cached_examples_only,
         "reference_build": fed_config["data"]["reference_build"],
         "nextflow_threads": nextflow_threads,
     }
+    # Keep the adapter-level identifier inside the shared 64-character ID
+    # contract. The full experiment/site/round/attempt identity is persisted
+    # separately in the request and attempt metadata.
+    experiment_tag = hashlib.sha256(experiment_id.encode("utf-8")).hexdigest()[:8]
+    workflow_run_id = f"dv_{experiment_tag}_{trusted_site_id}_r{round_id}_{attempt_id}"
     request = WorkflowRequest(
-        run_id=f"{experiment_id}_{trusted_site_id}_{round_id}_{attempt_id}", pipeline="deepvariant",
+        run_id=workflow_run_id, pipeline="deepvariant",
         silo_id=trusted_site_id, round_id=round_id, manifest_path=str(train_manifest),
         reference_path=str(reference), output_root=str(attempt_root), initial_checkpoint_path=str(base_index),
         params=params, input_root=str(input_root), output_allowlist_root=str(output_site_root),
@@ -559,11 +744,12 @@ def run_deepvariant_fedprox_client(
         runner=None,
     )
     try:
-        result = adapter.run(request)
+        result = None if attempt_state == "completed" else adapter.run(request)
     except Exception as exc:
         attempt_request = json.loads((attempt_root / "request.json").read_text(encoding="utf-8"))
         terminal = {
-            "status": "failed", "experiment_id": experiment_id, "site_id": trusted_site_id,
+            "status": "recoverable_failure",
+            "experiment_id": experiment_id, "site_id": trusted_site_id,
             "round_id": round_id, "attempt_id": attempt_id,
             "started_at": attempt_request.get("created_at"),
             "finished_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat().replace("+00:00", "Z"),
@@ -581,7 +767,7 @@ def run_deepvariant_fedprox_client(
         status_path = attempt_root / "status.json"
         prior_status = json.loads(status_path.read_text(encoding="utf-8")) if status_path.is_file() else {}
         if prior_status.get("status") not in {"completed", "failed", "cancelled", "timed_out"}:
-            write_terminal_status(attempt_root, terminal)
+            write_attempt_status(attempt_root, terminal)
         metrics_path = attempt_root / "metrics.json"
         temp_metrics = metrics_path.with_name(f".{metrics_path.name}.{attempt_id}.tmp")
         temp_metrics.write_text(json.dumps({
@@ -593,8 +779,10 @@ def run_deepvariant_fedprox_client(
         }, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         temp_metrics.replace(metrics_path)
         raise
-    if result.status != "completed":
-        raise ContractError(result.error or f"site training failed with status {result.status}")
+    if result is not None and result.status != "completed":
+        raise SiteTrainingExecutionError(
+            result.error or f"site training stopped with status {result.status}; retry the same attempt"
+        )
 
     update_dir = attempt_root / "update.bundle"
     update_manifest = json.loads((update_dir / "manifest.json").read_text(encoding="utf-8"))
@@ -603,10 +791,21 @@ def run_deepvariant_fedprox_client(
         raise ContractError("site update payload is missing or checksum-invalid")
     if (update_manifest.get("bundle_type") != "client_update"
             or update_manifest.get("status") != "validated"
-            or update_manifest.get("fedprox_loss_active") is not True
+            or update_manifest.get("client_objective_method") != objective
+            or update_manifest.get("fedprox_loss_active") is not (objective == "fedprox")
+            or update_manifest.get("experiment_id") != experiment_id
+            or update_manifest.get("site_id") != trusted_site_id
+            or int(update_manifest.get("round_id", -1)) != round_id
+            or update_manifest.get("attempt_id") != attempt_id
             or update_manifest.get("schema_hash") != schema_hash
             or update_manifest.get("source_global_model_id") != model_id
-            or float(update_manifest.get("mu", -1)) != mu
+            or update_manifest.get("round_start_checkpoint_id") != model_id
+            or update_manifest.get("resume_fingerprint") != resume_fingerprint
+            or update_manifest.get("assignment_id") != fit_config.get("assignment_id")
+            or int(update_manifest.get("seed", -1)) != int(fit_config.get("seed", -2))
+            or int(update_manifest.get("training_sample_count", -1)) != training_sample_count
+            or update_manifest.get("aggregation_method") != "person_count_weighted_fedavg"
+            or update_manifest.get("mu") != mu
             or update_manifest.get("freeze_through") != freeze_through):
         raise ContractError("site update metadata differs from the Flower round contract")
     update_archive = np.load(payload, allow_pickle=False)
@@ -617,8 +816,13 @@ def run_deepvariant_fedprox_client(
             raise ContractError(f"validated local update tensor is incompatible: {item['name']}")
     update_metrics = update_manifest["metrics"]
     response_metrics = {
-        "site_id": trusted_site_id, "strategy": "FedProx", "fedprox_loss_active": True,
-        "fedprox_mu": mu, "round_start_checkpoint_id": model_id,
+        "site_id": trusted_site_id, "strategy": objective, "client_objective_method": objective,
+        "experiment_id": experiment_id, "server_round": round_id,
+        "fedprox_loss_active": objective == "fedprox", "fedprox_mu": mu,
+        "assignment_id": fit_config.get("assignment_id"), "seed": int(fit_config.get("seed", -1)),
+        "aggregation_method": fit_config.get("aggregation_method"),
+        "training_sample_count": int(update_manifest["training_sample_count"]),
+        "round_start_checkpoint_id": model_id,
         "federated_schema_hash": schema_hash,
         "variable_names_json": json.dumps(expected_names, separators=(",", ":")),
         "eligible_examples": int(update_manifest["eligible_examples"]),
@@ -634,7 +838,26 @@ def run_deepvariant_fedprox_client(
         "learning_rate": float(update_metrics["learning_rate"]), "batch_size": int(update_metrics["batch_size"]),
         "train_loss": float(update_metrics["train_loss"]),
         "validation_loss": float(update_metrics["validation_loss"]),
-        "proximal_penalty_last_step": float(update_metrics["proximal_penalty_last_step"]),
         "update_norm": float(update_metrics["update_norm"]),
     }
+    if objective == "fedprox":
+        response_metrics["proximal_penalty_last_step"] = float(update_metrics["proximal_penalty_last_step"])
+    attempt_request = json.loads((attempt_root / "request.json").read_text(encoding="utf-8"))
+    write_terminal_status(attempt_root, {
+        "status": "completed", "experiment_id": experiment_id, "site_id": trusted_site_id,
+        "round_id": round_id, "attempt_id": attempt_id,
+        "started_at": attempt_request.get("created_at"),
+        "finished_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat().replace("+00:00", "Z"),
+        "config_hash": expected_hash, "input_hashes": attempt_request.get("input_hashes", {}),
+        "workflow_id": request.run_id, "slurm_job_id": None, "exit_status": 0,
+        "round_start_checkpoint_id": model_id,
+        "checkpoint_id": update_manifest.get("checkpoint_id"),
+        "checkpoint_sha256": update_manifest.get("payload_sha256"),
+        "eligible_examples": int(update_manifest["eligible_examples"]), "mu": mu,
+        "local_epochs": int(update_metrics["local_epochs"]), "local_steps": int(update_metrics["local_steps"]),
+        "optimizer": update_metrics["optimizer"], "learning_rate": float(update_metrics["learning_rate"]),
+        "train_metrics": {"loss": float(update_metrics["train_loss"])},
+        "validation_metrics": {"loss": float(update_metrics["validation_loss"])},
+        "update_norm": float(update_metrics["update_norm"]),
+    })
     return update_arrays, response_metrics["eligible_examples"], response_metrics

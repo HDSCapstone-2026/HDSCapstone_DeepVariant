@@ -1,4 +1,4 @@
-"""Site-local controller adapter for isolated DeepVariant FedProx training."""
+"""Site-local controller adapter for isolated federated DeepVariant training."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from pathlib import Path
 
 from ..deepvariant_federated.config import load_federated_config, workflow_job_timeout_seconds
 from ..monitoring.events import EventLogger
-from ..deepvariant_federated.rounds import sha256_file, write_terminal_status
+from ..deepvariant_federated.rounds import sha256_file, write_attempt_status
 from ..runners.nextflow import NextflowCommand, NextflowRunner
 from ..schemas import ContractError, WorkflowRequest, WorkflowResult, path_is_within
 from .base import WorkflowAdapter
@@ -23,12 +23,16 @@ class DeepVariantSiteControllerAdapter(WorkflowAdapter):
         "runtime_allowlist_root", "base_checkpoint_index", "base_checkpoint_data",
         "silo_assignments", "relatedness_audit", "silo_diagnostics", "site_id", "round_id",
         "experiment_id", "config_hash", "round_start_checkpoint_id", "schema_hash", "mu",
+        "resume_fingerprint", "federated_seed",
+        "assignment_id", "training_sample_count",
+        "client_objective_method",
         "local_epochs", "batch_size", "learning_rate", "optimizer", "momentum", "use_ema",
         "ema_momentum", "freeze_through", "make_examples_image", "training_image", "samtools_executable",
         "tune_every_steps",
         "singularity_executable", "shuffle_python", "shuffle_script", "reference_build",
         "nextflow_threads", "skip_tfrecord_shuffle", "reuse_train_examples_dir",
-        "reuse_validation_examples_dir",
+        "reuse_validation_examples_dir", "run1050_cached_examples_only",
+        "resume_attempt",
     }
 
     def __init__(self, entrypoint: str | Path, config: str | Path, runner: NextflowRunner | None = None):
@@ -61,8 +65,24 @@ class DeepVariantSiteControllerAdapter(WorkflowAdapter):
         if not self.config_path.is_file() or not self.entrypoint.is_file():
             raise ContractError("federated Nextflow entrypoint or config is missing")
         config = load_federated_config(self.config_path)
-        if config["checkpoint"]["gate_status"] != "validated" or config["training"]["fedprox_hook_status"] != "validated":
-            raise ContractError("DeepVariant checkpoint and FedProx compatibility gates must be validated")
+        configured_objective = config["federation"].get("client_objective_method", "fedprox")
+        requested_objective = request.params.get("client_objective_method", "fedprox")
+        if requested_objective != configured_objective:
+            raise ContractError("workflow local objective differs from the frozen federation config")
+        if requested_objective == "fedprox":
+            if request.params.get("mu") != config["federation"].get("mu"):
+                raise ContractError("workflow FedProx mu differs from the frozen federation config")
+        elif request.params.get("mu") is not None:
+            raise ContractError("FedAvg workflow must not carry a FedProx mu")
+        if config["checkpoint"]["gate_status"] != "validated":
+            raise ContractError("DeepVariant checkpoint compatibility gate must be validated")
+        if ("client_objective_method" in config["federation"]
+                and config["training"]["fedprox_hook_status"] != "validated"):
+            raise ContractError("RUN1050 federated trainer/recovery gate must be validated")
+        if ("client_objective_method" not in config["federation"]
+                and requested_objective == "fedprox"
+                and config["training"]["fedprox_hook_status"] != "validated"):
+            raise ContractError("DeepVariant FedProx compatibility gate must be validated")
         expected_timeout = workflow_job_timeout_seconds(config)
         if request.timeout_seconds != expected_timeout:
             raise ContractError("WorkflowRequest timeout must match the validated federated execution profile")
@@ -103,12 +123,21 @@ class DeepVariantSiteControllerAdapter(WorkflowAdapter):
             if (not skip_shuffle or not path_is_within(reuse_validation_examples, input_root)
                     or not Path(reuse_validation_examples).is_dir()):
                 raise ContractError("reused validation examples must be inside the site input allowlist and use direct TFRecords")
+        run1050_cached_only = request.params.get("run1050_cached_examples_only", False)
+        if not isinstance(run1050_cached_only, bool):
+            raise ContractError("run1050_cached_examples_only must be a boolean")
+        if run1050_cached_only != ("client_objective_method" in config["federation"]):
+            raise ContractError("cached-shards-only execution mode must match the RUN1050 run config")
+        if run1050_cached_only and (reuse_examples is None or reuse_validation_examples is None or not skip_shuffle):
+            raise ContractError("RUN1050 requires assigned train/tune shard views and direct TFRecord use")
         if request.params.get("site_id") != request.silo_id or int(request.params.get("round_id", -1)) != request.round_id:
             raise ContractError("site/round parameters do not match the immutable workflow request")
+        if not isinstance(request.params.get("resume_attempt", False), bool):
+            raise ContractError("resume_attempt must be a boolean")
 
         work_dir = attempt_root / "nextflow" / "work"
         logs_dir = attempt_root / "nextflow" / "logs"
-        if (work_dir / "command.json").exists():
+        if (work_dir / "command.json").exists() and not request.params.get("resume_attempt", False):
             raise ContractError("attempt already ran; retries require a fresh attempt ID")
         argv = [self.runner.executable, "run", str(self.entrypoint), "-c",
                 str(self.entrypoint.parent / "nextflow.config")]
@@ -124,6 +153,7 @@ class DeepVariantSiteControllerAdapter(WorkflowAdapter):
                      "--attempt_root", str(attempt_root), "--attempt_id", attempt_id,
                      "--round_start_bundle", str(bundle_path),
                      "--shared_checkpoint_root", str(Path(shared_root).expanduser().resolve(strict=False))])
+        argv.append("-resume")
         for name in sorted(self.allowed_params - {"attempt_id", "round_start_bundle", "shared_checkpoint_root", "nextflow_threads"}):
             value = request.params.get(name)
             if value is None:
@@ -141,8 +171,13 @@ class DeepVariantSiteControllerAdapter(WorkflowAdapter):
                                  expected_outputs=(update_manifest,))
         request_record = json.loads((attempt_root / "request.json").read_text(encoding="utf-8"))
         finished = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        # The Nextflow child may have produced a bundle, but Flower has not
+        # accepted its full metadata/tensor contract yet. Keep the same attempt
+        # resumable until the client commits its final status.
+        attempt_status = ("running" if result.status == "completed" else
+                          "interrupted" if result.status == "timed_out" else "recoverable_failure")
         status: dict = {
-            "status": result.status, "experiment_id": request.params.get("experiment_id"),
+            "status": attempt_status, "experiment_id": request.params.get("experiment_id"),
             "site_id": request.silo_id, "round_id": request.round_id, "attempt_id": attempt_id,
             "started_at": request_record.get("created_at"), "finished_at": finished,
             "config_hash": request.params.get("config_hash"),
@@ -163,9 +198,11 @@ class DeepVariantSiteControllerAdapter(WorkflowAdapter):
             if (not path_is_within(payload, update_manifest.parent) or not payload.is_file()
                     or sha256_file(payload) != manifest.get("payload_sha256")):
                 raise ContractError("published FedProx update checksum validation failed")
+            objective = request.params.get("client_objective_method", "fedprox")
             if (manifest.get("bundle_type") != "client_update" or manifest.get("status") != "validated"
-                    or manifest.get("fedprox_loss_active") is not True):
-                raise ContractError("published update does not attest a complete FedProx objective")
+                    or manifest.get("client_objective_method") != objective
+                    or manifest.get("fedprox_loss_active") is not (objective == "fedprox")):
+                raise ContractError("published update objective differs from the configured local method")
             metrics = manifest.get("metrics", {})
             status.update({
                 "checkpoint_id": f"{request.silo_id}-round-{request.round_id}-{attempt_id}",
@@ -193,5 +230,5 @@ class DeepVariantSiteControllerAdapter(WorkflowAdapter):
             temp_metrics.replace(metrics_path)
         else:
             status["error"] = result.error or "DeepVariant client workflow failed"
-        write_terminal_status(attempt_root, status)
+        write_attempt_status(attempt_root, status)
         return result

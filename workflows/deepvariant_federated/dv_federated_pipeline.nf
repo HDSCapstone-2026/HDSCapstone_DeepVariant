@@ -69,14 +69,16 @@ process PrepareTrainingDatasets {
     def reuseValidationArg = params.reuse_validation_examples_dir ? "--reuse-validation-examples-dir ${params.reuse_validation_examples_dir}" : ''
     def skipShuffleArg = params.skip_tfrecord_shuffle?.toString()?.toBoolean() ? '--skip-shuffle' : ''
     def cachedReadArg = (params.reuse_train_examples_dir && params.reuse_validation_examples_dir) ? '--allow-cached-examples-without-reads' : ''
+    def manifestValidator = params.run1050_cached_examples_only?.toString()?.toBoolean() ?
+      "${projectDir}/scripts/validate_run1050_cached_manifest.py" : "${projectDir}/scripts/validate_manifest.py"
     """
     test -e ${config_marker}
-    python3 ${projectDir}/scripts/validate_manifest.py ${train_manifest} --purpose ${manifest_purpose} \\
+    python3 ${manifestValidator} ${train_manifest} --purpose ${manifest_purpose} \\
       --fai ${reference_fai} --reference-build ${reference_build} --expected-site-id ${site_id} \\
       --silo-assignments ${silo_assignments} --relatedness-audit ${relatedness_audit} \\
       --silo-diagnostics ${silo_diagnostics} --input-allowlist-root ${input_allowlist_root} \\
       --config ${federation_config} ${cachedReadArg}
-    python3 ${projectDir}/scripts/validate_manifest.py ${validation_manifest} --purpose ${manifest_purpose} \\
+    python3 ${manifestValidator} ${validation_manifest} --purpose ${manifest_purpose} \\
       --fai ${reference_fai} --reference-build ${reference_build} --expected-site-id ${site_id} \\
       --silo-assignments ${silo_assignments} --relatedness-audit ${relatedness_audit} \\
       --silo-diagnostics ${silo_diagnostics} --input-allowlist-root ${input_allowlist_root} \\
@@ -124,7 +126,6 @@ process DeepVariantCentralWesTrain {
     path 'central_training_outputs'
 
     script:
-    def checkpointPrefix = base_checkpoint_index.name.replaceFirst(/\.index$/, '')
     """
     set -euo pipefail
     test -s ${config_marker}
@@ -181,7 +182,7 @@ process DeepVariantCentralWesTrain {
 }
 
 process DeepVariantFedProxTrain {
-    tag "fedprox-${site_id}-round-${round_id}"
+    tag "${objective_method}-${site_id}-round-${round_id}"
     cpus { params.train_threads }
     input:
     path config_marker
@@ -198,7 +199,12 @@ process DeepVariantFedProxTrain {
     val experiment_id
     val config_hash
     val round_start_checkpoint_id
+    val resume_fingerprint
+    val federated_seed
+    val assignment_id
+    val training_sample_count
     val mu
+    val objective_method
     val local_epochs
     val tune_every_steps
     val batch_size
@@ -215,10 +221,10 @@ process DeepVariantFedProxTrain {
     path 'client_training_outputs'
 
     script:
-    def checkpointPrefix = base_checkpoint_index.name.replaceFirst(/\.index$/, '')
     def directTfrecords = params.skip_tfrecord_shuffle?.toString()?.toBoolean()
     def trainGlob = directTfrecords ? 'train*.tfrecord-*-of-*.gz' : 'train.shuffled*.tfrecord.gz'
     def tuneGlob = directTfrecords ? 'tune*.tfrecord-*-of-*.gz' : 'tune.shuffled*.tfrecord.gz'
+    def proximalArgs = objective_method == 'fedprox' ? "--fedprox_mu=${mu}" : ''
     """
     set -euo pipefail
     test -e ${config_marker}
@@ -228,9 +234,15 @@ process DeepVariantFedProxTrain {
     TRAIN_DATASETS_PATH=\$(readlink -f "${train_datasets}")
     TUNE_DATASETS_PATH=\$(readlink -f "${tune_datasets}")
     DV_CONFIG_PATH=\$(readlink -f "${dv_config}")
+    CHECKPOINT_INDEX_PATH=\$(readlink -f "${base_checkpoint_index}")
+    CHECKPOINT_DATA_PATH=\$(readlink -f "${base_checkpoint_data}")
+    BASE_CHECKPOINT_PREFIX="\${CHECKPOINT_INDEX_PATH%.index}"
+    ATTEMPT_ROOT_PATH=\$(readlink -f "${attempt_root}")
+    FEDERATED_EXPERIMENT_DIR="\${ATTEMPT_ROOT_PATH}/local_checkpoint/training"
+    mkdir -p "\${FEDERATED_EXPERIMENT_DIR}"
     test -s "\${ROUND_START_BUNDLE_PATH}/manifest.json"
     mkdir -p deepvariant_source client_training_outputs
-    ${singularity_executable} exec --bind \$(pwd):\$(pwd),${projectDir}:${projectDir} ${training_image} \\
+    ${singularity_executable} exec --containall --no-home --cleanenv --bind \$(pwd):\$(pwd) ${training_image} \\
       cat /opt/deepvariant/bin/train.zip > deepvariant_source/train.zip
     python3 ${projectDir}/scripts/patch_deepvariant_fedprox.py \\
       --train-zip deepvariant_source/train.zip --source-root deepvariant_source/source \\
@@ -239,7 +251,7 @@ process DeepVariantFedProxTrain {
     test -s "\${PATCHED_TRAIN_PY}"
     DEEPVARIANT_IMPORT_ROOT=\$(dirname "\$(dirname "\${PATCHED_TRAIN_PY}")")
     test -s "\${DEEPVARIANT_IMPORT_ROOT}/deepvariant/train.py"
-    ${singularity_executable} exec --nv --bind \$(pwd):\$(pwd),${projectDir}:${projectDir},\${ROUND_START_BUNDLE_PATH}:\${ROUND_START_BUNDLE_PATH} ${training_image} \\
+    ${singularity_executable} exec --nv --containall --no-home --cleanenv --bind \$(pwd):\$(pwd),${projectDir}/scripts:${projectDir}/scripts:ro,\${ROUND_START_BUNDLE_PATH}:\${ROUND_START_BUNDLE_PATH}:ro ${training_image} \\
       python3 ${projectDir}/scripts/prepare_fedprox_inputs.py \\
         --bundle ${round_start_bundle} --output-npz round_start.npz --output-schema round_start.schema.json \\
         --expected-schema-hash ${params.schema_hash} \\
@@ -252,62 +264,46 @@ process DeepVariantFedProxTrain {
       --input ${tune_datasets}/tune.dataset_config.pbtxt --output tune_local.dataset_config.pbtxt \\
       --name ${site_id}_tune --tfrecord-pattern "\$(pwd)/${tune_datasets}/${tuneGlob}"
 
-    CHECKPOINT_PREFIX=\$(basename ${checkpointPrefix})
-    # Nextflow stages path inputs as symlinks. The Docker based Brev adapter
-    # binds this task directory, not the symlink targets under the site input
-    # root, so materialize checkpoint files inside the bound task directory.
-    materialize_checkpoint_file() {
-      local source_path="\$1"
-      local destination_path="\$2"
-      local temporary_path="\${destination_path}.copy.\$\$"
-      if [[ -L "\${destination_path}" ]]; then
-        cp -L -- "\${destination_path}" "\${temporary_path}"
-        mv -f -- "\${temporary_path}" "\${destination_path}"
-      elif [[ ! -s "\${destination_path}" ]]; then
-        cp -- "\${source_path}" "\${destination_path}"
-      fi
-      test -s "\${destination_path}"
-      [[ ! -L "\${destination_path}" ]]
-    }
-    materialize_checkpoint_file "${base_checkpoint_index}" "./\${CHECKPOINT_PREFIX}.index"
-    materialize_checkpoint_file "${base_checkpoint_data}" "./\${CHECKPOINT_PREFIX}.data-00000-of-00001"
     export PYTHONPATH=\${DEEPVARIANT_IMPORT_ROOT}:\${PYTHONPATH:-}
     export TF_CPP_MIN_LOG_LEVEL=2
-    ${singularity_executable} exec --nv --bind \$(pwd):\$(pwd),${projectDir}:${projectDir},\${TRAIN_DATASETS_PATH}:\${TRAIN_DATASETS_PATH},\${TUNE_DATASETS_PATH}:\${TUNE_DATASETS_PATH},\${DV_CONFIG_PATH}:\${DV_CONFIG_PATH} ${training_image} \\
-      env PYTHONPATH=\${DEEPVARIANT_IMPORT_ROOT} \\
+    ${singularity_executable} exec --nv --containall --no-home --cleanenv --bind \$(pwd):\$(pwd),${projectDir}/scripts:${projectDir}/scripts:ro,\${TRAIN_DATASETS_PATH}:\${TRAIN_DATASETS_PATH}:ro,\${TUNE_DATASETS_PATH}:\${TUNE_DATASETS_PATH}:ro,\${DV_CONFIG_PATH}:\${DV_CONFIG_PATH}:ro,\${CHECKPOINT_INDEX_PATH}:\${CHECKPOINT_INDEX_PATH}:ro,\${CHECKPOINT_DATA_PATH}:\${CHECKPOINT_DATA_PATH}:ro,\${ATTEMPT_ROOT_PATH}:\${ATTEMPT_ROOT_PATH} ${training_image} \\
+      env PYTHONPATH=\${DEEPVARIANT_IMPORT_ROOT} DVFED_SEED=${federated_seed} \\
       python3 \${PATCHED_TRAIN_PY} \\
         --config=${dv_config}:exome \\
-        --config.init_checkpoint=\$(pwd)/\${CHECKPOINT_PREFIX} \\
+        --config.init_checkpoint=\${BASE_CHECKPOINT_PREFIX} \\
         --config.train_dataset_pbtxt=\$(pwd)/train_local.dataset_config.pbtxt \\
         --config.tune_dataset_pbtxt=\$(pwd)/tune_local.dataset_config.pbtxt \\
         --config.learning_rate=${learning_rate} --config.batch_size=${batch_size} \\
         --config.optimizer=${optimizer} --config.momentum=${momentum} \\
         --config.use_ema=${use_ema} --config.ema_momentum=${ema_momentum} \\
         --config.num_epochs=${local_epochs} --config.tune_every_steps=${tune_every_steps} \\
-        --experiment_dir=\$(pwd) \\
-        --freeze_through=${freeze_through} --fedprox_mu=${mu} \\
+        --config.steps_per_iter=1 \\
+        --experiment_dir=\${FEDERATED_EXPERIMENT_DIR} \\
+        --federated_seed=${federated_seed} \\
+        --resume_fingerprint=${resume_fingerprint} \\
+        --round_start_checkpoint_id=${round_start_checkpoint_id} \\
+        --freeze_through=${freeze_through} --client_objective_method=${objective_method} ${proximalArgs} \\
         --fedprox_round_start_npz=\$(pwd)/round_start.npz \\
         --fedprox_schema_json=\$(pwd)/round_start.schema.json \\
         --fedprox_update_npz=\$(pwd)/fedprox_update.npz \\
         --fedprox_metrics_json=\$(pwd)/fedprox_metrics.json
 
-    ${singularity_executable} exec --bind \$(pwd):\$(pwd),${projectDir}:${projectDir} ${training_image} \\
+    ${singularity_executable} exec --containall --no-home --cleanenv --bind \$(pwd):\$(pwd),${projectDir}/scripts:${projectDir}/scripts:ro ${training_image} \\
       python3 ${projectDir}/scripts/package_fedprox_update.py \\
         --update-npz fedprox_update.npz --round-start-npz round_start.npz \\
         --schema-json round_start.schema.json --trainer-metrics fedprox_metrics.json \\
         --output-dir client_training_outputs/update.bundle \\
         --experiment-id ${experiment_id} --site-id ${site_id} --round-id ${round_id} \\
         --attempt-id ${attempt_id} --round-start-checkpoint-id ${round_start_checkpoint_id} \\
-        --config-hash ${config_hash} --mu ${mu} --optimizer ${optimizer} \\
+        --config-hash ${config_hash} --client-objective-method ${objective_method} \\
+        --resume-fingerprint ${resume_fingerprint} --assignment-id ${assignment_id} \\
+        --seed ${federated_seed} --training-sample-count ${training_sample_count} \\
+        --aggregation-method person_count_weighted_fedavg \\
+        ${objective_method == 'fedprox' ? "--mu ${mu}" : ''} --optimizer ${optimizer} \\
         --momentum ${momentum} --use-ema ${use_ema} --ema-momentum ${ema_momentum} \\
         --freeze-through ${freeze_through} \\
         --learning-rate ${learning_rate} --batch-size ${batch_size} --expected-epochs ${local_epochs}
 
-    mkdir -p ${attempt_root}/local_checkpoint
-    if find ${attempt_root}/local_checkpoint -mindepth 1 -print -quit | grep -q .; then
-      echo 'attempt local_checkpoint is not empty; refusing to overwrite' >&2; exit 2
-    fi
-    cp -R checkpoints/. ${attempt_root}/local_checkpoint/
     cp -R client_training_outputs/update.bundle/. ${attempt_root}/update.bundle/
     cp fedprox_metrics.json ${attempt_root}/metrics.json
     """
@@ -510,7 +506,9 @@ workflow {
         )
     } else if (params.action == 'train') {
         required = ['attempt_root', 'round_start_bundle', 'site_id', 'round_id', 'attempt_id', 'experiment_id',
-                    'config_hash', 'round_start_checkpoint_id', 'mu', 'schema_hash', 'checkpoint_schema', 'train_manifest',
+                    'config_hash', 'round_start_checkpoint_id', 'resume_fingerprint', 'federated_seed',
+                    'assignment_id', 'training_sample_count',
+                    'schema_hash', 'checkpoint_schema', 'train_manifest',
                     'validation_manifest', 'reference', 'parabricks_reference', 'reference_fai', 'example_info', 'dv_config', 'input_allowlist_root',
                     'runtime_allowlist_root',
                     'silo_assignments', 'relatedness_audit', 'silo_diagnostics', 'base_checkpoint_index',
@@ -520,8 +518,16 @@ workflow {
         if (missing) error "missing site training parameters: ${missing.join(', ')}"
         if (!params.attempt_root || !params.round_id || !params.attempt_id)
             error 'attempt_root, round_id, and attempt_id are required for isolated site training'
-        def fedproxMu = params.mu.toString().toBigDecimal()
-        if (fedproxMu.compareTo(BigDecimal.ZERO) <= 0) error 'a run named FedProx requires mu > 0'
+        def objectiveMethod = params.client_objective_method ?: 'fedprox'
+        if (!(objectiveMethod in ['fedavg', 'fedprox'])) error 'client_objective_method must be fedavg or fedprox'
+        def fedproxMu = null
+        if (objectiveMethod == 'fedprox') {
+            if (params.mu == null) error 'FedProx training requires mu > 0'
+            fedproxMu = params.mu.toString().toBigDecimal()
+            if (fedproxMu.compareTo(BigDecimal.ZERO) <= 0) error 'FedProx training requires mu > 0'
+        } else if (params.mu != null) {
+            error 'FedAvg training must not set mu'
+        }
         if (!params.checkpoint_schema) error 'params.checkpoint_schema is required'
         gate = TrainingCompatibilityGate(
             validated, config_ch, Channel.fromPath(params.checkpoint_schema, checkIfExists: true),
@@ -555,7 +561,10 @@ workflow {
             Channel.fromPath(params.dv_config, checkIfExists: true),
             Channel.value(params.site_id), Channel.value(params.round_id), Channel.value(params.attempt_id),
             Channel.value(params.attempt_root), Channel.value(params.experiment_id), Channel.value(params.config_hash),
-            Channel.value(params.round_start_checkpoint_id), Channel.value(fedproxMu),
+            Channel.value(params.round_start_checkpoint_id), Channel.value(params.resume_fingerprint),
+            Channel.value(params.federated_seed), Channel.value(params.assignment_id),
+            Channel.value(params.training_sample_count), Channel.value(fedproxMu),
+            Channel.value(objectiveMethod),
             Channel.value(params.local_epochs ?: 1), Channel.value(params.tune_every_steps ?: 5000),
             Channel.value(params.batch_size ?: 1024),
             Channel.value(params.learning_rate ?: 0.0001), Channel.value(params.optimizer ?: 'sgd'),

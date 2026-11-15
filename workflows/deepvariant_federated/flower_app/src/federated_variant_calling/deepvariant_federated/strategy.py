@@ -3,11 +3,47 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 
 import numpy as np
 
 from ..schemas import ContractError
+
+
+def person_count_weighted_mean(client_updates):
+    """Return a tensor mean weighted by distinct training people per client.
+
+    ``client_updates`` is a sequence of ``(site_id, training_people, tensors)``.
+    Generated examples intentionally are not an input to this function.
+    """
+    updates = list(client_updates)
+    if not updates:
+        raise ContractError("person-count aggregation requires at least one client update")
+    sites = [entry[0] for entry in updates]
+    if any(not isinstance(site, str) or not site for site in sites) or len(set(sites)) != len(sites):
+        raise ContractError("person-count aggregation requires unique site IDs")
+    counts = [entry[1] for entry in updates]
+    if any(not isinstance(count, int) or isinstance(count, bool) or count <= 0 for count in counts):
+        raise ContractError("person-count aggregation requires positive integer client counts")
+    tensor_lists = [entry[2] for entry in updates]
+    if not tensor_lists[0] or any(len(tensors) != len(tensor_lists[0]) for tensors in tensor_lists):
+        raise ContractError("client update tensor lists must have one shared nonempty schema")
+    reference = [np.asarray(value) for value in tensor_lists[0]]
+    if any(value.dtype.kind != "f" or not np.isfinite(value).all() for value in reference):
+        raise ContractError("client update contains invalid floating-point tensors")
+    total = sum(counts)
+    weights = {site: count / total for site, count in zip(sites, counts)}
+    aggregate = [np.zeros_like(value) for value in reference]
+    for tensors, count in zip(tensor_lists, counts):
+        weight = count / total
+        for index, raw in enumerate(tensors):
+            value = np.asarray(raw)
+            if (value.shape != reference[index].shape or value.dtype != reference[index].dtype
+                    or value.dtype.kind != "f" or not np.isfinite(value).all()):
+                raise ContractError("client updates do not match one finite tensor schema")
+            aggregate[index] += value * weight
+    return aggregate, weights
 
 
 def build_fedprox_strategy(
@@ -22,6 +58,7 @@ def build_fedprox_strategy(
     checkpoint_evaluator=None,
     allow_untrusted_site_claims: bool = False,
     untrusted_identity_source: str = "single_host_smoke",
+    round_offset: int = 0,
 ):
     """Build a guarded Flower FedAvg server strategy for FedProx clients.
 
@@ -40,9 +77,23 @@ def build_fedprox_strategy(
     """
     from .config import canonical_config_hash, validate_federated_config
     from .proximal import validate_mu
-    from ..schemas import ContractError, SILO_IDS
+    from ..schemas import ContractError, validate_client_id
 
     config = validate_federated_config(config)
+    if "client_objective_method" in config.get("federation", {}):
+        return build_run1050_strategy(
+            config,
+            initial_parameters=initial_parameters,
+            initial_checkpoint_id=initial_checkpoint_id,
+            variable_schema=variable_schema,
+            schema_hash=schema_hash,
+            proxy_site_allowlist=proxy_site_allowlist,
+            checkpoint_committer=checkpoint_committer,
+            checkpoint_evaluator=checkpoint_evaluator,
+            allow_untrusted_site_claims=allow_untrusted_site_claims,
+            untrusted_identity_source=untrusted_identity_source,
+            round_offset=round_offset,
+        )
     config_hash = canonical_config_hash(config)
     federation = config.get("federation", {})
     training = config.get("training", {})
@@ -70,8 +121,10 @@ def build_fedprox_strategy(
     if local_epochs < 1 or batch_size < 1 or not np.isfinite(learning_rate) or learning_rate <= 0 or not optimizer:
         raise ContractError("FedProx local training settings are incomplete")
     sites = tuple(federation.get("sites", federation.get("silos", ())))
-    if not sites or len(sites) != len(set(sites)) or any(site not in SILO_IDS for site in sites):
+    if not sites or len(sites) != len(set(sites)):
         raise ContractError("FedProx strategy requires unique configured site IDs")
+    for site in sites:
+        validate_client_id(site, "federation site", allowed_ids=sites)
     invalid_proxy_map = (
         not isinstance(proxy_site_allowlist, dict)
         or any(not isinstance(proxy_id, str) or not proxy_id.strip() for proxy_id in proxy_site_allowlist)
@@ -166,7 +219,7 @@ def build_fedprox_strategy(
                 if not isinstance(proxy_id, str):
                     raise ContractError("Flower response has no proxy identity")
                 site_id = proxy_site_allowlist.get(proxy_id)
-                if site_id is None and allow_untrusted_site_claims:
+                if site_id is None and allow_untrusted_site_claims and isinstance(proxy_id, str):
                     # Flower assigns legacy proxy IDs at connection time. In
                     # an explicitly opted-in single-host software smoke only,
                     # bind the first client claim to its connection ID and
@@ -334,6 +387,277 @@ def build_fedprox_strategy(
     )
 
 
+def build_run1050_strategy(
+    config,
+    *,
+    initial_parameters,
+    initial_checkpoint_id: str,
+    variable_schema,
+    schema_hash: str,
+    proxy_site_allowlist: dict[str, str],
+    checkpoint_committer,
+    checkpoint_evaluator=None,
+    allow_untrusted_site_claims: bool = False,
+    untrusted_identity_source: str = "single_host_smoke",
+    round_offset: int = 0,
+):
+    """Build the guarded RUN1050 FedAvg/FedProx strategy.
+
+    Client loss and server aggregation are separate settings. Both methods use
+    server-approved distinct-person counts for aggregation; Flower's
+    ``num_examples`` remains generated-example accounting only.
+    """
+    from flwr.common import ndarrays_to_parameters, parameters_to_ndarrays
+    from flwr.server.strategy import FedAvg
+    from .config import canonical_config_hash, validate_federated_config
+    from .proximal import validate_mu
+    from ..schemas import ContractError
+
+    config = validate_federated_config(config)
+    federation = config["federation"]
+    training = config["training"]
+    objective = federation["client_objective_method"]
+    sites = tuple(federation["sites"])
+    expected_people = {str(site): int(count) for site, count in federation["expected_training_sample_counts"].items()}
+    if set(expected_people) != set(sites):
+        raise ContractError("server policy must define an expected training-person count for each client")
+    if config["checkpoint"]["gate_status"] != "validated":
+        raise ContractError("DeepVariant checkpoint compatibility gate is not validated")
+    if training["fedprox_hook_status"] != "validated":
+        raise ContractError("shared RUN1050 federated training/recovery hook gate is not validated")
+    mu = validate_mu(federation["mu"]) if objective == "fedprox" else None
+    if not callable(checkpoint_committer):
+        raise ContractError("checkpoint_committer must atomically publish each compatible global bundle")
+    invalid_proxy_map = (
+        not isinstance(proxy_site_allowlist, dict)
+        or any(not isinstance(proxy_id, str) or not proxy_id.strip() for proxy_id in proxy_site_allowlist)
+        or any(not isinstance(site_id, str) or site_id not in sites for site_id in proxy_site_allowlist.values())
+        or len(set(proxy_site_allowlist.values())) != len(proxy_site_allowlist)
+    )
+    if (invalid_proxy_map or (allow_untrusted_site_claims and bool(proxy_site_allowlist))
+            or (not allow_untrusted_site_claims and set(proxy_site_allowlist.values()) != set(sites))):
+        raise ContractError("proxy_site_allowlist must bind one Flower proxy identity to each configured site")
+    if allow_untrusted_site_claims and (
+        untrusted_identity_source != "containerized_single_vm_pilot"
+        or os.environ.get("DVFED_RUN1050_CONTAINERIZED_PILOT") != "1"
+        or config.get("execution", {}).get("profile") != "production"
+        or config.get("experiment", {}).get("id") != "wes_deepvariant_run1050_v1"
+    ):
+        raise ContractError("claim-based RUN1050 identity is reserved for the explicitly marked containerized single-VM pilot")
+
+    entries = list(variable_schema)
+    names = tuple(entry.get("name") for entry in entries)
+    if not entries or any(not name for name in names) or len(names) != len(set(names)):
+        raise ContractError("variable_schema must contain unique ordered variable names")
+    if not re.fullmatch(r"[a-f0-9]{64}", str(schema_hash)):
+        raise ContractError("schema_hash must be a lowercase SHA-256 digest")
+    expected_tensors = {entry["name"]: (list(entry["shape"]), str(entry["dtype"])) for entry in entries}
+    initial_arrays = parameters_to_ndarrays(initial_parameters)
+    if len(initial_arrays) != len(entries):
+        raise ContractError("initial model tensor count does not match the checkpoint schema")
+    for entry, array in zip(entries, initial_arrays):
+        value = np.asarray(array)
+        if (list(value.shape) != list(entry["shape"]) or str(value.dtype) != str(entry["dtype"])
+                or value.dtype.kind != "f" or not np.isfinite(value).all()):
+            raise ContractError(f"initial tensor does not match checkpoint schema: {entry['name']}")
+
+    config_hash = canonical_config_hash(config)
+    if not isinstance(round_offset, int) or isinstance(round_offset, bool) or not 0 <= round_offset < int(federation["rounds"]):
+        raise ContractError("round_offset must identify a completed RUN1050 round before the final round")
+    state = {"next_round": round_offset + 1, "checkpoint_id": initial_checkpoint_id}
+    rounds = int(federation["rounds"])
+    min_clients = int(federation["min_clients"])
+    assignment_id = federation["assignment_id"]
+    seed = int(config["experiment"]["seed"])
+    local_epochs = int(training["local_epochs"])
+    learning_rate = float(training["learning_rate"])
+    optimizer = str(training["optimizer"])
+    batch_size = int(training["batch_size"])
+    freeze_through = str(training["freeze_through"])
+    use_ema = bool(training["use_ema"])
+    momentum = float(training["momentum"])
+    ema_momentum = float(training["ema_momentum"])
+
+    def fit_config(server_round: int):
+        round_id = server_round + round_offset
+        if round_id != state["next_round"]:
+            raise ContractError(f"requested round {round_id} but current round is {state['next_round']}")
+        result = {
+            "mode": "deepvariant_run1050", "server_round": round_id,
+            "experiment_id": config["experiment"]["id"], "config_hash": config_hash,
+            "client_objective_method": objective, "assignment_id": assignment_id,
+            "seed": seed, "aggregation_method": "person_count_weighted_fedavg",
+            "round_start_checkpoint_id": state["checkpoint_id"],
+            "federated_schema_hash": schema_hash,
+            "variable_names_json": json.dumps(names, separators=(",", ":")),
+            "local_epochs": local_epochs, "optimizer": optimizer,
+            "momentum": momentum, "use_ema": use_ema, "ema_momentum": ema_momentum,
+            "freeze_through": freeze_through, "learning_rate": learning_rate,
+            "batch_size": batch_size,
+            "tune_every_steps": int(training.get("tune_every_steps", 5000)),
+        }
+        if objective == "fedprox":
+            result.update({"fedprox_mu": mu, "fedprox_loss_active": True})
+        else:
+            # Flower Scalar configs do not accept None; absence means no mu.
+            result.update({"fedprox_loss_active": False})
+        return result
+
+    class StrictRun1050(FedAvg):
+        def aggregate_fit(self, server_round, results, failures):
+            round_id = server_round + round_offset
+            if failures:
+                details = [f"{type(item).__name__}: {str(item)[:400]}" for item in failures]
+                raise ContractError(
+                    f"RUN1050 round {round_id} failed; fail-round quorum is required; "
+                    f"Flower failures={details}"
+                )
+            if round_id != state["next_round"]:
+                raise ContractError(f"cannot aggregate round {round_id}; state expects {state['next_round']}")
+            if len(results) != min_clients:
+                raise ContractError("RUN1050 requires all five registered clients each round")
+
+            accepted, seen = [], set()
+            person_counts, generated_counts, client_updates, attestations = {}, {}, [], []
+            trainable_signature = None
+            for proxy, fit_result in results:
+                proxy_id = getattr(proxy, "cid", None)
+                site_id = proxy_site_allowlist.get(proxy_id)
+                metrics = fit_result.metrics or {}
+                if site_id is None and allow_untrusted_site_claims:
+                    claimed_site = metrics.get("site_id")
+                    if claimed_site in sites and claimed_site not in proxy_site_allowlist.values():
+                        site_id = claimed_site
+                        proxy_site_allowlist[proxy_id] = site_id
+                if site_id is None or metrics.get("site_id") != site_id or site_id in seen:
+                    raise ContractError("update identity is missing, unregistered, or duplicated")
+                if (metrics.get("client_objective_method") != objective
+                        or metrics.get("assignment_id") != assignment_id
+                        or int(metrics.get("seed", -1)) != seed
+                        or int(metrics.get("server_round", -1)) != round_id
+                        or metrics.get("experiment_id") != config["experiment"]["id"]
+                        or metrics.get("aggregation_method") != "person_count_weighted_fedavg"):
+                    raise ContractError(f"client {site_id} returned mismatched RUN1050 protocol metadata")
+                if metrics.get("round_start_checkpoint_id") != state["checkpoint_id"]:
+                    raise ContractError(f"client {site_id} trained against the wrong round-start checkpoint")
+                if metrics.get("federated_schema_hash") != schema_hash:
+                    raise ContractError(f"client {site_id} returned a different tensor schema")
+                if metrics.get("freeze_through") != freeze_through:
+                    raise ContractError(f"client {site_id} used a different freeze policy")
+                if metrics.get("variable_names_json") != json.dumps(names, separators=(",", ":")):
+                    raise ContractError(f"client {site_id} returned a different tensor order")
+
+                if objective == "fedprox":
+                    try:
+                        reported_mu = float(metrics.get("fedprox_mu", -1))
+                    except (TypeError, ValueError):
+                        reported_mu = -1.0
+                    if (metrics.get("fedprox_loss_active") is not True
+                            or not np.isclose(reported_mu, mu, rtol=0, atol=1e-12)):
+                        raise ContractError(f"client {site_id} failed FedProx objective attestation")
+                elif metrics.get("fedprox_loss_active") is not False or metrics.get("fedprox_mu") is not None:
+                    raise ContractError(f"FedAvg client {site_id} sent a FedProx attestation")
+
+                generated = int(fit_result.num_examples)
+                if generated <= 0 or int(metrics.get("eligible_examples", -1)) != generated:
+                    raise ContractError(f"client {site_id} returned an invalid generated-example count")
+                people = int(metrics.get("training_sample_count", -1))
+                if people != expected_people[site_id]:
+                    raise ContractError(f"client {site_id} training-person count differs from server assignment policy")
+                if int(metrics.get("local_epochs", -1)) != local_epochs:
+                    raise ContractError(f"client {site_id} used a different local epoch budget")
+                if int(metrics.get("batch_size", -1)) != batch_size or metrics.get("optimizer") != optimizer:
+                    raise ContractError(f"client {site_id} used different optimizer settings")
+                try:
+                    local_steps = int(metrics.get("local_steps", 0))
+                    completed_epochs = float(metrics.get("local_epochs_completed", 0.0))
+                    reported_lr = float(metrics.get("learning_rate", -1))
+                    train_loss = float(metrics["train_loss"])
+                    validation_loss = float(metrics["validation_loss"])
+                    update_norm = float(metrics["update_norm"])
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise ContractError(f"client {site_id} omitted required training metrics") from exc
+                if (local_steps < 1 or not 0 < completed_epochs <= local_epochs
+                        or not np.isclose(reported_lr, learning_rate, rtol=0, atol=1e-15)
+                        or not np.isfinite([train_loss, validation_loss, update_norm]).all()
+                        or update_norm < 0):
+                    raise ContractError(f"client {site_id} returned invalid training progress or metrics")
+                try:
+                    train_layers = json.loads(metrics.get("trainable_layer_names_json", "[]"))
+                    train_vars = json.loads(metrics.get("trainable_variable_names_json", "[]"))
+                    layer_count = int(metrics.get("trainable_layer_count", 0))
+                    var_count = int(metrics.get("trainable_variable_count", 0))
+                except (TypeError, ValueError, json.JSONDecodeError) as exc:
+                    raise ContractError(f"client {site_id} returned malformed freeze evidence") from exc
+                if (not train_layers or len(train_layers) != layer_count or not train_vars
+                        or len(train_vars) != var_count or len(set(train_vars)) != len(train_vars)):
+                    raise ContractError(f"client {site_id} returned incomplete freeze evidence")
+                signature = (tuple(train_layers), tuple(train_vars))
+                if trainable_signature is None:
+                    trainable_signature = signature
+                elif signature != trainable_signature:
+                    raise ContractError("clients trained different DeepVariant layer/variable sets")
+
+                arrays = parameters_to_ndarrays(fit_result.parameters)
+                if len(arrays) != len(entries):
+                    raise ContractError(f"client {site_id} returned the wrong tensor count")
+                for name, array in zip(names, arrays):
+                    value = np.asarray(array)
+                    shape, dtype = expected_tensors[name]
+                    if (list(value.shape) != shape or str(value.dtype) != dtype
+                            or value.dtype.kind != "f" or not np.isfinite(value).all()):
+                        raise ContractError(f"client {site_id} returned an invalid tensor: {name}")
+                seen.add(site_id)
+                accepted.append(site_id)
+                person_counts[site_id] = people
+                generated_counts[site_id] = generated
+                client_updates.append((site_id, people, arrays))
+                attestations.append({"site_id": site_id, "training_sample_count": people,
+                                     "eligible_examples": generated, "local_steps": local_steps,
+                                     "local_epochs_completed": completed_epochs,
+                                     "train_loss": train_loss, "validation_loss": validation_loss,
+                                     "update_norm": update_norm})
+
+            aggregate, weights = person_count_weighted_mean(client_updates)
+            parameters = ndarrays_to_parameters(aggregate)
+            committed = checkpoint_committer(round_id, aggregate, accepted, person_counts, {
+                "client_objective_method": objective,
+                "aggregation_method": "person_count_weighted_fedavg",
+                "aggregation_weights": weights,
+                "training_sample_counts": person_counts,
+                "generated_example_counts": generated_counts,
+                "eligible_examples": sum(generated_counts.values()),
+                "mu": mu, "round_start_checkpoint_id": state["checkpoint_id"],
+                "schema_hash": schema_hash, "config_hash": config_hash,
+                "assignment_id": assignment_id, "seed": seed,
+                "accepted_sites": accepted, "client_metrics": attestations,
+            })
+            if (not isinstance(committed, dict)
+                    or not isinstance(committed.get("checkpoint_id"), str)
+                    or not re.fullmatch(r"[a-f0-9]{64}", str(committed.get("checkpoint_sha256", "")))):
+                raise ContractError("checkpoint committer did not return a validated model ID and checksum")
+            state["checkpoint_id"] = committed["checkpoint_id"]
+            state["next_round"] = round_id + 1
+            if checkpoint_evaluator is not None and round_id == rounds:
+                checkpoint_evaluator(round_id, committed)
+            return parameters, {
+                "client_objective_method": objective,
+                "aggregation_method": "person_count_weighted_fedavg",
+                "aggregation_weights": json.dumps(weights, sort_keys=True),
+                "training_sample_counts": json.dumps(person_counts, sort_keys=True),
+                "generated_example_counts": json.dumps(generated_counts, sort_keys=True),
+                "global_checkpoint_id": committed["checkpoint_id"],
+                "global_checkpoint_sha256": committed["checkpoint_sha256"],
+            }
+
+    return StrictRun1050(
+        fraction_fit=1.0, fraction_evaluate=0.0,
+        min_fit_clients=min_clients, min_evaluate_clients=min_clients,
+        min_available_clients=min_clients, accept_failures=False,
+        on_fit_config_fn=fit_config, initial_parameters=initial_parameters,
+    )
+
+
 def start_fedprox_server(
     config,
     *,
@@ -348,6 +672,7 @@ def start_fedprox_server(
     certificates: tuple[bytes, bytes, bytes] | None = None,
     allow_untrusted_site_claims: bool = False,
     untrusted_identity_source: str = "single_host_smoke",
+    round_offset: int = 0,
 ):
     """Start Flower's legacy Server with the validated round timeout profile."""
     from .config import flower_round_timeout_seconds, validate_federated_config
@@ -364,13 +689,19 @@ def start_fedprox_server(
         checkpoint_evaluator=checkpoint_evaluator,
         allow_untrusted_site_claims=allow_untrusted_site_claims,
         untrusted_identity_source=untrusted_identity_source,
+        round_offset=round_offset,
     )
     try:
         from flwr.server import ServerConfig, start_server
     except ImportError as exc:  # pragma: no cover - deployment dependency
         raise ValueError("Flower legacy server API is required for nullable round timeouts") from exc
+    if round_offset and "client_objective_method" not in validated["federation"]:
+        raise ContractError("round resume is available only for the RUN1050 strategy")
+    remaining_rounds = validated["federation"]["rounds"] - round_offset
+    if remaining_rounds < 1:
+        raise ContractError("all configured rounds are already committed")
     server_config = ServerConfig(
-        num_rounds=validated["federation"]["rounds"],
+        num_rounds=remaining_rounds,
         round_timeout=flower_round_timeout_seconds(validated),
     )
     return start_server(

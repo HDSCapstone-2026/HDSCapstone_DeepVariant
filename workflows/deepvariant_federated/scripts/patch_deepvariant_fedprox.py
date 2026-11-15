@@ -13,6 +13,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import zipfile
 
 
@@ -52,10 +53,41 @@ TUNE_METRIC_WRITE_ANCHOR = """        metric_writer.write_scalars(
         )
 """
 LAST_STEP_COUNT_ANCHOR = "n_steps_iter = train_step % config.steps_per_iter"
+TRAIN_LOOP_ANCHOR = """      for train_step in range(
+          state.global_step.numpy(), num_train_steps, config.steps_per_iter
+      ):
+"""
+CKPT_MANAGER_ANCHOR = "      max_to_keep=None,\n"
 
 FLAGS_PATCH = """config_flags.DEFINE_config_file('config', None)
 
-_FEDPROX_MU = flags.DEFINE_float('fedprox_mu', None, 'FedProx coefficient for this local round.')
+_FEDPROX_MU = flags.DEFINE_float('fedprox_mu', None, 'FedProx coefficient; omitted for FedAvg.')
+_FEDPROX_OBJECTIVE_METHOD = flags.DEFINE_string(
+    'client_objective_method', 'fedprox', 'Local objective: fedavg or fedprox.')
+_FEDERATED_SEED = flags.DEFINE_integer('federated_seed', 0, 'Deterministic local data/model RNG seed.')
+_FEDERATED_RESUME_FINGERPRINT = flags.DEFINE_string(
+    'resume_fingerprint', None, 'Immutable run/client/round/input fingerprint.')
+_FEDERATED_ROUND_START_ID = flags.DEFINE_string(
+    'round_start_checkpoint_id', None, 'Immutable round-start global checkpoint ID.')
+_FEDERATED_GLOBAL_STEP = None
+_FEDERATED_ORIGINAL_DROPOUT_CALL = tf.keras.layers.Dropout.call
+
+
+def _federated_deterministic_dropout(layer, inputs, training=None):
+  if training is not True or layer.rate <= 0:
+    return _FEDERATED_ORIGINAL_DROPOUT_CALL(layer, inputs, training=training)
+  if _FEDERATED_GLOBAL_STEP is None:
+    raise ValueError('federated global step was not attached to the dropout stream')
+  layer_seed = int(getattr(layer, '_federated_dropout_seed', 0))
+  seed = tf.stack([
+      tf.cast(_FEDERATED_SEED.value, tf.int32),
+      tf.cast(_FEDERATED_GLOBAL_STEP * 10000 + layer_seed, tf.int32),
+  ])
+  return tf.nn.experimental.stateless_dropout(
+      inputs, rate=layer.rate, seed=seed, noise_shape=layer.noise_shape)
+
+
+tf.keras.layers.Dropout.call = _federated_deterministic_dropout
 _FEDPROX_FREEZE_THROUGH = flags.DEFINE_string(
     'freeze_through', 'mixed10',
     'Freeze every InceptionV3 layer through this name; "none" trains all layers.')
@@ -115,8 +147,14 @@ def _fedprox_load_round_start(model):
   import numpy as np
   if not _FEDPROX_ROUND_START_NPZ.value or not _FEDPROX_SCHEMA_JSON.value:
     raise ValueError('FedProx requires both a round-start tensor bundle and schema')
-  if _FEDPROX_MU.value is None or not np.isfinite(_FEDPROX_MU.value) or _FEDPROX_MU.value < 0:
-    raise ValueError('FedProx requires an explicit finite mu >= 0')
+  method = _FEDPROX_OBJECTIVE_METHOD.value
+  if method not in ('fedavg', 'fedprox'):
+    raise ValueError('client objective method must be fedavg or fedprox')
+  if method == 'fedprox' and (_FEDPROX_MU.value is None or not np.isfinite(_FEDPROX_MU.value)
+                              or _FEDPROX_MU.value <= 0):
+    raise ValueError('FedProx requires an explicit finite mu > 0')
+  if method == 'fedavg' and _FEDPROX_MU.value is not None:
+    raise ValueError('FedAvg must not receive a FedProx mu')
   with open(_FEDPROX_SCHEMA_JSON.value, encoding='utf-8') as stream:
     schema = json.load(stream)
   variables = [item for item in schema['variables']
@@ -164,8 +202,8 @@ def _fedprox_load_round_start(model):
     variable.assign(value)
     round_start_by_name[model_name] = tf.stop_gradient(tf.identity(variable))
   round_start = tuple(round_start_by_name[name] for name in actual_trainable)
-  logging.info('FEDPROX_HOOK_DEEPVARIANT_R1_10 active: mu=%s schema_hash=%s',
-               _FEDPROX_MU.value, schema.get('schema_hash', 'unavailable'))
+  logging.info('FEDERATED_HOOK_DEEPVARIANT_R1_10 active: objective=%s mu=%s schema_hash=%s',
+               method, _FEDPROX_MU.value, schema.get('schema_hash', 'unavailable'))
   return variables, model_variables, round_start
 
 
@@ -193,11 +231,14 @@ def _fedprox_write_update(model, ema_model, variables, metrics):
       raise ValueError('unsupported federated variable class: %s' % item['variable_class'])
     arrays[f'tensor_{index:05d}'] = np.asarray(variable.numpy())
   np.savez(_FEDPROX_UPDATE_NPZ.value, **arrays)
-  metrics['fedprox_loss_active'] = True
-  metrics['fedprox_mu'] = float(_FEDPROX_MU.value)
+  method = _FEDPROX_OBJECTIVE_METHOD.value
+  metrics['client_objective_method'] = method
+  metrics['fedprox_loss_active'] = method == 'fedprox'
+  metrics['fedprox_mu'] = float(_FEDPROX_MU.value) if method == 'fedprox' else None
   metrics['train_loss'] = float(_FEDPROX_LAST_TRAIN_LOSS)
   metrics['validation_loss'] = float(_FEDPROX_LAST_VALIDATION_LOSS)
-  metrics['proximal_penalty_last_step'] = float(_FEDPROX_LAST_PROXIMAL_LOSS.numpy())
+  metrics['proximal_penalty_last_step'] = (
+      float(_FEDPROX_LAST_PROXIMAL_LOSS.numpy()) if method == 'fedprox' else None)
   metrics['freeze_through'] = _FEDPROX_FREEZE_THROUGH.value
   metrics['trainable_layer_count'] = int(sum(layer.trainable for layer in model.layers))
   metrics['trainable_layer_names'] = [layer.name for layer in model.layers if layer.trainable]
@@ -214,6 +255,85 @@ def _fedprox_write_update(model, ema_model, variables, metrics):
   metrics['variable_names'] = [item['name'] for item in variables]
   with open(_FEDPROX_METRICS_JSON.value, 'w', encoding='utf-8') as stream:
     json.dump(metrics, stream, sort_keys=True, indent=2)
+
+
+def _federated_checkpoint_components(prefix):
+  import glob
+  return sorted(glob.glob(prefix + '.index') + glob.glob(prefix + '.data-*'))
+
+
+def _federated_sha256(path):
+  import hashlib
+  digest = hashlib.sha256()
+  with open(path, 'rb') as stream:
+    for block in iter(lambda: stream.read(1024 * 1024), b''):
+      digest.update(block)
+  return digest.hexdigest()
+
+
+def _federated_record_checkpoint(manager, state, experiment_dir):
+  if not _FEDERATED_RESUME_FINGERPRINT.value or not _FEDERATED_ROUND_START_ID.value:
+    raise ValueError('federated checkpoint fingerprint and round-start ID are required')
+  step = int(state.global_step.numpy())
+  latest = manager.save(checkpoint_number=step, options=_CHECKPOINT_OPTIONS)
+  components = _federated_checkpoint_components(latest)
+  if not components or any(not os.path.isfile(path) or os.path.getsize(path) == 0 for path in components):
+    raise ValueError('TensorFlow did not write complete local recovery checkpoint files')
+  record = {
+      'schema_version': 1,
+      'resume_fingerprint': _FEDERATED_RESUME_FINGERPRINT.value,
+      'round_start_checkpoint_id': _FEDERATED_ROUND_START_ID.value,
+      'client_objective_method': _FEDPROX_OBJECTIVE_METHOD.value,
+      'fedprox_mu': float(_FEDPROX_MU.value) if _FEDPROX_OBJECTIVE_METHOD.value == 'fedprox' else None,
+      'checkpoint_prefix': os.path.basename(latest),
+      'global_step': step,
+      'checkpoint_components_sha256': {os.path.basename(path): _federated_sha256(path) for path in components},
+  }
+  target = os.path.join(experiment_dir, 'federated_resume_state.json')
+  temporary = target + '.tmp.' + str(os.getpid())
+  with open(temporary, 'w', encoding='utf-8') as stream:
+    json.dump(record, stream, sort_keys=True, indent=2)
+    stream.write('\\n')
+    stream.flush()
+    os.fsync(stream.fileno())
+  os.replace(temporary, target)
+
+
+def _federated_validate_checkpoint(manager, state, experiment_dir):
+  latest = manager.latest_checkpoint
+  record_path = os.path.join(experiment_dir, 'federated_resume_state.json')
+  if not latest:
+    if os.path.exists(record_path):
+      raise ValueError('local recovery metadata exists without a TensorFlow checkpoint')
+    return 0
+  if not os.path.isfile(record_path):
+    raise ValueError('local TensorFlow checkpoint exists without its verified recovery record')
+  with open(record_path, encoding='utf-8') as stream:
+    record = json.load(stream)
+  method = _FEDPROX_OBJECTIVE_METHOD.value
+  expected_mu = float(_FEDPROX_MU.value) if method == 'fedprox' else None
+  if (record.get('resume_fingerprint') != _FEDERATED_RESUME_FINGERPRINT.value
+      or record.get('round_start_checkpoint_id') != _FEDERATED_ROUND_START_ID.value
+      or record.get('client_objective_method') != method
+      or record.get('fedprox_mu') != expected_mu):
+    raise ValueError('local recovery checkpoint does not match this run fingerprint or checksums')
+  checkpoint_name = record.get('checkpoint_prefix', '')
+  if not re.fullmatch(r'ckpt-[0-9]+', checkpoint_name):
+    raise ValueError('local recovery record contains an unsafe checkpoint name')
+  verified_prefix = os.path.join(os.path.dirname(latest), checkpoint_name)
+  components = _federated_checkpoint_components(verified_prefix)
+  actual = {os.path.basename(path): _federated_sha256(path) for path in components}
+  if (not components or record.get('checkpoint_components_sha256') != actual
+      or int(record.get('global_step', -1)) < 0):
+    raise ValueError('last recorded local checkpoint is missing or checksum-invalid')
+  verified_step = int(record['global_step'])
+  if os.path.basename(latest) != os.path.basename(verified_prefix):
+    # A process may stop after TensorFlow commits its checkpoint pointer but
+    # before the federated sidecar. Restore the prior verified snapshot.
+    manager.checkpoint.restore(verified_prefix).expect_partial()
+  if int(state.global_step.numpy()) != verified_step:
+    raise ValueError('restored local checkpoint step differs from the sidecar')
+  return verified_step
 
 
 """
@@ -243,7 +363,7 @@ def patch(source: str) -> str:
         raise SystemExit("refusing to patch an already-modified DeepVariant train.py")
     for anchor in (FLAGS_ANCHOR, MODEL_ANCHOR, SAVE_ANCHOR,
                    TRAIN_METRIC_RESET_ANCHOR, TUNE_METRIC_WRITE_ANCHOR,
-                   LAST_STEP_COUNT_ANCHOR):
+                   LAST_STEP_COUNT_ANCHOR, TRAIN_LOOP_ANCHOR):
         if source.count(anchor) != 1:
             raise SystemExit("DeepVariant train.py does not match the supported r1.10 source anchors")
     loss_anchors = (LOSS_ANCHOR, LOSS_ANCHOR_WITH_BLANK_LINE)
@@ -259,19 +379,51 @@ def patch(source: str) -> str:
         1,
     )
     source = source.replace(FLAGS_ANCHOR, FLAGS_PATCH, 1)
+    train_start_anchor = 'def train(config: ml_collections.ConfigDict):\n  """Train a model."""\n'
+    if source.count(train_start_anchor) != 1:
+        raise SystemExit("DeepVariant train() entry does not match supported r1.10 source")
+    source = source.replace(train_start_anchor, train_start_anchor +
+        "  if _FEDERATED_SEED.value < 0:\n    raise ValueError('federated_seed must be nonnegative')\n"
+        "  tf.random.set_seed(_FEDERATED_SEED.value)\n", 1)
     flags_ready_anchor = "FLAGS = flags.FLAGS\n"
     if source.count(flags_ready_anchor) != 1:
         raise SystemExit("DeepVariant train.py flags initialization does not match r1.10")
     source = source.replace(flags_ready_anchor, flags_ready_anchor + HOOKS, 1)
+    ckpt_state_anchor = "  state = ckpt_manager.checkpoint\n"
+    if source.count(ckpt_state_anchor) != 1:
+        raise SystemExit("DeepVariant checkpoint state anchor does not match r1.10")
+    source = source.replace(ckpt_state_anchor, ckpt_state_anchor +
+        "  global _FEDERATED_GLOBAL_STEP\n"
+        "  _FEDERATED_GLOBAL_STEP = state.global_step\n"
+        "  federated_resume_steps = _federated_validate_checkpoint(ckpt_manager, state, experiment_dir)\n", 1)
     # DeepVariant 1.10's upstream final-iteration calculation uses
     # train_step % steps_per_iter. When the dataset fits in one iteration,
     # train_step is zero and the trainer silently runs zero updates. Train
     # every remaining step in the final iteration instead.
-    source = source.replace(
-        LAST_STEP_COUNT_ANCHOR,
-        "n_steps_iter = num_train_steps - train_step",
-        1,
+    source = source.replace(LAST_STEP_COUNT_ANCHOR, "n_steps_iter = num_train_steps - train_step", 1)
+    source = source.replace(TRAIN_LOOP_ANCHOR, TRAIN_LOOP_ANCHOR +
+        "        _federated_record_checkpoint(ckpt_manager, state, experiment_dir)\n", 1)
+    source, checkpoint_saves = re.subn(
+        r"^(?P<indent> +)ckpt_manager\.save\(train_step, options=_CHECKPOINT_OPTIONS\)$",
+        r"\g<indent>_federated_record_checkpoint(ckpt_manager, state, experiment_dir)",
+        source, flags=re.MULTILINE,
     )
+    if checkpoint_saves != 1:
+        raise SystemExit("DeepVariant checkpoint-save call does not match the supported r1.10 source")
+    source, final_checkpoint_gates = re.subn(
+        r"^(?P<indent> +)if not tf\.train\.latest_checkpoint\(use_checkpoint_path\):$",
+        r"\g<indent>_federated_record_checkpoint(ckpt_manager, state, experiment_dir)\n"
+        r"\g<indent>if not tf.train.latest_checkpoint(use_checkpoint_path):",
+        source, flags=re.MULTILINE,
+    )
+    if final_checkpoint_gates != 1:
+        raise SystemExit("DeepVariant final checkpoint gate does not match the supported r1.10 source")
+    train_iterator_anchor = "  train_ds, tune_ds = iter(train_ds), iter(tune_ds)\n"
+    if source.count(train_iterator_anchor) != 1:
+        raise SystemExit("DeepVariant dataset iterator anchor does not match r1.10")
+    source = source.replace(train_iterator_anchor, train_iterator_anchor +
+        "  for _ in range(federated_resume_steps):\n"
+        "    next(train_ds)\n", 1)
     # Model variables and the base checkpoint are both ready at this point,
     # before optimizer state or dataset iteration begins.
     source = source.replace(
@@ -279,10 +431,12 @@ def patch(source: str) -> str:
         MODEL_ANCHOR +
         "    global _FEDPROX_LAST_PROXIMAL_LOSS\n"
         "    _FEDPROX_LAST_PROXIMAL_LOSS = tf.Variable(0.0, trainable=False, dtype=tf.float32)\n"
+        "    for dropout_index, dropout_layer in enumerate([layer for layer in model.layers if isinstance(layer, tf.keras.layers.Dropout)], 1):\n"
+        "      dropout_layer._federated_dropout_seed = dropout_index\n"
         "    fedprox_variables, fedprox_model_variables, fedprox_round_start = _fedprox_load_round_start(model)\n",
         1,
     )
-    proximal = """        if _FEDPROX_MU.value > 0:
+    proximal = """        if _FEDPROX_OBJECTIVE_METHOD.value == 'fedprox':
           global _FEDPROX_LAST_PROXIMAL_LOSS
           proximal_loss = fedprox_objective.proximal_penalty(
               model.trainable_variables, fedprox_round_start, _FEDPROX_MU.value)
@@ -316,6 +470,40 @@ def patch(source: str) -> str:
     return source.replace('r"""Train a DeepVariant Keras Model.', MARKER + '\nr"""Train a DeepVariant Keras Model.', 1)
 
 
+def patch_auxiliary_sources(trainer: Path) -> dict[str, dict[str, str]]:
+    """Bound checkpoint retention and make replayed data order deterministic."""
+    roots = [trainer.parent]
+    records: dict[str, dict[str, str]] = {}
+    for filename, replacements in (
+        ("keras_modeling.py", (("      max_to_keep=None,\n", "      max_to_keep=2,\n", 1),)),
+        ("data_providers.py", (
+            ("  if is_training:\n    file_list = tf.random.shuffle(file_list)\n",
+             "  if mode == 'train':\n    file_list = tf.random.shuffle(file_list)\n", 1),
+            ("    ds = ds.shuffle(\n        config.shuffle_buffer_elements, reshuffle_each_iteration=True\n    )\n",
+             "    ds = ds.shuffle(\n        config.shuffle_buffer_elements,\n        seed=int(os.environ.get('DVFED_SEED', '0')),\n        reshuffle_each_iteration=False,\n    )\n", 1),
+            ("      deterministic=False,\n", "      deterministic=True,\n", 3),
+            ("  if is_training and config.shuffle_buffer_elements:\n",
+             "  if mode == 'train' and config.shuffle_buffer_elements:\n", 1),
+        )),
+    ):
+        matches = [path for root in roots for path in root.rglob(filename)]
+        if len(matches) != 1:
+            raise SystemExit(f"expected one {filename} beside the pinned trainer, found {len(matches)}")
+        path = matches[0]
+        original = path.read_text(encoding="utf-8")
+        updated = original
+        for before, after, expected_count in replacements:
+            if updated.count(before) != expected_count:
+                raise SystemExit(f"{filename} does not match the pinned recovery anchor: {before!r}")
+            updated = updated.replace(before, after)
+        path.write_text(updated, encoding="utf-8")
+        records[filename] = {
+            "sha256": digest(path.read_bytes()),
+            "original_sha256": digest(original.encode()),
+        }
+    return records
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--train-zip", type=Path, required=True)
@@ -326,6 +514,7 @@ def main() -> int:
     original = trainer.read_text(encoding="utf-8")
     updated = patch(original)
     trainer.write_text(updated, encoding="utf-8")
+    auxiliary = patch_auxiliary_sources(trainer)
     objective_module = Path(__file__).with_name("fedprox_objective.py")
     objective_target = trainer.parent / "fedprox_objective.py"
     if objective_target.exists():
@@ -335,16 +524,20 @@ def main() -> int:
     objective_payload = objective_target.read_bytes()
     args.metadata.parent.mkdir(parents=True, exist_ok=True)
     args.metadata.write_text(json.dumps({
-        "hook": "deepvariant-r1.10-fedprox-v2",
+        "hook": "deepvariant-r1.10-federated-objectives-resume-v2",
         "upstream_train_py_sha256": digest(original.encode()),
         "patched_train_py_sha256": digest(payload),
         "proximal_objective_py_sha256": digest(objective_payload),
+        "auxiliary_patches": auxiliary,
         "source": str(trainer),
         "loss_site": "GradientTape before tape.gradient",
         "proximal_variables": "schema-listed trainable_weight variables",
         "freeze_policy": "centralized_train_frozen_layer_flags_and_ema_clone_policy",
         "local_step_policy": "execute_all_remaining_steps_in_final_iteration",
-        "mu_zero_behavior": "proximal branch skipped",
+        "fedavg_behavior": "ordinary DeepVariant task loss with no proximal term",
+        "fedprox_behavior": "task loss plus proximal penalty against immutable round-start trainable weights",
+        "resume_policy": "restore model, optimizer, EMA optimizer slots, global step, and metrics; deterministic input replay",
+        "checkpoint_retention": 2,
     }, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({"patched_train_py": str(trainer), "patched_sha256": digest(payload)}))
     return 0

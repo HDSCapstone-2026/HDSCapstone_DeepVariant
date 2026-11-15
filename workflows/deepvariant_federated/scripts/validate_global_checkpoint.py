@@ -15,6 +15,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import shutil
 from datetime import datetime, timezone
 
 import numpy as np
@@ -58,6 +59,8 @@ def main() -> int:
     parser.add_argument("--candidate-bundle", type=Path, required=True)
     parser.add_argument("--schema", type=Path, required=True)
     parser.add_argument("--evidence-output", type=Path)
+    parser.add_argument("--inside-container", action="store_true",
+                        help="run exporter and inference directly in the already-started pinned image")
     args = parser.parse_args()
     runtime_path = args.runtime_config.expanduser().resolve(strict=True)
     cfg = yaml.safe_load(runtime_path.read_text(encoding="utf-8"))
@@ -166,23 +169,28 @@ def main() -> int:
         bind = ",".join(f"{path}:{path}" for path in bind_paths)
         singularity = str(runtime_files["singularity"])
         image = str(runtime_files["training_image"])
-        with train_zip.open("wb") as stream:
-            result = subprocess.run(
-                [singularity, "exec", "--bind", bind, image,
-                 "cat", "/opt/deepvariant/bin/train.zip"],
-                stdout=stream, stderr=subprocess.PIPE, check=False,
-            )
-        if result.returncode or not train_zip.is_file() or not train_zip.stat().st_size:
-            raise SystemExit("could not extract train.zip from the pinned DeepVariant image: "
-                             + result.stderr.decode(errors="replace")[-2000:])
-        export_command = [
-            singularity, "exec", "--nv", "--bind", bind, image, "python3", str(exporter),
+        if args.inside_container:
+            shutil.copyfile("/opt/deepvariant/bin/train.zip", train_zip)
+            export_command = [sys.executable, str(exporter)]
+        else:
+            with train_zip.open("wb") as stream:
+                result = subprocess.run(
+                    [singularity, "exec", "--bind", bind, image,
+                     "cat", "/opt/deepvariant/bin/train.zip"],
+                    stdout=stream, stderr=subprocess.PIPE, check=False,
+                )
+            if result.returncode or not train_zip.is_file() or not train_zip.stat().st_size:
+                raise SystemExit("could not extract train.zip from the pinned DeepVariant image: "
+                                 + result.stderr.decode(errors="replace")[-2000:])
+            export_command = [singularity, "exec", "--nv", "--bind", bind, image,
+                              "python3", str(exporter)]
+        export_command.extend([
             "--bundle", str(bundle), "--schema", str(schema_path),
             "--example-info", str(inputs["example_info"]),
             "--base-checkpoint-prefix", str(inputs["base_checkpoint_index"]).removesuffix(".index"),
             "--train-zip", str(train_zip), "--source-root", str(source_root),
             "--output", str(saved_model), "--roundtrip-output-npz", str(roundtrip_npz),
-        ]
+        ])
         if manifest.get("status") == "candidate":
             export_command.append("--allow-candidate")
         run(export_command, work / "restore.log")
@@ -223,9 +231,11 @@ print(json.dumps({'input_name': input_name, 'input_shape': spec.shape.as_list(),
 """,
             encoding="utf-8",
         )
-        smoke = run([singularity, "exec", "--nv", "--bind", bind, image,
-                     "python3", str(smoke_script), str(saved_model), str(inputs["example_info"])],
-                    work / "inference.log")
+        smoke_command = ([sys.executable, str(smoke_script), str(saved_model), str(inputs["example_info"])]
+                         if args.inside_container else
+                         [singularity, "exec", "--nv", "--bind", bind, image,
+                          "python3", str(smoke_script), str(saved_model), str(inputs["example_info"])])
+        smoke = run(smoke_command, work / "inference.log")
         smoke_record = json.loads((work / "inference.log").read_text(encoding="utf-8").strip().splitlines()[-1])
 
         proof_time = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")

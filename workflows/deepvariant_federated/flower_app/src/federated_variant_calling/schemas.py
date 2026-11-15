@@ -19,7 +19,8 @@ import re
 Pipeline = Literal["gatk_vqsr", "deepvariant"]
 WorkflowStatus = Literal["completed", "failed", "cancelled", "timed_out"]
 SILO_IDS = ("AFR", "AMR", "EAS", "EUR", "SAS")
-_ID_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+_CLIENT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")
 
 
 class ContractError(ValueError):
@@ -29,6 +30,20 @@ class ContractError(ValueError):
 def _validate_id(value: str, field_name: str) -> str:
     if not isinstance(value, str) or not value or not _ID_RE.fullmatch(value):
         raise ContractError(f"{field_name} must be a non-empty safe identifier")
+    return value
+
+
+def validate_client_id(value: str, field_name: str = "client_id", *,
+                       allowed_ids: tuple[str, ...] | list[str] | set[str] | None = None) -> str:
+    """Validate a logical client ID and, when supplied, its run allowlist.
+
+    Client IDs label federation participants; population identity is carried by
+    sample metadata and must not be inferred from the silo name.
+    """
+    if not isinstance(value, str) or not _CLIENT_ID_RE.fullmatch(value):
+        raise ContractError(f"{field_name} must match [A-Za-z0-9][A-Za-z0-9_-]{{0,31}}")
+    if allowed_ids is not None and value not in allowed_ids:
+        raise ContractError(f"{field_name} is not in the configured client allowlist")
     return value
 
 
@@ -88,7 +103,7 @@ class WorkflowRequest:
 
     def __post_init__(self) -> None:
         _validate_id(self.run_id, "run_id")
-        _validate_id(self.silo_id, "silo_id")
+        validate_client_id(self.silo_id, "silo_id")
         if self.pipeline not in ("gatk_vqsr", "deepvariant"):
             raise ContractError(f"unregistered pipeline: {self.pipeline}")
         if not isinstance(self.round_id, int) or self.round_id < 0:
@@ -153,7 +168,7 @@ class WorkflowResult:
 
     def __post_init__(self) -> None:
         _validate_id(self.run_id, "run_id")
-        _validate_id(self.silo_id, "silo_id")
+        validate_client_id(self.silo_id, "silo_id")
         if self.pipeline not in ("gatk_vqsr", "deepvariant"):
             raise ContractError(f"unregistered pipeline: {self.pipeline}")
         if self.status not in ("completed", "failed", "cancelled", "timed_out"):

@@ -91,6 +91,68 @@ def _load_initial_bundle(bundle: Path, schema: dict[str, Any], schema_hash: str)
     return arrays, manifest
 
 
+def _load_latest_run_checkpoint(
+    model_root: Path, fed_config: dict[str, Any], schema: dict[str, Any], schema_hash: str,
+) -> tuple[list[np.ndarray], dict[str, Any], Path] | None:
+    """Recover the highest atomically committed checkpoint for this matrix cell."""
+    if not model_root.exists():
+        return None
+    objective = fed_config["federation"].get("client_objective_method")
+    if objective not in {"fedavg", "fedprox"}:
+        return None
+    candidates = sorted(path for path in model_root.glob(f"{objective}-round-*") if path.is_dir())
+    if not candidates:
+        return None
+    parsed = []
+    for path in candidates:
+        manifest_path = path / "manifest.json"
+        if not manifest_path.is_file():
+            raise ContractError(f"committed round directory lacks its manifest: {path}")
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            round_id = int(manifest.get("round_id", -1))
+        except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
+            raise ContractError(f"could not read committed checkpoint manifest: {manifest_path}") from exc
+        if round_id < 1:
+            raise ContractError(f"invalid federated checkpoint round in {manifest_path}")
+        parsed.append((round_id, path, manifest))
+    highest = max(round_id for round_id, _, _ in parsed)
+    round_ids = {round_id for round_id, _, _ in parsed}
+    if round_ids != set(range(1, highest + 1)):
+        raise ContractError("committed federated checkpoints are not a contiguous round sequence")
+    if any(sum(candidate_round == round_id for candidate_round, _, _ in parsed) != 1
+           for round_id in round_ids):
+        raise ContractError("multiple immutable global bundles claim the same federated round")
+    for round_id, round_path, round_manifest in parsed:
+        if int(round_manifest.get("round_id", -1)) != round_id:
+            raise ContractError(f"checkpoint directory and manifest round differ: {round_path}")
+        if round_id > 1:
+            previous = next(manifest for prior_round, _, manifest in parsed if prior_round == round_id - 1)
+            if round_manifest.get("source_global_model_id") != previous.get("checkpoint_id"):
+                raise ContractError(f"round {round_id} is not descended from the committed round {round_id - 1} model")
+    same_round = [(path, manifest) for round_id, path, manifest in parsed if round_id == highest]
+    if len(same_round) != 1:
+        raise ContractError(f"multiple committed global checkpoints claim RUN1050 round {highest}")
+    path, manifest = same_round[0]
+    if manifest.get("checkpoint_id") != path.name or manifest.get("model_id") != path.name:
+        raise ContractError("latest checkpoint model ID does not match its immutable bundle directory")
+    expected_cell = {
+        "experiment_id": fed_config["experiment"]["id"],
+        "config_hash": canonical_config_hash(fed_config),
+        "client_objective_method": objective,
+        "assignment_id": fed_config["federation"]["assignment_id"],
+        "seed": fed_config["experiment"]["seed"],
+        "schema_hash": schema_hash,
+    }
+    for key, expected in expected_cell.items():
+        if manifest.get(key) != expected:
+            raise ContractError(f"latest committed checkpoint differs from this run's {key}; refusing reset")
+    if highest > int(fed_config["federation"]["rounds"]):
+        raise ContractError("latest committed checkpoint is beyond the configured round count")
+    arrays, validated_manifest = _load_initial_bundle(path, schema, schema_hash)
+    return arrays, validated_manifest, path
+
+
 def _is_official_round_zero_seed(manifest: dict[str, Any], fed_config: dict[str, Any]) -> bool:
     initialization_role = fed_config["checkpoint"]["initialization_role"]
     official_seed_ids = {initialization_role}
@@ -111,9 +173,14 @@ def _build_callbacks(server_config: dict[str, Any], fed_config: dict[str, Any], 
     root = Path(server_config["model_root"]).expanduser().resolve(strict=False)
     validation_command = server_config.get("checkpoint_validation_command")
     evaluation_command = server_config.get("final_evaluation_command")
+    defer_final_evaluation = server_config.get("defer_final_evaluation", False)
     if not isinstance(validation_command, list) or not validation_command or not all(isinstance(x, str) for x in validation_command):
         raise ContractError("server requires a checkpoint validation command that performs DeepVariant restore/inference")
-    if not isinstance(evaluation_command, list) or not evaluation_command or not all(isinstance(x, str) for x in evaluation_command):
+    if not isinstance(defer_final_evaluation, bool):
+        raise ContractError("defer_final_evaluation must be a boolean")
+    if (not defer_final_evaluation and
+            (not isinstance(evaluation_command, list) or not evaluation_command
+             or not all(isinstance(x, str) for x in evaluation_command))):
         raise ContractError("server requires a final evaluator command that generates calls and runs hap.py")
     federated_classes = {"trainable_weight", "ema_inference_weight", "non_trainable_model_state"}
     variables = [item for item in schema["variables"] if item.get("variable_class") in federated_classes]
@@ -140,7 +207,8 @@ def _build_callbacks(server_config: dict[str, Any], fed_config: dict[str, Any], 
             payload = temporary / "tensors.npz"
             np.savez(payload, **tensor_arrays)
             payload_hash = _sha(payload)
-            model_id = f"fedprox-round-{round_id:04d}-{payload_hash[:16]}"
+            objective = metadata.get("client_objective_method", "fedprox")
+            model_id = f"{objective}-round-{round_id:04d}-{payload_hash[:16]}"
             selected = [{**item, "payload_key": f"tensor_{index:05d}"} for index, item in enumerate(variables)]
             manifest = {
                 "bundle_schema_version": schema["bundle_schema_version"],
@@ -159,14 +227,24 @@ def _build_callbacks(server_config: dict[str, Any], fed_config: dict[str, Any], 
                 "checkpoint_id": model_id, "source_checkpoint_id": metadata["round_start_checkpoint_id"],
                 "model_id": model_id, "experiment_id": fed_config["experiment"]["id"],
                 "round_id": round_id, "site_id": None, "attempt_id": None,
-                "eligible_examples": int(sum(counts.values())), "mu": metadata["mu"],
+                "eligible_examples": int(metadata.get("eligible_examples", sum(counts.values()))),
+                "training_sample_counts": metadata.get("training_sample_counts"),
+                "generated_example_counts": metadata.get("generated_example_counts"),
+                "assignment_id": metadata.get("assignment_id"), "seed": metadata.get("seed"),
+                "mu": metadata.get("mu"),
                 "optimizer_state_policy": schema["optimizer_state_policy"],
                 "ema_inference_policy": schema["ema_inference_policy"],
-                "accepted_sites": accepted_sites, "aggregation_weights": counts,
-                "aggregation": "weighted_mean", "fedprox_loss_active": True,
+                "accepted_sites": accepted_sites,
+                "aggregation_weights": metadata.get("aggregation_weights", counts),
+                "aggregation_method": metadata.get("aggregation_method", "weighted_mean"),
+                "aggregation": metadata.get("aggregation_method", "weighted_mean"),
+                "client_objective_method": objective,
+                "fedprox_loss_active": objective == "fedprox",
                 "site_identity_policy": (
                     "untrusted_client_claims_single_host_cannon_smoke"
                     if server_config.get("allow_unisolated_cannon_smoke") is True
+                    else "untrusted_client_claims_single_vm_containerized_pilot"
+                    if server_config.get("allow_containerized_single_vm_claims") is True
                     else "untrusted_client_claims_single_host_brev_e2e"
                     if server_config.get("allow_untrusted_site_claims") is True
                     else "flower_proxy_allowlist"
@@ -200,6 +278,8 @@ def _build_callbacks(server_config: dict[str, Any], fed_config: dict[str, Any], 
                     "bundle_path": str(final_path)}
 
     def evaluate_final(round_id: int, committed: dict[str, Any]):
+        if defer_final_evaluation:
+            return
         if round_id != fed_config["federation"]["rounds"]:
             return
         bundle_path = Path(committed.get("bundle_path", "")).resolve(strict=True)
@@ -228,9 +308,11 @@ def run(server_config_path: Path) -> Any:
     server_config = json.loads(config_path.read_text(encoding="utf-8"))
     required = {"federation_config", "checkpoint_schema", "initial_bundle", "model_root",
                 "server_output_allowlist_root",
-                "proxy_site_allowlist", "checkpoint_validation_command", "final_evaluation_command",
+                "proxy_site_allowlist", "checkpoint_validation_command",
                 "server_address", "input_allowlist_root", "tls"}
-    optional = {"allow_untrusted_site_claims", "allow_unisolated_cannon_smoke"}
+    optional = {"allow_untrusted_site_claims", "allow_unisolated_cannon_smoke",
+                "allow_containerized_single_vm_claims", "defer_final_evaluation",
+                "final_evaluation_command"}
     if not isinstance(server_config, dict) or set(server_config) - (required | optional) or required - set(server_config):
         raise ContractError(f"server config keys must be {sorted(required)} with optional {sorted(optional)}")
     allow_untrusted_site_claims = server_config.get("allow_untrusted_site_claims", False)
@@ -239,6 +321,14 @@ def run(server_config_path: Path) -> Any:
     allow_unisolated_cannon_smoke = server_config.get("allow_unisolated_cannon_smoke", False)
     if not isinstance(allow_unisolated_cannon_smoke, bool):
         raise ContractError("allow_unisolated_cannon_smoke must be a boolean")
+    allow_containerized_claims = server_config.get("allow_containerized_single_vm_claims", False)
+    defer_final_evaluation = server_config.get("defer_final_evaluation", False)
+    if not isinstance(allow_containerized_claims, bool) or not isinstance(defer_final_evaluation, bool):
+        raise ContractError("containerized identity and deferred evaluation options must be booleans")
+    if not defer_final_evaluation and "final_evaluation_command" not in server_config:
+        raise ContractError("final_evaluation_command is required unless final evaluation is deferred")
+    if allow_containerized_claims and (allow_untrusted_site_claims or allow_unisolated_cannon_smoke):
+        raise ContractError("containerized single-VM site claims cannot be combined with unisolated smoke modes")
     if allow_unisolated_cannon_smoke and not allow_untrusted_site_claims:
         raise ContractError("Cannon single-host smoke requires explicit untrusted site claims")
     input_root = Path(server_config["input_allowlist_root"]).expanduser().resolve(strict=True)
@@ -254,8 +344,11 @@ def run(server_config_path: Path) -> Any:
         raise ContractError("server checkpoint schema hash is not canonical")
     schema["schema_hash"] = computed_schema_hash
     fed_config = load_federated_config(server_config["federation_config"])
-    if fed_config["checkpoint"]["gate_status"] != "validated" or fed_config["training"]["fedprox_hook_status"] != "validated":
-        raise ContractError("checkpoint and FedProx compatibility evidence must be validated before starting the server")
+    if fed_config["checkpoint"]["gate_status"] != "validated":
+        raise ContractError("checkpoint compatibility evidence must be validated before starting the server")
+    if ("client_objective_method" in fed_config["federation"]
+            and fed_config["training"]["fedprox_hook_status"] != "validated"):
+        raise ContractError("shared RUN1050 federated training/recovery evidence must be validated before starting the server")
     initial_bundle = Path(server_config["initial_bundle"]).resolve(strict=True)
     if not path_is_within(initial_bundle, input_root):
         raise ContractError("initial global model bundle escapes server input allowlist")
@@ -303,11 +396,36 @@ def run(server_config_path: Path) -> Any:
                 "untrusted site claims require the testing profile, an explicit single-host smoke opt-in, "
                 "a loopback server address for Cannon, and an empty proxy map"
             )
+    containerized_identity_source = "brev_e2e"
+    if allow_containerized_claims:
+        if (os.environ.get("DVFED_RUN1050_CONTAINERIZED_PILOT") != "1"
+                or fed_config["execution"]["profile"] != "production"
+                or fed_config["experiment"]["id"] != "wes_deepvariant_run1050_v1"
+                or not str(server_config["server_address"]).startswith("127.0.0.1:")
+                or proxy_map):
+            raise ContractError("containerized site claims require the explicit RUN1050 VM pilot marker, loopback, and an empty proxy map")
+        allow_untrusted_site_claims = True
+        containerized_identity_source = "containerized_single_vm_pilot"
     try:
         from flwr.common import ndarrays_to_parameters
     except ImportError as exc:
         raise ContractError("Flower is required to start the FedProx server") from exc
     committer, evaluator = _build_callbacks(server_config, fed_config, schema, computed_schema_hash)
+    round_offset = 0
+    restored = _load_latest_run_checkpoint(model_root, fed_config, schema, computed_schema_hash)
+    if restored is not None:
+        arrays, manifest, restored_path = restored
+        round_offset = int(manifest["round_id"])
+        if round_offset == int(fed_config["federation"]["rounds"]):
+            if not defer_final_evaluation:
+                evaluator(round_offset, {
+                    "checkpoint_id": manifest.get("checkpoint_id"),
+                    "checkpoint_sha256": manifest.get("payload_sha256"),
+                    "bundle_path": str(restored_path),
+                })
+            return {"status": "completed", "round_id": round_offset,
+                    "checkpoint_id": manifest.get("checkpoint_id"), "resumed": True,
+                    "evaluation_deferred": defer_final_evaluation}
     tls = server_config["tls"]
     if not isinstance(tls, dict) or set(tls) != {"root_certificate", "server_certificate", "server_private_key"}:
         raise ContractError("TLS must name the root certificate, server certificate, and private key")
@@ -325,7 +443,9 @@ def run(server_config_path: Path) -> Any:
         schema_hash=computed_schema_hash, proxy_site_allowlist=proxy_map,
         checkpoint_committer=committer, checkpoint_evaluator=evaluator,
         certificates=certificates, allow_untrusted_site_claims=allow_untrusted_site_claims,
-        untrusted_identity_source=("cannon_smoke" if allow_unisolated_cannon_smoke else "brev_e2e"),
+        untrusted_identity_source=("cannon_smoke" if allow_unisolated_cannon_smoke
+                                   else containerized_identity_source),
+        round_offset=round_offset,
     )
 
 

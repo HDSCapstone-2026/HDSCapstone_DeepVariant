@@ -89,7 +89,7 @@ def main() -> int:
     )
     if ("FEDPROX_HOOK_DEEPVARIANT_R1_10" not in source
             or "from deepvariant import fedprox_objective" not in source
-            or "if _FEDPROX_MU.value > 0:" not in source
+            or "if _FEDPROX_OBJECTIVE_METHOD.value == 'fedprox':" not in source
             or proximal_call not in source
             or "loss += tf.nn.scale_regularization_loss(proximal_loss)" not in source
             or "tf.stop_gradient(tf.identity(variable))" not in source

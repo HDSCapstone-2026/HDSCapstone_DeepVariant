@@ -8,14 +8,15 @@ from pathlib import Path
 
 import yaml
 
+from .deepvariant_federated.config import load_federated_config
 from .deepvariant_federated.flower_client import start_deepvariant_fedprox_client
-from .schemas import SILO_IDS, ContractError
+from .schemas import ContractError, validate_client_id
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--server-address", required=True)
-    parser.add_argument("--site-id", required=True, choices=SILO_IDS)
+    parser.add_argument("--site-id", required=True)
     parser.add_argument("--site-config", required=True, type=Path)
     parser.add_argument("--root-certificates", type=Path)
     args = parser.parse_args()
@@ -23,6 +24,12 @@ def main() -> int:
     if not args.server_address.strip():
         raise ContractError("server-address must be non-empty")
     site_config_data = yaml.safe_load(site_config.read_text(encoding="utf-8"))
+    if not isinstance(site_config_data, dict) or not isinstance(site_config_data.get("federation_config"), str):
+        raise ContractError("site config must identify its federation config")
+    federation_config_path = Path(site_config_data["federation_config"]).expanduser().resolve(strict=True)
+    federation_config = load_federated_config(federation_config_path)
+    configured_sites = federation_config["federation"]["sites"]
+    validate_client_id(args.site_id, "site id", allowed_ids=configured_sites)
     if (isinstance(site_config_data, dict)
             and site_config_data.get("allow_unisolated_cannon_smoke") is True):
         if os.environ.get("DVFED_CANNON_UNISOLATED_SMOKE") != "1":

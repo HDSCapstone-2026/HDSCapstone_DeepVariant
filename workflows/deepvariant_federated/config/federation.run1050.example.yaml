@@ -1,0 +1,61 @@
+# Client-safe template for one RUN1050 matrix cell. Generate a private copy for
+# each assignment/method/seed; locked-test paths and hashes live in server lock.
+experiment:
+  id: wes_deepvariant_run1050_v1
+  seed: 17
+federation:
+  sites: [S1, S2, S3, S4, S5]
+  rounds: 5
+  min_clients: 5
+  strategy: fedavg
+  aggregation: person_count_weighted_fedavg
+  mu: null
+  quorum_policy: fail_round
+  client_objective_method: fedavg
+  aggregation_method: person_count_weighted_fedavg
+  aggregation_weight_source: training_sample_count
+  assignment_id: balanced_mixed
+  expected_training_sample_counts: {S1: 200, S2: 200, S3: 200, S4: 200, S5: 200}
+execution:
+  profile: production
+  orchestrator_timeout_seconds: 86400
+  job_timeout_seconds: 172800
+training:
+  local_epochs: 1
+  batch_size: 1024
+  learning_rate: 0.0001
+  optimizer: sgd
+  momentum: 0.9
+  use_ema: true
+  ema_momentum: 0.99
+  freeze_through: mixed10
+  fedprox_hook_status: implemented
+runtime:
+  make_examples_image: nvcr.io/nvidia/clara/deepvariant_train:4.3.2-1
+  training_image: google/deepvariant:1.10.0-gpu
+  calling_image: nvcr.io/nvidia/clara/clara-parabricks:4.7.1-1
+data:
+  manifest_version: 1kgp_wes_matched_wgs_run1050_v1
+  reference_build: GRCh38
+  capture_kit: centralized_agilent_wes_default_unverified
+cohort:
+  source: 1kgp_wes_matched_wgs
+  roster_size: 1100
+  role_counts: {train: 1000, validation: 50, server_eval_test: 50}
+  family_audit_policy: waived_unverified
+  hg001_policy: not_verified_family_audit_waived
+  supported_contigs: [chr1, chr2, chr3, chr4, chr5, chr6, chr7, chr8, chr9, chr10, chr11, chr12, chr13, chr14, chr15, chr16, chr17, chr18, chr19, chr20, chr21, chr22]
+  sex_chromosome_policy: exclude_unless_sample_specific_support_is_validated
+  validation_policy: fixed_final_checkpoint_monitoring_only
+checkpoint:
+  schema_version: "1.0.0"
+  gate_status: blocked
+  initialization_role: official_deepvariant_1.10.0_wes
+evaluation:
+  validation_manifest: /RUN1050_PRIVATE_ROOT/validation_manifest.csv
+  eval_every_round: false
+  happy_version: "0.3.14"
+  engine: vcfeval
+storage:
+  experiment_root: /RUN1050_PRIVATE_ROOT/experiment
+  scratch_root: /RUN1050_PRIVATE_ROOT/scratch
