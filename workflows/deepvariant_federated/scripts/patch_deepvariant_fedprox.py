@@ -209,6 +209,7 @@ def _fedprox_load_round_start(model):
 
 def _fedprox_write_update(model, ema_model, variables, metrics):
   import numpy as np
+  import math
   if not _FEDPROX_UPDATE_NPZ.value or not _FEDPROX_METRICS_JSON.value:
     raise ValueError('FedProx update and metrics output paths are required')
   raw_variables = {_fedprox_variable_name(var): var for var in model.variables}
@@ -232,13 +233,45 @@ def _fedprox_write_update(model, ema_model, variables, metrics):
     arrays[f'tensor_{index:05d}'] = np.asarray(variable.numpy())
   np.savez(_FEDPROX_UPDATE_NPZ.value, **arrays)
   method = _FEDPROX_OBJECTIVE_METHOD.value
+  resumed_at_completed_local_steps = bool(
+      metrics.pop('resumed_at_completed_local_steps', False))
+  checkpoint_dir = metrics.pop('checkpoint_dir', None)
+  validation_metric_index = int(metrics.pop('validation_metric_index', -1))
+  train_loss = float(_FEDPROX_LAST_TRAIN_LOSS)
+  validation_loss = float(_FEDPROX_LAST_VALIDATION_LOSS)
+  proximal_penalty = (
+      float(_FEDPROX_LAST_PROXIMAL_LOSS.numpy()) if method == 'fedprox' else None)
+  if resumed_at_completed_local_steps:
+    # A completed checkpoint contains the exact model update, but DeepVariant
+    # resets its rolling train metric before writing that checkpoint. The
+    # restarted process also has no last optimizer-step proximal value. Mark
+    # these diagnostics unavailable instead of inventing values.
+    train_loss = None
+    proximal_penalty = None
+    if not math.isfinite(validation_loss):
+      checkpoint = tf.train.latest_checkpoint(checkpoint_dir) if checkpoint_dir else None
+      if not checkpoint:
+        raise ValueError('completed-checkpoint recovery has no readable checkpoint')
+      reader = tf.train.load_checkpoint(checkpoint)
+      # The caller supplies the metric index because this helper intentionally
+      # does not depend on DeepVariant's mutable training-state object.
+      if validation_metric_index < 0:
+        raise ValueError('completed-checkpoint recovery omitted validation metric index')
+      metric_prefix = 'tune_metrics/%d' % validation_metric_index
+      total = float(reader.get_tensor(metric_prefix + '/total/.ATTRIBUTES/VARIABLE_VALUE'))
+      count = float(reader.get_tensor(metric_prefix + '/count/.ATTRIBUTES/VARIABLE_VALUE'))
+      if count <= 0 or not math.isfinite(total / count):
+        raise ValueError('completed checkpoint has no finite validation metric')
+      validation_loss = total / count
+  metrics['training_metric_status'] = (
+      'completed_checkpoint_resume_diagnostics_unavailable'
+      if resumed_at_completed_local_steps else 'observed_during_training')
   metrics['client_objective_method'] = method
   metrics['fedprox_loss_active'] = method == 'fedprox'
   metrics['fedprox_mu'] = float(_FEDPROX_MU.value) if method == 'fedprox' else None
-  metrics['train_loss'] = float(_FEDPROX_LAST_TRAIN_LOSS)
-  metrics['validation_loss'] = float(_FEDPROX_LAST_VALIDATION_LOSS)
-  metrics['proximal_penalty_last_step'] = (
-      float(_FEDPROX_LAST_PROXIMAL_LOSS.numpy()) if method == 'fedprox' else None)
+  metrics['train_loss'] = train_loss
+  metrics['validation_loss'] = validation_loss
+  metrics['proximal_penalty_last_step'] = proximal_penalty
   metrics['freeze_through'] = _FEDPROX_FREEZE_THROUGH.value
   metrics['trainable_layer_count'] = int(sum(layer.trainable for layer in model.layers))
   metrics['trainable_layer_names'] = [layer.name for layer in model.layers if layer.trainable]
@@ -469,12 +502,20 @@ def patch(source: str) -> str:
       # pinned DeepVariant/Keras stack can fail serializing the InceptionV3
       # model after training has already completed successfully.
       logging.info('Skipping SavedModel export for federated tensor update')
+    if config.use_ema:
+      # A resume from an already-completed checkpoint skips the ordinary final
+      # tune block where DeepVariant refreshes the EMA inference model. Preserve
+      # the same final raw-model snapshot that DeepVariant would have used.
+      ema_model.set_weights(model.get_weights())
     _fedprox_write_update(
         model, ema_model, fedprox_variables,
         {'global_step': int(state.global_step.numpy()),
          'train_examples': int(train_dataset_config.num_examples),
          'num_epochs': int(config.num_epochs),
-         'steps_per_epoch': int(steps_per_epoch)},
+         'steps_per_epoch': int(steps_per_epoch),
+         'resumed_at_completed_local_steps': bool(federated_resume_steps >= num_train_steps),
+         'checkpoint_dir': use_checkpoint_path,
+         'validation_metric_index': len(state.tune_metrics) - 1},
     )
 """
     source = source.replace(SAVE_ANCHOR, save_patch, 1)
@@ -535,7 +576,7 @@ def main() -> int:
     objective_payload = objective_target.read_bytes()
     args.metadata.parent.mkdir(parents=True, exist_ok=True)
     args.metadata.write_text(json.dumps({
-        "hook": "deepvariant-r1.10-federated-objectives-resume-v2",
+        "hook": "deepvariant-r1.10-federated-objectives-resume-v3",
         "upstream_train_py_sha256": digest(original.encode()),
         "patched_train_py_sha256": digest(payload),
         "proximal_objective_py_sha256": digest(objective_payload),
@@ -548,6 +589,7 @@ def main() -> int:
         "fedavg_behavior": "ordinary DeepVariant task loss with no proximal term",
         "fedprox_behavior": "task loss plus proximal penalty against immutable round-start trainable weights",
         "saved_model_export_policy": "skip_when_federated_tensor_update_is_requested",
+        "ema_finalization_policy": "refresh_ema_model_from_final_raw_model_before_federated_update",
         "checkpoint_save_policy": "preserve_verified_resume_checkpoint_until_first_completed_optimizer_step",
         "resume_policy": "restore model, optimizer, EMA optimizer slots, global step, and metrics; deterministic input replay",
         "checkpoint_retention": 2,

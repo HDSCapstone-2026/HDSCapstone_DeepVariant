@@ -303,15 +303,31 @@ def build_fedprox_strategy(
                     raise ContractError("clients trained different DeepVariant layer/variable sets")
                 try:
                     reported_learning_rate = float(metrics.get("learning_rate", -1))
-                    train_loss = float(metrics["train_loss"])
                     validation_loss = float(metrics["validation_loss"])
-                    proximal_penalty = float(metrics["proximal_penalty_last_step"])
                     update_norm = float(metrics["update_norm"])
                 except (KeyError, TypeError, ValueError) as exc:
                     raise ContractError(f"site {site_id} omitted required scalar training metrics") from exc
+                training_metric_status = metrics.get("training_metric_status", "observed_during_training")
+                if training_metric_status == "completed_checkpoint_resume_diagnostics_unavailable":
+                    if (metrics.get("train_loss") is not None
+                            or metrics.get("proximal_penalty_last_step") is not None
+                            or not np.isclose(completed_epochs, local_epochs, rtol=0, atol=1e-9)):
+                        raise ContractError(f"site {site_id} reported inconsistent completed-checkpoint metric recovery")
+                    train_loss = proximal_penalty = None
+                elif training_metric_status == "observed_during_training":
+                    try:
+                        train_loss = float(metrics["train_loss"])
+                        proximal_penalty = float(metrics["proximal_penalty_last_step"])
+                    except (KeyError, TypeError, ValueError) as exc:
+                        raise ContractError(f"site {site_id} omitted observed FedProx diagnostics") from exc
+                    if not np.isfinite([train_loss, proximal_penalty]).all() or proximal_penalty < 0:
+                        raise ContractError(f"site {site_id} returned invalid FedProx diagnostics")
+                else:
+                    raise ContractError(f"site {site_id} returned an unsupported training-metric status")
                 if (not np.isclose(reported_learning_rate, learning_rate, rtol=0.0, atol=1e-15)
-                        or not np.isfinite([train_loss, validation_loss, proximal_penalty, update_norm]).all()
-                        or proximal_penalty < 0 or update_norm < 0):
+                        or not np.isfinite([validation_loss, update_norm]).all()
+                        or (train_loss is not None and not np.isfinite(train_loss))
+                        or update_norm < 0):
                     raise ContractError(f"site {site_id} returned invalid learning-rate or training metrics")
                 arrays = parameters_to_ndarrays(fit_result.parameters)
                 if len(arrays) != len(entries):
@@ -342,6 +358,7 @@ def build_fedprox_strategy(
                                        "mu": mu, "round_start_checkpoint_id": expected_start,
                                        "train_loss": train_loss, "validation_loss": validation_loss,
                                        "proximal_penalty_last_step": proximal_penalty,
+                                       "training_metric_status": training_metric_status,
                                        "update_norm": update_norm})
             if set(accepted_sites) - set(sites):
                 raise ContractError("round accepted a site outside the configured federation")
@@ -572,14 +589,28 @@ def build_run1050_strategy(
                     local_steps = int(metrics.get("local_steps", 0))
                     completed_epochs = float(metrics.get("local_epochs_completed", 0.0))
                     reported_lr = float(metrics.get("learning_rate", -1))
-                    train_loss = float(metrics["train_loss"])
                     validation_loss = float(metrics["validation_loss"])
                     update_norm = float(metrics["update_norm"])
                 except (KeyError, TypeError, ValueError) as exc:
                     raise ContractError(f"client {site_id} omitted required training metrics") from exc
+                training_metric_status = metrics.get("training_metric_status", "observed_during_training")
+                if training_metric_status == "completed_checkpoint_resume_diagnostics_unavailable":
+                    if (metrics.get("train_loss") is not None
+                            or not np.isclose(completed_epochs, local_epochs, rtol=0, atol=1e-9)):
+                        raise ContractError(f"client {site_id} reported inconsistent completed-checkpoint metric recovery")
+                    train_loss = None
+                elif training_metric_status == "observed_during_training":
+                    try:
+                        train_loss = float(metrics["train_loss"])
+                    except (KeyError, TypeError, ValueError) as exc:
+                        raise ContractError(f"client {site_id} omitted observed training loss") from exc
+                    if not np.isfinite(train_loss):
+                        raise ContractError(f"client {site_id} returned non-finite training loss")
+                else:
+                    raise ContractError(f"client {site_id} returned an unsupported training-metric status")
                 if (local_steps < 1 or not 0 < completed_epochs <= local_epochs
                         or not np.isclose(reported_lr, learning_rate, rtol=0, atol=1e-15)
-                        or not np.isfinite([train_loss, validation_loss, update_norm]).all()
+                        or not np.isfinite([validation_loss, update_norm]).all()
                         or update_norm < 0):
                     raise ContractError(f"client {site_id} returned invalid training progress or metrics")
                 try:
@@ -616,6 +647,7 @@ def build_run1050_strategy(
                                      "eligible_examples": generated, "local_steps": local_steps,
                                      "local_epochs_completed": completed_epochs,
                                      "train_loss": train_loss, "validation_loss": validation_loss,
+                                     "training_metric_status": training_metric_status,
                                      "update_norm": update_norm})
 
             aggregate, weights = person_count_weighted_mean(client_updates)

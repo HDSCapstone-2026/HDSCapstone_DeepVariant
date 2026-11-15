@@ -27,7 +27,19 @@
     "local_steps": {"type": "integer", "minimum": 0},
     "optimizer": {"type": "string"},
     "learning_rate": {"type": "number", "exclusiveMinimum": 0},
-    "train_metrics": {"type": "object", "additionalProperties": {"type": "number"}},
+    "train_metrics": {
+      "type": "object",
+      "properties": {
+        "loss": {"type": ["number", "null"]},
+        "status": {
+          "enum": [
+            "observed_during_training",
+            "completed_checkpoint_resume_diagnostics_unavailable"
+          ]
+        }
+      },
+      "additionalProperties": {"type": "number"}
+    },
     "validation_metrics": {"type": "object", "additionalProperties": {"type": "number"}},
     "update_norm": {"type": ["number", "null"], "minimum": 0},
     "error": {"type": ["string", "null"]},

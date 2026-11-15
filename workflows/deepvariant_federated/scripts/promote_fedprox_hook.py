@@ -76,6 +76,7 @@ def main() -> int:
             or evidence.get("freeze_through") != config["training"]["freeze_through"]
             or evidence.get("freeze_policy") != "centralized_train_frozen_layer_flags_and_ema_clone_policy"
             or evidence.get("saved_model_export_policy") != "skip_when_federated_tensor_update_is_requested"
+            or evidence.get("ema_finalization_policy") != "refresh_ema_model_from_final_raw_model_before_federated_update"
             or evidence.get("checkpoint_save_policy") != "preserve_verified_resume_checkpoint_until_first_completed_optimizer_step"
             or evidence.get("training_image_sha256") != schema.get("container_image_digest", "").removeprefix("sha256:")):
         raise SystemExit("FedProx objective evidence is bound to a different checkpoint, config, or image")

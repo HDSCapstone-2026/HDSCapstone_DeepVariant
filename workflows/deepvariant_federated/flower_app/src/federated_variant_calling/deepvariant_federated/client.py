@@ -836,12 +836,16 @@ def run_deepvariant_fedprox_client(
         "trainable_variable_count": int(update_metrics["trainable_variable_count"]),
         "trainable_variable_names_json": json.dumps(update_metrics["trainable_variable_names"], separators=(",", ":")),
         "learning_rate": float(update_metrics["learning_rate"]), "batch_size": int(update_metrics["batch_size"]),
-        "train_loss": float(update_metrics["train_loss"]),
+        "training_metric_status": str(update_metrics.get("training_metric_status", "observed_during_training")),
+        "proximal_penalty_status": str(update_metrics.get("proximal_penalty_status", "not_applicable")),
         "validation_loss": float(update_metrics["validation_loss"]),
         "update_norm": float(update_metrics["update_norm"]),
     }
+    if update_metrics.get("train_loss") is not None:
+        response_metrics["train_loss"] = float(update_metrics["train_loss"])
     if objective == "fedprox":
-        response_metrics["proximal_penalty_last_step"] = float(update_metrics["proximal_penalty_last_step"])
+        if update_metrics.get("proximal_penalty_last_step") is not None:
+            response_metrics["proximal_penalty_last_step"] = float(update_metrics["proximal_penalty_last_step"])
     attempt_request = json.loads((attempt_root / "request.json").read_text(encoding="utf-8"))
     write_terminal_status(attempt_root, {
         "status": "completed", "experiment_id": experiment_id, "site_id": trusted_site_id,
@@ -856,7 +860,10 @@ def run_deepvariant_fedprox_client(
         "eligible_examples": int(update_manifest["eligible_examples"]), "mu": mu,
         "local_epochs": int(update_metrics["local_epochs"]), "local_steps": int(update_metrics["local_steps"]),
         "optimizer": update_metrics["optimizer"], "learning_rate": float(update_metrics["learning_rate"]),
-        "train_metrics": {"loss": float(update_metrics["train_loss"])},
+        "train_metrics": {
+            "loss": (float(update_metrics["train_loss"]) if update_metrics.get("train_loss") is not None else None),
+            "status": response_metrics["training_metric_status"],
+        },
         "validation_metrics": {"loss": float(update_metrics["validation_loss"])},
         "update_norm": float(update_metrics["update_norm"]),
     })

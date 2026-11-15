@@ -109,12 +109,27 @@ def main() -> int:
     local_epochs_completed = float(trainer.get("local_epochs_completed", float("nan")))
     if not math.isfinite(local_epochs_completed) or not 0 < local_epochs_completed <= args.expected_epochs:
         raise SystemExit("actual local epoch progress is invalid")
-    train_loss = float(trainer["train_loss"])
+    training_metric_status = trainer.get("training_metric_status", "observed_during_training")
+    if training_metric_status not in (
+            "observed_during_training",
+            "completed_checkpoint_resume_diagnostics_unavailable"):
+        raise SystemExit("trainer reported an unsupported training-metric recovery status")
+    completed_checkpoint_recovery = (
+        training_metric_status == "completed_checkpoint_resume_diagnostics_unavailable")
+    train_loss_raw = trainer.get("train_loss")
+    train_loss = float(train_loss_raw) if train_loss_raw is not None else None
     validation_loss = float(trainer["validation_loss"])
     proximal_raw = trainer.get("proximal_penalty_last_step")
-    proximal_penalty = float(proximal_raw) if expected_prox else None
-    if (not math.isfinite(train_loss) or not math.isfinite(validation_loss)
-            or (expected_prox and (not math.isfinite(proximal_penalty) or proximal_penalty < 0))):
+    proximal_penalty = float(proximal_raw) if expected_prox and proximal_raw is not None else None
+    if completed_checkpoint_recovery:
+        if (train_loss is not None or (expected_prox and proximal_raw is not None)
+                or not math.isclose(local_epochs_completed, args.expected_epochs, rel_tol=0, abs_tol=1e-9)):
+            raise SystemExit("completed-checkpoint recovery diagnostics are inconsistent with full local training")
+    elif (train_loss is None or not math.isfinite(train_loss)
+          or (expected_prox and (proximal_penalty is None or not math.isfinite(proximal_penalty)
+                                 or proximal_penalty < 0))):
+        raise SystemExit("trainer metrics are missing or non-finite")
+    if not math.isfinite(validation_loss):
         raise SystemExit("trainer metrics are missing or non-finite")
 
     local = np.load(args.update_npz, allow_pickle=False)
@@ -202,8 +217,13 @@ def main() -> int:
         "compatibility_gate": schema.get("compatibility_gate", {}),
         "metrics": {
             "train_loss": train_loss,
+            "training_metric_status": training_metric_status,
             "validation_loss": validation_loss,
             "proximal_penalty_last_step": proximal_penalty,
+            "proximal_penalty_status": (
+                "not_applicable" if not expected_prox else
+                "unavailable_after_completed_checkpoint_resume" if completed_checkpoint_recovery else
+                "observed_during_training"),
             "local_epochs": int(trainer["local_epochs"]),
             "local_epochs_completed": local_epochs_completed,
             "local_steps": int(trainer["local_steps"]),
