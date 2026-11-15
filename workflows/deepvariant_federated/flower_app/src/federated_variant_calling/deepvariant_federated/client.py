@@ -872,7 +872,7 @@ def run_deepvariant_fedprox_client(
     if prior_status.get("status") == "completed":
         # Replaying a previously completed attempt after a server recovery must
         # return its durable update without rewriting its immutable terminal record.
-        immutable_fields = tuple(terminal_status)
+        immutable_fields = tuple(key for key in terminal_status if key != "finished_at")
         mismatched = [key for key in immutable_fields
                       if prior_status.get(key) != terminal_status[key]]
         if mismatched:
