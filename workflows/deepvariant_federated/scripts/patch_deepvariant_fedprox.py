@@ -458,7 +458,15 @@ def patch(source: str) -> str:
         _FEDPROX_LAST_VALIDATION_LOSS = float(state.tune_metrics[-1].result().numpy())
 """
     source = source.replace(TUNE_METRIC_WRITE_ANCHOR, tune_capture, 1)
-    save_patch = SAVE_ANCHOR + """    _fedprox_write_update(
+    save_patch = """    if not _FEDPROX_UPDATE_NPZ.value:
+      model.save(use_checkpoint_path, save_format='tf')
+    else:
+      # Federated clients publish the schema-checked tensor update below; they
+      # do not consume a SavedModel. Skip this optional export because the
+      # pinned DeepVariant/Keras stack can fail serializing the InceptionV3
+      # model after training has already completed successfully.
+      logging.info('Skipping SavedModel export for federated tensor update')
+    _fedprox_write_update(
         model, ema_model, fedprox_variables,
         {'global_step': int(state.global_step.numpy()),
          'train_examples': int(train_dataset_config.num_examples),
@@ -536,6 +544,7 @@ def main() -> int:
         "local_step_policy": "execute_all_remaining_steps_in_final_iteration",
         "fedavg_behavior": "ordinary DeepVariant task loss with no proximal term",
         "fedprox_behavior": "task loss plus proximal penalty against immutable round-start trainable weights",
+        "saved_model_export_policy": "skip_when_federated_tensor_update_is_requested",
         "resume_policy": "restore model, optimizer, EMA optimizer slots, global step, and metrics; deterministic input replay",
         "checkpoint_retention": 2,
     }, sort_keys=True, indent=2) + "\n", encoding="utf-8")
