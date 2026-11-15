@@ -96,7 +96,10 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def link_or_copy(source: Path, destination: Path) -> None:
+def link_or_copy(source: Path, destination: Path, *, prefer_symlink: bool = False) -> None:
+    if prefer_symlink:
+        destination.symlink_to(source)
+        return
     try:
         destination.hardlink_to(source)
     except OSError:
@@ -235,7 +238,7 @@ def main() -> int:
                     raise SystemExit(f"expected four complete train shards for {sample}, found {len(shards)}")
                 for shard in shards:
                     destination = target_dir / f"train.{sample}.{shard.name}"
-                    link_or_copy(shard, destination)
+                    link_or_copy(shard, destination, prefer_symlink=cached_examples_only)
                     examples.append(destination)
         elif role == "tune" and reuse_validation_dir is not None:
             expected_samples = {re.sub(r"[^A-Za-z0-9_.-]", "_", sample_id) for sample_id in grouped}
@@ -284,7 +287,7 @@ def main() -> int:
                             or record.get("sha256") != sha256_file(shard)):
                         raise SystemExit(f"validation shard checksum or size mismatch: {shard}")
                     destination = target_dir / shard.name
-                    link_or_copy(shard, destination)
+                    link_or_copy(shard, destination, prefer_symlink=cached_examples_only)
                     examples.append(destination)
                 if not shards or set(shard_indices) != set(range(shard_count or 0)):
                     raise SystemExit(f"incomplete validation shards for {sample}")
@@ -349,7 +352,7 @@ def main() -> int:
                     continue
                 sample = shard.parent.name
                 destination = target_dir / f"{role}.{sample}.{shard.name}"
-                link_or_copy(shard, destination)
+                link_or_copy(shard, destination, prefer_symlink=cached_examples_only)
                 direct_examples.append(destination)
             examples = direct_examples
             num_examples = count_tfrecord_examples(examples)

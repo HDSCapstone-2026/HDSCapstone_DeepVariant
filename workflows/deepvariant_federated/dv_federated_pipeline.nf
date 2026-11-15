@@ -266,7 +266,7 @@ process DeepVariantFedProxTrain {
 
     export PYTHONPATH=\${DEEPVARIANT_IMPORT_ROOT}:\${PYTHONPATH:-}
     export TF_CPP_MIN_LOG_LEVEL=2
-    ${singularity_executable} exec --nv --containall --no-home --cleanenv --bind \$(pwd):\$(pwd),${projectDir}/scripts:${projectDir}/scripts:ro,\${TRAIN_DATASETS_PATH}:\${TRAIN_DATASETS_PATH}:ro,\${TUNE_DATASETS_PATH}:\${TUNE_DATASETS_PATH}:ro,\${DV_CONFIG_PATH}:\${DV_CONFIG_PATH}:ro,\${CHECKPOINT_INDEX_PATH}:\${CHECKPOINT_INDEX_PATH}:ro,\${CHECKPOINT_DATA_PATH}:\${CHECKPOINT_DATA_PATH}:ro,\${ATTEMPT_ROOT_PATH}:\${ATTEMPT_ROOT_PATH} ${training_image} \\
+    ${singularity_executable} exec --nv --containall --no-home --cleanenv --bind \$(pwd):\$(pwd),${projectDir}/scripts:${projectDir}/scripts:ro,/inputs:/inputs:ro,\${TRAIN_DATASETS_PATH}:\${TRAIN_DATASETS_PATH}:ro,\${TUNE_DATASETS_PATH}:\${TUNE_DATASETS_PATH}:ro,\${DV_CONFIG_PATH}:\${DV_CONFIG_PATH}:ro,\${CHECKPOINT_INDEX_PATH}:\${CHECKPOINT_INDEX_PATH}:ro,\${CHECKPOINT_DATA_PATH}:\${CHECKPOINT_DATA_PATH}:ro,\${ATTEMPT_ROOT_PATH}:\${ATTEMPT_ROOT_PATH} ${training_image} \\
       env PYTHONPATH=\${DEEPVARIANT_IMPORT_ROOT} DVFED_SEED=${federated_seed} \\
       python3 \${PATCHED_TRAIN_PY} \\
         --config=${dv_config}:exome \\
