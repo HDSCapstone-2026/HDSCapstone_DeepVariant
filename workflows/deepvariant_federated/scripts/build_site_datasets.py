@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import csv
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import gzip
 import json
@@ -62,30 +63,34 @@ def _skip_exact(stream, size: int, label: str) -> None:
         remaining -= len(chunk)
 
 
-def count_tfrecord_examples(paths: list[Path]) -> int:
-    """Count framed records without running the expensive external shuffle."""
-    total = 0
-    for path in paths:
-        count = 0
-        try:
-            with gzip.open(path, "rb") as stream:
-                while True:
-                    length_bytes = stream.read(8)
-                    if not length_bytes:
-                        break
-                    if len(length_bytes) != 8:
-                        raise SystemExit(f"truncated TFRecord length in {path}")
-                    _skip_exact(stream, 4, str(path))  # length CRC
-                    payload_size = struct.unpack("<Q", length_bytes)[0]
-                    _skip_exact(stream, payload_size, str(path))
-                    _skip_exact(stream, 4, str(path))  # payload CRC
-                    count += 1
-        except (OSError, EOFError) as exc:
-            raise SystemExit(f"could not read TFRecord shard {path}: {exc}") from exc
-        if count < 1:
-            raise SystemExit(f"TFRecord shard contains no examples: {path}")
-        total += count
-    return total
+def _count_tfrecord_shard(path: Path) -> int:
+    count = 0
+    try:
+        with gzip.open(path, "rb") as stream:
+            while True:
+                length_bytes = stream.read(8)
+                if not length_bytes:
+                    break
+                if len(length_bytes) != 8:
+                    raise SystemExit(f"truncated TFRecord length in {path}")
+                _skip_exact(stream, 4, str(path))  # length CRC
+                payload_size = struct.unpack("<Q", length_bytes)[0]
+                _skip_exact(stream, payload_size, str(path))
+                _skip_exact(stream, 4, str(path))  # payload CRC
+                count += 1
+    except (OSError, EOFError) as exc:
+        raise SystemExit(f"could not read TFRecord shard {path}: {exc}") from exc
+    if count < 1:
+        raise SystemExit(f"TFRecord shard contains no examples: {path}")
+    return count
+
+
+def count_tfrecord_examples(paths: list[Path], *, workers: int = 1) -> int:
+    """Count framed records in parallel without running the external shuffle."""
+    if not paths:
+        return 0
+    with ThreadPoolExecutor(max_workers=max(1, min(workers, len(paths)))) as pool:
+        return sum(pool.map(_count_tfrecord_shard, paths))
 
 
 def sha256_file(path: Path) -> str:
@@ -297,7 +302,7 @@ def main() -> int:
             if (f'name: "{args.site_id}_tune"' not in source_config or not match_examples
                     or int(match_examples.group(1)) != expected_count):
                 raise SystemExit("reused validation dataset config does not match its provenance manifest")
-            if count_tfrecord_examples(examples) != expected_count:
+            if count_tfrecord_examples(examples, workers=args.threads) != expected_count:
                 raise SystemExit("reused validation TFRecord count differs from its provenance manifest")
         else:
             for sample_id, group in grouped.items():
@@ -355,7 +360,7 @@ def main() -> int:
                 link_or_copy(shard, destination, prefer_symlink=cached_examples_only)
                 direct_examples.append(destination)
             examples = direct_examples
-            num_examples = count_tfrecord_examples(examples)
+            num_examples = count_tfrecord_examples(examples, workers=args.threads)
             record_pattern = target_dir / f"{role}*.tfrecord-*-of-*.gz"
             dataset_config.write_text(
                 f'name: "{args.site_id}_{role}"\n'
