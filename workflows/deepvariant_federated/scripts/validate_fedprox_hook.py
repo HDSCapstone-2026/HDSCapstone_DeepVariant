@@ -101,6 +101,8 @@ def main() -> int:
             or metadata.get("freeze_policy") != "centralized_train_frozen_layer_flags_and_ema_clone_policy"
             or metadata.get("local_step_policy") != "execute_all_remaining_steps_in_final_iteration"
             or metadata.get("saved_model_export_policy") != "skip_when_federated_tensor_update_is_requested"
+            or metadata.get("checkpoint_save_policy") != "preserve_verified_resume_checkpoint_until_first_completed_optimizer_step"
+            or "if train_step > federated_resume_steps:" not in source
             or "if not _FEDPROX_UPDATE_NPZ.value:" not in source
             or "logging.info('Skipping SavedModel export for federated tensor update')" not in source
             or metadata.get("patched_train_py_sha256") != expected_train_hash
@@ -160,6 +162,7 @@ def main() -> int:
         "freeze_policy": "centralized_train_frozen_layer_flags_and_ema_clone_policy",
         "local_step_policy": "execute_all_remaining_steps_in_final_iteration",
         "saved_model_export_policy": "skip_when_federated_tensor_update_is_requested",
+        "checkpoint_save_policy": "preserve_verified_resume_checkpoint_until_first_completed_optimizer_step",
         "patched_train_py_sha256": expected_train_hash,
         "proximal_objective_py_sha256": expected_objective_hash,
         "mu": mu,

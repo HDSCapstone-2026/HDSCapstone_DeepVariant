@@ -402,7 +402,10 @@ def patch(source: str) -> str:
     # every remaining step in the final iteration instead.
     source = source.replace(LAST_STEP_COUNT_ANCHOR, "n_steps_iter = num_train_steps - train_step", 1)
     source = source.replace(TRAIN_LOOP_ANCHOR, TRAIN_LOOP_ANCHOR +
-        "        _federated_record_checkpoint(ckpt_manager, state, experiment_dir)\n", 1)
+        "        # Do not overwrite the verified resume checkpoint before TensorFlow\n"
+        "        # has restored deferred optimizer slots on the first resumed step.\n"
+        "        if train_step > federated_resume_steps:\n"
+        "          _federated_record_checkpoint(ckpt_manager, state, experiment_dir)\n", 1)
     source, checkpoint_saves = re.subn(
         r"^(?P<indent> +)ckpt_manager\.save\(train_step, options=_CHECKPOINT_OPTIONS\)$",
         r"\g<indent>_federated_record_checkpoint(ckpt_manager, state, experiment_dir)",
@@ -545,6 +548,7 @@ def main() -> int:
         "fedavg_behavior": "ordinary DeepVariant task loss with no proximal term",
         "fedprox_behavior": "task loss plus proximal penalty against immutable round-start trainable weights",
         "saved_model_export_policy": "skip_when_federated_tensor_update_is_requested",
+        "checkpoint_save_policy": "preserve_verified_resume_checkpoint_until_first_completed_optimizer_step",
         "resume_policy": "restore model, optimizer, EMA optimizer slots, global step, and metrics; deterministic input replay",
         "checkpoint_retention": 2,
     }, sort_keys=True, indent=2) + "\n", encoding="utf-8")
