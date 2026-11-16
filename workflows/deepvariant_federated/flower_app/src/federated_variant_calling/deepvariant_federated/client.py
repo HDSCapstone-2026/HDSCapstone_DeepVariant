@@ -185,6 +185,7 @@ def _verify_containerized_site_mount(local_cfg: dict[str, Any], site_id: str) ->
     if not isinstance(mounts, list) or not mounts:
         raise ContractError("containerized site mount contract has no input mounts")
     seen_roles: set[str] = set()
+    input_digests: dict[str, str] = {}
     for mount in mounts:
         if (not isinstance(mount, dict) or mount.get("read_only") not in {True, "true"}
                 or mount.get("mount_type") != "directory"
@@ -194,6 +195,12 @@ def _verify_containerized_site_mount(local_cfg: dict[str, Any], site_id: str) ->
         if not target.is_dir():
             raise ContractError(f"containerized site input mount is absent: {target}")
         seen_roles.add(str(mount.get("role", "")))
+        role = str(mount.get("role", ""))
+        if role in {"cached_train_shards", "cached_validation_shards"}:
+            digest = mount.get("sha256")
+            if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                raise ContractError(f"containerized {role} mount lacks its frozen SHA-256 digest")
+            input_digests[role] = digest
     required_roles = {"client_manifests", "site_local_audit", "cached_train_shards",
                       "cached_validation_shards", "base_checkpoint_index", "base_checkpoint_data",
                       "example_info", "checkpoint_schema", "dv_config", "reference",
@@ -202,7 +209,8 @@ def _verify_containerized_site_mount(local_cfg: dict[str, Any], site_id: str) ->
         raise ContractError(f"containerized site mount contract lacks roles: {sorted(required_roles - seen_roles)}")
     return {"status": "passed", "site_id": site_id,
             "mount_contract_sha256": sha256_file(contract_path),
-            "isolation_probe_sha256": sha256_file(proof_path)}
+            "isolation_probe_sha256": sha256_file(proof_path),
+            "cached_shard_digests": input_digests}
 
 
 def _record_storage_preflight_failure(
@@ -492,6 +500,10 @@ def run_deepvariant_fedprox_client(
         local_cfg["containerized_isolation_check"] = _verify_containerized_site_mount(
             local_cfg, trusted_site_id,
         )
+    gpu_slot_gate_enabled = local_cfg.get("gpu_slot_gate_enabled", False)
+    if (not isinstance(gpu_slot_gate_enabled, bool)
+            or (gpu_slot_gate_enabled and trusted_site_id != "S5")):
+        raise ContractError("the RUN1050 GPU slot gate may be enabled only for S5")
     shared_root = Path(local_cfg["shared_checkpoint_root"]).expanduser().resolve(strict=False)
     output_site_root = Path(local_cfg["output_allowlist_root"]).expanduser().resolve(strict=False)
     experiment_root = Path(local_cfg["experiment_root"]).expanduser().resolve(strict=False)
@@ -605,23 +617,37 @@ def run_deepvariant_fedprox_client(
             raise ContractError(f"site runtime {name} is missing or escapes its runtime allowlist")
         runtime_paths[name] = str(resolved)
 
-    input_hashes = {"train_manifest": sha256_file(train_manifest),
-                    "validation_manifest": sha256_file(validation_manifest),
-                    "reference": sha256_file(reference),
-                    "parabricks_reference": sha256_file(parabricks_reference),
-                    "checkpoint_schema": sha256_file(schema_path),
-                    "dv_config": sha256_file(dv_config),
-                    "example_info": sha256_file(example_info)}
-    input_hashes["base_checkpoint_index"] = sha256_file(base_index)
-    input_hashes["base_checkpoint_data"] = sha256_file(base_data)
+    input_hashes = {"train_manifest": _cached_sha256(train_manifest),
+                    "validation_manifest": _cached_sha256(validation_manifest),
+                    "reference": _cached_sha256(reference),
+                    "parabricks_reference": _cached_sha256(parabricks_reference),
+                    "checkpoint_schema": _cached_sha256(schema_path),
+                    "dv_config": _cached_sha256(dv_config),
+                    "example_info": _cached_sha256(example_info)}
+    input_hashes["base_checkpoint_index"] = _cached_sha256(base_index)
+    input_hashes["base_checkpoint_data"] = _cached_sha256(base_data)
     for runtime_name, runtime_path in runtime_paths.items():
         input_hashes[f"runtime_{runtime_name}"] = _cached_sha256(Path(runtime_path))
     for audit_name, audit_path in audit_paths.items():
         input_hashes[audit_name] = sha256_file(audit_path)
+    cached_shard_digests = local_cfg.get("containerized_isolation_check", {}).get(
+        "cached_shard_digests", {})
     if reuse_train_examples_dir is not None:
-        input_hashes["reuse_train_examples"] = _directory_hash(reuse_train_examples_dir)
+        if containerized_site_execution:
+            digest = cached_shard_digests.get("cached_train_shards")
+            if not isinstance(digest, str):
+                raise ContractError("containerized site mount lacks its audited training-shard digest")
+            input_hashes["reuse_train_examples"] = digest
+        else:
+            input_hashes["reuse_train_examples"] = _directory_hash(reuse_train_examples_dir)
     if reuse_validation_examples_dir is not None:
-        input_hashes["reuse_validation_examples"] = _directory_hash(reuse_validation_examples_dir)
+        if containerized_site_execution:
+            digest = cached_shard_digests.get("cached_validation_shards")
+            if not isinstance(digest, str):
+                raise ContractError("containerized site mount lacks its audited tune-shard digest")
+            input_hashes["reuse_validation_examples"] = digest
+        else:
+            input_hashes["reuse_validation_examples"] = _directory_hash(reuse_validation_examples_dir)
     if reuse_validation_examples_dir is not None:
         reuse_validation_manifest = reuse_validation_examples_dir / "validation_examples_manifest.json"
         if not reuse_validation_manifest.is_file():
@@ -639,7 +665,7 @@ def run_deepvariant_fedprox_client(
         if (reuse_validation_provenance.get("site_id") != trusted_site_id
                 or reuse_validation_provenance.get("reference_build") != fed_config["data"]["reference_build"]):
             raise ContractError("reused validation examples have a different site or reference build")
-        input_hashes["reuse_validation_examples_manifest"] = sha256_file(reuse_validation_manifest)
+        input_hashes["reuse_validation_examples_manifest"] = _cached_sha256(reuse_validation_manifest)
     resume_material = {
         "experiment_id": experiment_id, "site_id": trusted_site_id, "round_id": round_id,
         "config_hash": expected_hash, "round_start_checkpoint_id": model_id,
@@ -723,9 +749,18 @@ def run_deepvariant_fedprox_client(
         "reuse_validation_examples_dir": (str(reuse_validation_examples_dir)
                                            if reuse_validation_examples_dir is not None else None),
         "run1050_cached_examples_only": run1050_cached_examples_only,
+        "assignment_id": str(fit_config.get("assignment_id", "")),
+        "reuse_train_examples_digest": input_hashes.get("reuse_train_examples"),
+        "reuse_validation_examples_digest": input_hashes.get("reuse_validation_examples"),
+        "cached_counts_cache": str(
+            output_site_root / "cache_attestations" /
+            f"{_safe_id(str(fit_config.get('assignment_id', '')))}.json"
+        ) if run1050_cached_examples_only else None,
         "reference_build": fed_config["data"]["reference_build"],
         "nextflow_threads": nextflow_threads,
     }
+    if trusted_site_id == "S5" and gpu_slot_gate_enabled:
+        params["gpu_slot_gate_dir"] = str(output_site_root / "gpu_slot_gate")
     # Keep the adapter-level identifier inside the shared 64-character ID
     # contract. The full experiment/site/round/attempt identity is persisted
     # separately in the request and attempt metadata.

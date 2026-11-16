@@ -124,6 +124,10 @@ def main() -> int:
     ap.add_argument("--expected-build", required=True)
     ap.add_argument("--reuse-train-examples-dir", type=Path)
     ap.add_argument("--reuse-validation-examples-dir", type=Path)
+    ap.add_argument("--assignment-id")
+    ap.add_argument("--reuse-train-examples-digest")
+    ap.add_argument("--reuse-validation-examples-digest")
+    ap.add_argument("--cached-counts-cache", type=Path)
     ap.add_argument("--skip-shuffle", action="store_true",
                     help="use the original TFRecord shards directly (the centralized WES path does this)")
     args = ap.parse_args()
@@ -169,6 +173,39 @@ def main() -> int:
     }
     if not rows_by_split["train"] or not rows_by_split["tune"]:
         raise SystemExit("training allocation needs non-empty train and validation manifests")
+    cached_counts = None
+    if args.cached_counts_cache is not None:
+        if not cached_examples_only or not args.assignment_id:
+            raise SystemExit("cached example-count reuse requires RUN1050 assignment identity and both shard views")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", args.assignment_id):
+            raise SystemExit("assignment ID is not a safe cache key")
+        if not re.fullmatch(r"[0-9a-f]{64}", args.reuse_train_examples_digest or ""):
+            raise SystemExit("audited training-shard digest is missing or invalid")
+        if not re.fullmatch(r"[0-9a-f]{64}", args.reuse_validation_examples_digest or ""):
+            raise SystemExit("audited tune-shard digest is missing or invalid")
+        if args.cached_counts_cache.is_file():
+            try:
+                cached_counts = json.loads(args.cached_counts_cache.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise SystemExit(f"cached example-count attestation is invalid: {exc}") from exc
+            expected = {
+                "schema_version": 1,
+                "status": "validated",
+                "site_id": args.site_id,
+                "assignment_id": args.assignment_id,
+                "train_manifest_sha256": sha256_file(args.train_manifest),
+                "validation_manifest_sha256": sha256_file(args.validation_manifest),
+                "train_shards_sha256": args.reuse_train_examples_digest,
+                "tune_shards_sha256": args.reuse_validation_examples_digest,
+            }
+            if any(cached_counts.get(key) != value for key, value in expected.items()):
+                raise SystemExit("cached example-count attestation does not match the frozen manifests or shard views")
+            if (not isinstance(cached_counts.get("num_train_examples"), int)
+                    or cached_counts["num_train_examples"] < 1
+                    or not isinstance(cached_counts.get("num_tune_examples"), int)
+                    or cached_counts["num_tune_examples"] < 1):
+                raise SystemExit("cached example-count attestation has invalid example totals")
+    role_example_counts: dict[str, int] = {}
     for role, rows in rows_by_split.items():
         manifest = args.train_manifest if role == "train" else args.validation_manifest
         target_dir = output / role
@@ -258,10 +295,16 @@ def main() -> int:
             if (marker.get("schema_version") != "1" or marker.get("site_id") != args.site_id
                     or marker.get("reference_build") != args.expected_build
                     or marker.get("validation_manifest_sha256") != sha256_file(args.validation_manifest)
-                    or marker.get("reference_sha256") != sha256_file(args.reference)
-                    or marker.get("parabricks_reference_sha256") != sha256_file(args.parabricks_reference)
-                    or marker.get("example_info_sha256") != sha256_file(args.example_info)
-                    or sha256_file(source_info) != sha256_file(args.example_info)):
+                    or (cached_counts is None and (
+                        marker.get("reference_sha256") != sha256_file(args.reference)
+                        or marker.get("parabricks_reference_sha256") != sha256_file(args.parabricks_reference)
+                        or marker.get("example_info_sha256") != sha256_file(args.example_info)
+                        or sha256_file(source_info) != sha256_file(args.example_info)))
+                    or (cached_counts is not None and (
+                        marker.get("reference_sha256") != cached_counts.get("reference_sha256")
+                        or marker.get("parabricks_reference_sha256") != cached_counts.get("parabricks_reference_sha256")
+                        or marker.get("example_info_sha256") != cached_counts.get("example_info_sha256")
+                        or cached_counts.get("source_example_info_sha256") != marker.get("example_info_sha256")))):
                 raise SystemExit("reused validation examples do not match this site's manifest, build, or example_info")
             shard_records = marker.get("shards")
             if not isinstance(shard_records, list) or not shard_records:
@@ -289,7 +332,7 @@ def main() -> int:
                     shard_indices.append(index)
                     record = expected_records.get(shard.name, {})
                     if (record.get("size_bytes") != shard.stat().st_size
-                            or record.get("sha256") != sha256_file(shard)):
+                            or (cached_counts is None and record.get("sha256") != sha256_file(shard))):
                         raise SystemExit(f"validation shard checksum or size mismatch: {shard}")
                     destination = target_dir / shard.name
                     link_or_copy(shard, destination, prefer_symlink=cached_examples_only)
@@ -302,8 +345,11 @@ def main() -> int:
             if (f'name: "{args.site_id}_tune"' not in source_config or not match_examples
                     or int(match_examples.group(1)) != expected_count):
                 raise SystemExit("reused validation dataset config does not match its provenance manifest")
-            if count_tfrecord_examples(examples, workers=args.threads) != expected_count:
-                raise SystemExit("reused validation TFRecord count differs from its provenance manifest")
+            if cached_counts is None:
+                if count_tfrecord_examples(examples, workers=args.threads) != expected_count:
+                    raise SystemExit("reused validation TFRecord count differs from its provenance manifest")
+            elif int(expected_count) != cached_counts["num_tune_examples"]:
+                raise SystemExit("cached tune example count differs from the frozen staging provenance")
         else:
             for sample_id, group in grouped.items():
                 sample = re.sub(r"[^A-Za-z0-9_.-]", "_", sample_id)
@@ -360,7 +406,12 @@ def main() -> int:
                 link_or_copy(shard, destination, prefer_symlink=cached_examples_only)
                 direct_examples.append(destination)
             examples = direct_examples
-            num_examples = count_tfrecord_examples(examples, workers=args.threads)
+            if cached_counts is not None:
+                num_examples = (cached_counts["num_train_examples"] if role == "train"
+                                else cached_counts["num_tune_examples"])
+            else:
+                num_examples = count_tfrecord_examples(examples, workers=args.threads)
+            role_example_counts[role] = num_examples
             record_pattern = target_dir / f"{role}*.tfrecord-*-of-*.gz"
             dataset_config.write_text(
                 f'name: "{args.site_id}_{role}"\n'
@@ -389,6 +440,27 @@ def main() -> int:
         for sample_dir in target_dir.iterdir():
             if sample_dir.is_dir() and sample_dir.name != "__pycache__":
                 shutil.rmtree(sample_dir)
+
+    if args.cached_counts_cache is not None and cached_counts is None:
+        marker = json.loads((reuse_validation_dir / "validation_examples_manifest.json").read_text(encoding="utf-8"))
+        cache_payload = {
+            "schema_version": 1, "status": "validated", "site_id": args.site_id,
+            "assignment_id": args.assignment_id,
+            "train_manifest_sha256": sha256_file(args.train_manifest),
+            "validation_manifest_sha256": sha256_file(args.validation_manifest),
+            "train_shards_sha256": args.reuse_train_examples_digest,
+            "tune_shards_sha256": args.reuse_validation_examples_digest,
+            "num_train_examples": role_example_counts["train"],
+            "num_tune_examples": role_example_counts["tune"],
+            "reference_sha256": marker["reference_sha256"],
+            "parabricks_reference_sha256": marker["parabricks_reference_sha256"],
+            "example_info_sha256": marker["example_info_sha256"],
+            "source_example_info_sha256": marker["example_info_sha256"],
+        }
+        args.cached_counts_cache.parent.mkdir(parents=True, exist_ok=True)
+        temporary = args.cached_counts_cache.with_suffix(args.cached_counts_cache.suffix + ".tmp")
+        temporary.write_text(json.dumps(cache_payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        temporary.replace(args.cached_counts_cache)
 
     print(str(output))
     return 0

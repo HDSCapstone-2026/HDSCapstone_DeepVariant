@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
+import re
+import time
 
 from ..deepvariant_federated.config import load_federated_config, workflow_job_timeout_seconds
 from ..monitoring.events import EventLogger
@@ -33,6 +36,8 @@ class DeepVariantSiteControllerAdapter(WorkflowAdapter):
         "nextflow_threads", "skip_tfrecord_shuffle", "reuse_train_examples_dir",
         "reuse_validation_examples_dir", "run1050_cached_examples_only",
         "resume_attempt",
+        "assignment_id", "reuse_train_examples_digest", "reuse_validation_examples_digest",
+        "cached_counts_cache", "gpu_slot_gate_dir",
     }
 
     def __init__(self, entrypoint: str | Path, config: str | Path, runner: NextflowRunner | None = None):
@@ -134,6 +139,19 @@ class DeepVariantSiteControllerAdapter(WorkflowAdapter):
             raise ContractError("site/round parameters do not match the immutable workflow request")
         if not isinstance(request.params.get("resume_attempt", False), bool):
             raise ContractError("resume_attempt must be a boolean")
+        cached_counts_cache = request.params.get("cached_counts_cache")
+        if cached_counts_cache is not None:
+            cache_path = Path(cached_counts_cache).expanduser().resolve(strict=False)
+            if (not path_is_within(cache_path, request.output_allowlist_root)
+                    or not re.fullmatch(r"[A-Za-z0-9_.-]+", str(request.params.get("assignment_id", "")))
+                    or not re.fullmatch(r"[0-9a-f]{64}", str(request.params.get("reuse_train_examples_digest", "")))
+                    or not re.fullmatch(r"[0-9a-f]{64}", str(request.params.get("reuse_validation_examples_digest", "")))):
+                raise ContractError("cached example-count attestation path or input digests are invalid")
+        gate_dir = request.params.get("gpu_slot_gate_dir")
+        if gate_dir is not None:
+            gate_path = Path(gate_dir).expanduser().resolve(strict=False)
+            if request.silo_id != "S5" or not path_is_within(gate_path, request.output_allowlist_root):
+                raise ContractError("GPU slot gates are allowed only in S5's private output root")
 
         work_dir = attempt_root / "nextflow" / "work"
         logs_dir = attempt_root / "nextflow" / "logs"
@@ -154,7 +172,8 @@ class DeepVariantSiteControllerAdapter(WorkflowAdapter):
                      "--round_start_bundle", str(bundle_path),
                      "--shared_checkpoint_root", str(Path(shared_root).expanduser().resolve(strict=False))])
         argv.append("-resume")
-        for name in sorted(self.allowed_params - {"attempt_id", "round_start_bundle", "shared_checkpoint_root", "nextflow_threads"}):
+        for name in sorted(self.allowed_params - {"attempt_id", "round_start_bundle", "shared_checkpoint_root",
+                                                  "nextflow_threads", "gpu_slot_gate_dir"}):
             value = request.params.get(name)
             if value is None:
                 continue
@@ -167,8 +186,25 @@ class DeepVariantSiteControllerAdapter(WorkflowAdapter):
             stderr_path=str(logs_dir / "controller.stderr.log"),
         )
         update_manifest = attempt_root / "update.bundle" / "manifest.json"
-        result = self.runner.run(request, command, event_logger=event_logger,
-                                 expected_outputs=(update_manifest,))
+        prior_cuda = os.environ.get("CUDA_VISIBLE_DEVICES")
+        prior_apptainer_cuda = os.environ.get("APPTAINERENV_CUDA_VISIBLE_DEVICES")
+        if gate_dir is not None:
+            token = self._wait_for_gpu_slot(request, Path(gate_dir), bundle_path)
+            os.environ["CUDA_VISIBLE_DEVICES"] = str(token["gpu_id"])
+            os.environ["APPTAINERENV_CUDA_VISIBLE_DEVICES"] = str(token["gpu_id"])
+        try:
+            result = self.runner.run(request, command, event_logger=event_logger,
+                                     expected_outputs=(update_manifest,))
+        finally:
+            if gate_dir is not None:
+                if prior_cuda is None:
+                    os.environ.pop("CUDA_VISIBLE_DEVICES", None)
+                else:
+                    os.environ["CUDA_VISIBLE_DEVICES"] = prior_cuda
+                if prior_apptainer_cuda is None:
+                    os.environ.pop("APPTAINERENV_CUDA_VISIBLE_DEVICES", None)
+                else:
+                    os.environ["APPTAINERENV_CUDA_VISIBLE_DEVICES"] = prior_apptainer_cuda
         request_record = json.loads((attempt_root / "request.json").read_text(encoding="utf-8"))
         finished = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         # The Nextflow child may have produced a bundle, but Flower has not
@@ -232,3 +268,50 @@ class DeepVariantSiteControllerAdapter(WorkflowAdapter):
             status["error"] = result.error or "DeepVariant client workflow failed"
         write_attempt_status(attempt_root, status)
         return result
+
+    @staticmethod
+    def _wait_for_gpu_slot(request: WorkflowRequest, gate_dir: Path, round_bundle: Path) -> dict:
+        round_name = f"round_{request.round_id:04d}.json"
+        requests = gate_dir / "requests"
+        grants = gate_dir / "grants"
+        request_path = requests / round_name
+        grant_path = grants / round_name
+        requests.mkdir(parents=True, exist_ok=True)
+        if not grants.is_dir():
+            raise ContractError("host GPU scheduler grant directory is not mounted")
+        expected = {
+            "schema_version": 1, "site_id": "S5", "round_id": request.round_id,
+            "assignment_id": request.params.get("assignment_id"),
+            "round_start_checkpoint_id": request.params.get("round_start_checkpoint_id"),
+            "round_start_bundle": str(round_bundle), "config_hash": request.params.get("config_hash"),
+        }
+        temporary = request_path.with_suffix(".json.tmp")
+        temporary.write_text(json.dumps({**expected, "status": "waiting",
+                                         "requested_at": datetime.now(timezone.utc).isoformat()},
+                                        sort_keys=True) + "\n", encoding="utf-8")
+        temporary.replace(request_path)
+        try:
+            timeout = max(60, int(os.environ.get("DVFED_GPU_SLOT_TIMEOUT_SECONDS", "43200")))
+        except ValueError:
+            timeout = 43200
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if grant_path.is_file():
+                try:
+                    grant = json.loads(grant_path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError) as exc:
+                    raise ContractError(f"GPU slot grant is unreadable: {exc}") from exc
+                if any(grant.get(key) != value for key, value in expected.items()):
+                    raise ContractError("GPU slot grant does not match this S5 round and global checkpoint")
+                if (grant.get("status") != "granted"
+                        or grant.get("released_by_site") not in {"S1", "S2", "S3", "S4"}
+                        or grant.get("source_round_id") != request.round_id
+                        or not isinstance(grant.get("gpu_id"), int) or grant["gpu_id"] not in range(4)):
+                    raise ContractError("GPU slot grant lacks a valid completed-silo device reservation")
+                consumed = {**grant, "status": "consumed",
+                            "consumed_at": datetime.now(timezone.utc).isoformat()}
+                (requests / f"{grant_path.stem}.consumed.json").write_text(
+                    json.dumps(consumed, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+                return grant
+            time.sleep(2)
+        raise ContractError(f"timed out waiting for an S1-S4 GPU slot grant for round {request.round_id}")

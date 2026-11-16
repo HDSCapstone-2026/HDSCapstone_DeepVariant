@@ -705,6 +705,7 @@ def start_fedprox_server(
     allow_untrusted_site_claims: bool = False,
     untrusted_identity_source: str = "single_host_smoke",
     round_offset: int = 0,
+    round_limit: int | None = None,
 ):
     """Start Flower's legacy Server with the validated round timeout profile."""
     from .config import flower_round_timeout_seconds, validate_federated_config
@@ -732,6 +733,12 @@ def start_fedprox_server(
     remaining_rounds = validated["federation"]["rounds"] - round_offset
     if remaining_rounds < 1:
         raise ContractError("all configured rounds are already committed")
+    if round_limit is not None:
+        if not isinstance(round_limit, int) or isinstance(round_limit, bool) or round_limit < 1:
+            raise ContractError("round_limit must be a positive integer when provided")
+        if round_limit > remaining_rounds:
+            raise ContractError("round_limit cannot exceed the remaining configured rounds")
+        remaining_rounds = round_limit
     server_config = ServerConfig(
         num_rounds=remaining_rounds,
         round_timeout=flower_round_timeout_seconds(validated),

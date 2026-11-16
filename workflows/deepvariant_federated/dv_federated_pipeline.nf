@@ -69,6 +69,8 @@ process PrepareTrainingDatasets {
     def reuseValidationArg = params.reuse_validation_examples_dir ? "--reuse-validation-examples-dir ${params.reuse_validation_examples_dir}" : ''
     def skipShuffleArg = params.skip_tfrecord_shuffle?.toString()?.toBoolean() ? '--skip-shuffle' : ''
     def cachedReadArg = (params.reuse_train_examples_dir && params.reuse_validation_examples_dir) ? '--allow-cached-examples-without-reads' : ''
+    def countCacheArgs = params.cached_counts_cache ?
+      "--assignment-id ${params.assignment_id} --reuse-train-examples-digest ${params.reuse_train_examples_digest} --reuse-validation-examples-digest ${params.reuse_validation_examples_digest} --cached-counts-cache ${params.cached_counts_cache}" : ''
     def manifestValidator = params.run1050_cached_examples_only?.toString()?.toBoolean() ?
       "${projectDir}/scripts/validate_run1050_cached_manifest.py" : "${projectDir}/scripts/validate_manifest.py"
     """
@@ -92,7 +94,7 @@ process PrepareTrainingDatasets {
       --make-examples-image ${make_examples_image} --samtools ${samtools_executable} \\
       --singularity ${singularity_executable} --shuffle-python ${shuffle_python} \\
       --shuffle-script ${shuffle_script} --runtime-allowlist-root ${runtime_allowlist_root} \\
-      --threads ${task.cpus} ${reuseTrainArg} ${reuseValidationArg} ${skipShuffleArg}
+      --threads ${task.cpus} ${reuseTrainArg} ${reuseValidationArg} ${skipShuffleArg} ${countCacheArgs}
     """
 }
 

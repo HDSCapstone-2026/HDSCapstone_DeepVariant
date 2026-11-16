@@ -4,6 +4,25 @@ input_allowlist_root: /server/inputs
 artifact_allowlist_root: /server/experiment/wes_deepvariant_fedprox_v1/artifacts
 runtime_allowlist_root: /server/runtime
 output_root: /server/experiment/wes_deepvariant_fedprox_v1/artifacts/evaluation
+# Sample-level conversion/calling is serial by default. On a 4-GPU host,
+# 8 workers can pipeline CPU CRAM conversions and GPU calls; at most 4
+# Parabricks processes run at once, each isolated to one listed GPU:
+# evaluation_workers: 8
+# evaluation_gpu_ids: [0, 1, 2, 3]
+# evaluation_scoring_workers: 4
+# evaluation_hap_threads: 2
+# Each sample has independent logs/artifacts. Keep output_root unique per attempt.
+# Optional server-only hard-link cache for validated whole-sample BAMs:
+# bam_cache_root: /server/experiment/wes_deepvariant_fedprox_v1/artifacts/bam_cache
+# Optional immutable VCF reuse manifest for already-completed calls from the
+# same checkpoint/config/test split. Every reused VCF and index is checksummed
+# and provenance-checked before it is copied into the new attempt:
+# reuse_vcf_manifest: /server/experiment/wes_deepvariant_fedprox_v1/artifacts/evaluation/reuse_completed_vcfs.json
+evaluation_unit: sample
+evaluation_workers: 1
+evaluation_gpu_ids: []
+evaluation_scoring_workers: 1
+evaluation_hap_threads: 8
 # Full comparison includes the seed, centralized comparator, and federated result.
 models_to_evaluate: [stock, centralized_finetuned, federated_final]
 # Must be the same config used for the Flower server and config_hash.

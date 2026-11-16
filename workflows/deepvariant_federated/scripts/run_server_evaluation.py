@@ -9,13 +9,16 @@ it never reads client manifests or client checkpoints.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import csv
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent.parent.parent / "workflows" / "deepvariant_federated" / "flower_app" / "src"))
@@ -80,6 +83,12 @@ def main() -> int:
     ap.add_argument("--hap-executable", default="hap.py")
     ap.add_argument("--hap-version", default="0.3.14")
     ap.add_argument("--threads", type=int, default=8)
+    ap.add_argument("--workers", type=int, default=1,
+                    help="number of independent sample/region hap.py jobs to run concurrently")
+    ap.add_argument("--resume", action="store_true",
+                    help="reuse complete per-sample metrics and archive only incomplete outputs")
+    ap.add_argument("--write-normalized-metrics", action="store_true",
+                    help="write the combined normalized_metrics.csv after all evaluation jobs finish")
     ap.add_argument("--python-executable", default=sys.executable)
     ap.add_argument("--roc-plot-script", type=Path, default=HERE / "roc_plot.py")
     ap.add_argument("--config-hash", required=True)
@@ -89,8 +98,8 @@ def main() -> int:
     ap.add_argument("--benchmark-input-allowlist-root", required=True, type=Path)
     args = ap.parse_args()
 
-    if args.threads < 1:
-        raise SystemExit("--threads must be positive")
+    if args.threads < 1 or not 1 <= args.workers <= 16:
+        raise SystemExit("--threads must be positive and --workers must be from 1 through 16")
     if not re.fullmatch(r"[a-f0-9]{64}", args.config_hash):
         raise SystemExit("--config-hash must be a lowercase SHA-256 digest")
     artifact_root = args.artifact_allowlist_root.resolve(strict=False)
@@ -230,13 +239,29 @@ def main() -> int:
         raise SystemExit("model comparisons must use the same checkpoint schema per sample/region")
 
     benchmark_lookup = {(row["sample_id"], row["region"]): row for row in benchmarks}
+    # These reference and provenance artifacts are shared by every sample.
+    # Hash them once before concurrent scoring instead of rereading large
+    # reference/SDF files for each sample.
+    shared_hashes = {
+        "manifest_sha256": digest_file(benchmark_manifest_path),
+        "reference_sha256": digest_file(args.reference.resolve(strict=False)),
+        "sdf_sha256": digest_path(args.sdf.resolve(strict=False)),
+        "silo_assignments_sha256": digest_file(args.silo_assignments),
+        "relatedness_audit_sha256": digest_file(args.relatedness_audit),
+        "silo_diagnostics_sha256": digest_file(args.silo_diagnostics),
+    }
     out_root.mkdir(parents=True, exist_ok=True)
     completed = []
-    for model in models:
+
+    version = subprocess.run([args.hap_executable, "--version"], capture_output=True, text=True)
+    if version.returncode != 0 or args.hap_version not in (version.stdout + version.stderr):
+        raise SystemExit(f"hap.py runtime is not the required version {args.hap_version}")
+
+    def evaluate(model: dict[str, str]) -> str | None:
         key = (model["sample_id"], model["region_id"])
         benchmark = benchmark_lookup.get(key)
         if benchmark is None:
-            continue
+            return None
         if benchmark["reference_build"] != args.reference_build or model["reference_build"] != benchmark["reference_build"]:
             raise SystemExit(f"model/reference build mismatch for {model['sample_id']} {model['region_id']}")
         if not re.fullmatch(r"[a-f0-9]{64}", model["checkpoint_sha256"]):
@@ -295,15 +320,54 @@ def main() -> int:
         eval_dir = out_root / safe_component(model["model_id"]) / safe_component(model["sample_id"]) / region_id
         happy_dir = eval_dir / "happy"
         if eval_dir.exists():
-            raise SystemExit(f"evaluation output is immutable and already exists: {eval_dir}")
+            if not args.resume:
+                raise SystemExit(f"evaluation output is immutable and already exists: {eval_dir}")
+            prefix = happy_dir / f"{safe_component(model['sample_id'])}_{safe_component(model['model_id'])}_happy_eval"
+            summary = Path(f"{prefix}.summary.csv")
+            extended = Path(f"{prefix}.extended.csv")
+            roc = Path(f"{prefix}.roc.all.csv.gz")
+            plot = happy_dir / f"{safe_component(model['sample_id'])}_{safe_component(model['model_id'])}_roc.png"
+            metadata_path = eval_dir / "evaluation_metadata.json"
+            metrics_csv = eval_dir / "metrics" / "metrics.csv"
+            reusable = False
+            if all(path.is_file() and path.stat().st_size for path in
+                   (summary, extended, roc, plot, metadata_path, metrics_csv)):
+                try:
+                    saved = json.loads(metadata_path.read_text(encoding="utf-8"))
+                    reusable = (
+                        saved.get("split") == args.split
+                        and saved.get("model_id") == model["model_id"]
+                        and saved.get("checkpoint_id") == model["checkpoint_id"]
+                        and saved.get("checkpoint_sha256") == model["checkpoint_sha256"]
+                        and saved.get("round_id") == int(model["round_id"])
+                        and saved.get("sample_id") == model["sample_id"]
+                        and saved.get("region_id") == model["region_id"]
+                        and saved.get("config_hash") == args.config_hash
+                        and saved.get("manifest_sha256") == shared_hashes["manifest_sha256"]
+                        and saved.get("model_vcf_sha256") == digest_file(query_vcf)
+                        and saved.get("truth_vcf_sha256") == digest_file(truth)
+                        and saved.get("model_vcf_index_sha256") == digest_file(query_index)
+                        and saved.get("truth_vcf_index_sha256") == digest_file(truth_index)
+                        and saved.get("reference_sha256") == shared_hashes["reference_sha256"]
+                        and saved.get("sdf_sha256") == shared_hashes["sdf_sha256"]
+                        and saved.get("silo_assignments_sha256") == shared_hashes["silo_assignments_sha256"]
+                        and saved.get("relatedness_audit_sha256") == shared_hashes["relatedness_audit_sha256"]
+                        and saved.get("silo_diagnostics_sha256") == shared_hashes["silo_diagnostics_sha256"]
+                        and saved.get("hap_py_version") == args.hap_version
+                    )
+                except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError):
+                    reusable = False
+            if reusable:
+                return str(eval_dir)
+            archive = (out_root / "_interrupted" / safe_component(model["model_id"])
+                       / safe_component(model["sample_id"]) / f"{region_id}-{time.time_ns()}")
+            archive.parent.mkdir(parents=True, exist_ok=True)
+            eval_dir.rename(archive)
         happy_dir.mkdir(parents=True)
         prefix = happy_dir / f"{safe_component(model['sample_id'])}_{safe_component(model['model_id'])}_happy_eval"
         command = [args.hap_executable, str(truth), str(query_vcf), "-f", str(bed), "-r", str(args.reference),
                    "--engine-vcfeval-template", str(args.sdf), "-o", str(prefix), "--engine=vcfeval",
                    f"--threads={args.threads}"]
-        version = subprocess.run([args.hap_executable, "--version"], capture_output=True, text=True)
-        if version.returncode != 0 or args.hap_version not in (version.stdout + version.stderr):
-            raise SystemExit(f"hap.py runtime is not the required version {args.hap_version}")
         log = happy_dir / "hap.py.log"
         with log.open("w", encoding="utf-8") as handle:
             process = subprocess.run(command, stdout=handle, stderr=subprocess.STDOUT, check=False)
@@ -344,15 +408,15 @@ def main() -> int:
             "checkpoint_sha256": model["checkpoint_sha256"],
             "round_id": int(model["round_id"]), "sample_id": model["sample_id"], "region_id": model["region_id"],
             "calling_mode": model["calling_mode"], "confident_bases": confidence_bases,
-            "config_hash": args.config_hash, "manifest_sha256": digest_file(benchmark_manifest_path),
+            "config_hash": args.config_hash, "manifest_sha256": shared_hashes["manifest_sha256"],
             "model_vcf_sha256": digest_file(query_vcf), "truth_vcf_sha256": digest_file(truth),
             "model_vcf_index_sha256": digest_file(query_index), "truth_vcf_index_sha256": digest_file(truth_index),
             "checkpoint_bundle_manifest_sha256": digest_file(checkpoint_manifest_path),
-            "confident_bed_sha256": digest_file(bed), "reference_sha256": digest_file(args.reference),
-            "sdf_sha256": digest_path(args.sdf.resolve(strict=False)), "hap_py_version": args.hap_version,
-            "silo_assignments_sha256": digest_file(args.silo_assignments),
-            "relatedness_audit_sha256": digest_file(args.relatedness_audit),
-            "silo_diagnostics_sha256": digest_file(args.silo_diagnostics),
+            "confident_bed_sha256": digest_file(bed), "reference_sha256": shared_hashes["reference_sha256"],
+            "sdf_sha256": shared_hashes["sdf_sha256"], "hap_py_version": args.hap_version,
+            "silo_assignments_sha256": shared_hashes["silo_assignments_sha256"],
+            "relatedness_audit_sha256": shared_hashes["relatedness_audit_sha256"],
+            "silo_diagnostics_sha256": shared_hashes["silo_diagnostics_sha256"],
             "target_bed_sha256": digest_file(target_bed), "capture_kit": benchmark["capture_kit"],
             "settings": {"engine": "vcfeval", "threads": args.threads, "reference_build": benchmark["reference_build"],
                          "region": model["region_id"], "query": str(query_vcf), "truth": str(truth),
@@ -369,10 +433,40 @@ def main() -> int:
                                  capture_output=True, text=True)
         if collect.returncode:
             raise SystemExit(collect.stderr.strip() or "hap.py metrics normalization failed")
-        completed.append(str(eval_dir))
-    if not completed:
-        raise SystemExit("no model VCF rows matched benchmark sample/regions")
-    print(json.dumps({"evaluation_type": "server_happy", "split": args.split, "completed": completed}, indent=2))
+        return str(eval_dir)
+
+    if args.workers == 1:
+        completed = [result for model in models if (result := evaluate(model))]
+    else:
+        with ThreadPoolExecutor(max_workers=args.workers, thread_name_prefix="hap-sample") as pool:
+            futures = [pool.submit(evaluate, model) for model in models]
+            for future in as_completed(futures):
+                result = future.result()
+                if result:
+                    completed.append(result)
+    if len(completed) != len(models):
+        raise SystemExit(f"evaluation completed {len(completed)} of {len(models)} model VCF rows")
+    metrics_path = None
+    if args.write_normalized_metrics:
+        metric_files = sorted(Path(path) / "metrics" / "metrics.csv" for path in completed)
+        if any(not path.is_file() or not path.stat().st_size for path in metric_files):
+            raise SystemExit("normalized per-sample metrics are missing or empty")
+        metrics_path = out_root / "normalized_metrics.csv"
+        temporary_metrics = metrics_path.with_suffix(".csv.tmp")
+        writer = None
+        with temporary_metrics.open("w", newline="", encoding="utf-8") as combined:
+            for metric_file in metric_files:
+                with metric_file.open(newline="", encoding="utf-8") as source:
+                    reader = csv.DictReader(source)
+                    if writer is None:
+                        writer = csv.DictWriter(combined, fieldnames=reader.fieldnames)
+                        writer.writeheader()
+                    writer.writerows(reader)
+        os.replace(temporary_metrics, metrics_path)
+    print(json.dumps({"evaluation_type": "server_happy", "split": args.split,
+                      "workers": args.workers, "threads_per_job": args.threads,
+                      "completed_count": len(completed), "normalized_metrics": str(metrics_path) if metrics_path else None,
+                      "completed": completed}, indent=2))
     return 0
 
 

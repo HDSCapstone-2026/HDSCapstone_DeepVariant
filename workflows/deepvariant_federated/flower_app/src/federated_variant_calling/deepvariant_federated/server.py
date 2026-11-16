@@ -312,7 +312,7 @@ def run(server_config_path: Path) -> Any:
                 "server_address", "input_allowlist_root", "tls"}
     optional = {"allow_untrusted_site_claims", "allow_unisolated_cannon_smoke",
                 "allow_containerized_single_vm_claims", "defer_final_evaluation",
-                "final_evaluation_command"}
+                "final_evaluation_command", "session_round_limit"}
     if not isinstance(server_config, dict) or set(server_config) - (required | optional) or required - set(server_config):
         raise ContractError(f"server config keys must be {sorted(required)} with optional {sorted(optional)}")
     allow_untrusted_site_claims = server_config.get("allow_untrusted_site_claims", False)
@@ -325,6 +325,11 @@ def run(server_config_path: Path) -> Any:
     defer_final_evaluation = server_config.get("defer_final_evaluation", False)
     if not isinstance(allow_containerized_claims, bool) or not isinstance(defer_final_evaluation, bool):
         raise ContractError("containerized identity and deferred evaluation options must be booleans")
+    session_round_limit = server_config.get("session_round_limit")
+    if (session_round_limit is not None
+            and (not isinstance(session_round_limit, int) or isinstance(session_round_limit, bool)
+                 or session_round_limit < 1)):
+        raise ContractError("session_round_limit must be a positive integer when provided")
     if not defer_final_evaluation and "final_evaluation_command" not in server_config:
         raise ContractError("final_evaluation_command is required unless final evaluation is deferred")
     if allow_containerized_claims and (allow_untrusted_site_claims or allow_unisolated_cannon_smoke):
@@ -344,6 +349,11 @@ def run(server_config_path: Path) -> Any:
         raise ContractError("server checkpoint schema hash is not canonical")
     schema["schema_hash"] = computed_schema_hash
     fed_config = load_federated_config(server_config["federation_config"])
+    configured_rounds = int(fed_config["federation"]["rounds"])
+    if session_round_limit is not None and session_round_limit > configured_rounds:
+        raise ContractError(
+            f"session_round_limit ({session_round_limit}) exceeds configured rounds ({configured_rounds})"
+        )
     if fed_config["checkpoint"]["gate_status"] != "validated":
         raise ContractError("checkpoint compatibility evidence must be validated before starting the server")
     if ("client_objective_method" in fed_config["federation"]
@@ -416,7 +426,7 @@ def run(server_config_path: Path) -> Any:
     if restored is not None:
         arrays, manifest, restored_path = restored
         round_offset = int(manifest["round_id"])
-        if round_offset == int(fed_config["federation"]["rounds"]):
+        if round_offset == configured_rounds:
             if not defer_final_evaluation:
                 evaluator(round_offset, {
                     "checkpoint_id": manifest.get("checkpoint_id"),
@@ -426,6 +436,19 @@ def run(server_config_path: Path) -> Any:
             return {"status": "completed", "round_id": round_offset,
                     "checkpoint_id": manifest.get("checkpoint_id"), "resumed": True,
                     "evaluation_deferred": defer_final_evaluation}
+        if session_round_limit is not None and round_offset >= session_round_limit:
+            return {"status": "completed", "round_id": round_offset,
+                    "checkpoint_id": manifest.get("checkpoint_id"), "resumed": True,
+                    "session_round_limit": session_round_limit,
+                    "evaluation_deferred": defer_final_evaluation}
+    remaining_rounds = configured_rounds - round_offset
+    round_limit = None
+    if session_round_limit is not None:
+        round_limit = session_round_limit - round_offset
+    if round_limit is not None and round_limit < 1:
+        raise ContractError(
+            "session_round_limit must be greater than the latest committed round"
+        )
     tls = server_config["tls"]
     if not isinstance(tls, dict) or set(tls) != {"root_certificate", "server_certificate", "server_private_key"}:
         raise ContractError("TLS must name the root certificate, server certificate, and private key")
@@ -446,6 +469,7 @@ def run(server_config_path: Path) -> Any:
         untrusted_identity_source=("cannon_smoke" if allow_unisolated_cannon_smoke
                                    else containerized_identity_source),
         round_offset=round_offset,
+        round_limit=round_limit,
     )
 
 
