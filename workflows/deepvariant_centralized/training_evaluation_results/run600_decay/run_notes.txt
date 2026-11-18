@@ -1,0 +1,31 @@
+label:      run600_decay
+collected:  2026-11-18 17:21 UTC on brev-he0zskk34
+run:        2026-11-14 04:00:59 3h 50m 7s condescending_rutherford OK 2b92c59b4f 5c70ebd7-c73a-4922-b9a7-8c4adb6f109a nextflow run /home/ubuntu/workspace/HDSCapstone_DeepVariant/workflows/deepvariant_centralized/dv_wes_pipeline.nf -profile brev_full,run600_decay -resume 5c70ebd7-c73a-4922-b9a7-8c4adb6f109a -with-trace trace_decay2.txt -with-report report_decay2.html
+git commit: 2eea00f
+test set:   head-only, warmup 2000 + x0.7 every 0.25 epoch; 200 train + 10 val per superpop; test 50 1KGP + GIAB HG001-007
+
+== tasks by process and status
+      1 BuildPbEngine	COMPLETED
+      1 ConvertOnnx	COMPLETED
+      2 CountExamples	CACHED
+      1 ExportSavedModel	COMPLETED
+     50 ExtractTruth	CACHED
+     57 FetchCram	CACHED
+    114 HapPyEval	COMPLETED
+     57 IntersectConfidentBed	CACHED
+    114 ROCplot	COMPLETED
+     57 RegionBed	CACHED
+     57 StreamCall	COMPLETED
+      1 Train	COMPLETED
+
+== failed or skipped tasks (samples dropped after all retries)
+
+== freezing
+I1114 04:01:27.030037 135949122670592 train_frozen.py:61] FREEZE freeze_through=mixed10: 3 of 314 layers trainable, 6147 of 21810083 variables trainable
+
+== examples
+train: 24737619
+tune: 1232571
+
+== exported checkpoint
+Exporting checkpoints/ema/checkpoint-43520-0.88981-1

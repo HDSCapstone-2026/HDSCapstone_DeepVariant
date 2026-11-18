@@ -833,15 +833,21 @@ process CountExamples {
     """
     python3 - <<'EOF'
 import glob, gzip, struct, os
-n = 0
-for f in sorted(glob.glob("*.tfrecord-*.gz")):
+from multiprocessing import Pool
+
+def count(f):
+    n = 0
     with gzip.open(f, "rb") as fh:
         while True:
             h = fh.read(8)
             if len(h) < 8: break
-            ln = struct.unpack("<Q", h)[0]
-            fh.seek(ln + 8, 1)          # skip length CRC, record, record CRC
+            fh.seek(struct.unpack("<Q", h)[0] + 8, 1)   # skip length CRC, record, record CRC
             n += 1
+    return n
+
+files = sorted(glob.glob("*.tfrecord-*.gz"))
+with Pool(${task.cpus}) as p:
+    n = sum(p.map(count, files, chunksize=1))
 cwd = os.getcwd()
 open("${split}.dataset_config.pbtxt", "w").write(
     f'name: "${split}"\\ntfrecord_path: "{cwd}/.tfrecord-*.gz"\\nnum_examples: {n}\\n')
