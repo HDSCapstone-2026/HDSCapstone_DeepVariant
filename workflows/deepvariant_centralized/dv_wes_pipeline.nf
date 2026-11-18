@@ -833,7 +833,7 @@ process CountExamples {
     """
     python3 - <<'EOF'
 import glob, gzip, struct, os
-from multiprocessing import Pool
+import multiprocessing as mp
 
 def count(f):
     n = 0
@@ -846,7 +846,7 @@ def count(f):
     return n
 
 files = sorted(glob.glob("*.tfrecord-*.gz"))
-with Pool(${task.cpus}) as p:
+with mp.get_context("fork").Pool(${task.cpus}) as p:
     n = sum(p.map(count, files, chunksize=1))
 cwd = os.getcwd()
 open("${split}.dataset_config.pbtxt", "w").write(
