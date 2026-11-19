@@ -1,0 +1,9 @@
+run,test,type,model,samples,tp,fn,fp,recall,precision,f1
+1KGP test,"freeze_through mixed9 (mixed10 + head trainable), 3 epochs, warmup 7000 + x0.7 every 0.375 epoch; 200 train + 10 val per superpop; test 50 1KGP + GIAB HG001-007",INDEL,finetuned,50,6375,7079,2377,0.4738,0.7284,0.5742
+1KGP test,"freeze_through mixed9 (mixed10 + head trainable), 3 epochs, warmup 7000 + x0.7 every 0.375 epoch; 200 train + 10 val per superpop; test 50 1KGP + GIAB HG001-007",INDEL,stock,50,7079,6375,8601,0.5262,0.4515,0.4860
+1KGP test,"freeze_through mixed9 (mixed10 + head trainable), 3 epochs, warmup 7000 + x0.7 every 0.375 epoch; 200 train + 10 val per superpop; test 50 1KGP + GIAB HG001-007",SNP,finetuned,50,892701,83821,59847,0.9142,0.9372,0.9255
+1KGP test,"freeze_through mixed9 (mixed10 + head trainable), 3 epochs, warmup 7000 + x0.7 every 0.375 epoch; 200 train + 10 val per superpop; test 50 1KGP + GIAB HG001-007",SNP,stock,50,887994,88528,110064,0.9093,0.8897,0.8994
+GIAB,"HG001-HG007, NIST truth",INDEL,finetuned,7,2252,1505,114,0.5994,0.9518,0.7356
+GIAB,"HG001-HG007, NIST truth",INDEL,stock,7,3483,274,41,0.9271,0.9884,0.9567
+GIAB,"HG001-HG007, NIST truth",SNP,finetuned,7,149170,7757,1948,0.9506,0.9871,0.9685
+GIAB,"HG001-HG007, NIST truth",SNP,stock,7,153800,3127,350,0.9801,0.9977,0.9888

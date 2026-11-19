@@ -1,0 +1,31 @@
+label:      run600_longdecay_mixed9
+collected:  2026-11-19 05:40 UTC on brev-he0zskk34
+run:        2026-11-18 22:40:30 4h 45m 28s marvelous_meitner OK 8acd3c56e5 5c70ebd7-c73a-4922-b9a7-8c4adb6f109a nextflow run /home/ubuntu/workspace/HDSCapstone_DeepVariant/workflows/deepvariant_centralized/dv_wes_pipeline.nf -profile brev_full,run600_longdecay_mixed9 -resume 5c70ebd7-c73a-4922-b9a7-8c4adb6f109a -with-trace trace_ld_mixed9_2.txt -with-report report_ld_mixed9_2.html
+git commit: c0fd49b
+test set:   freeze_through mixed9 (mixed10 + head trainable), 3 epochs, warmup 7000 + x0.7 every 0.375 epoch; 200 train + 10 val per superpop; test 50 1KGP + GIAB HG001-007
+
+== tasks by process and status
+      1 BuildPbEngine	COMPLETED
+      1 ConvertOnnx	COMPLETED
+      2 CountExamples	COMPLETED
+      1 ExportSavedModel	COMPLETED
+     50 ExtractTruth	CACHED
+     57 FetchCram	CACHED
+    114 HapPyEval	COMPLETED
+     57 IntersectConfidentBed	CACHED
+    114 ROCplot	COMPLETED
+     57 RegionBed	CACHED
+     57 StreamCall	COMPLETED
+      1 Train	COMPLETED
+
+== failed or skipped tasks (samples dropped after all retries)
+
+== freezing
+I1118 23:04:26.977249 133816712609792 train_frozen.py:61] FREEZE freeze_through=mixed9: 34 of 314 layers trainable, 6079683 of 21810083 variables trainable
+
+== examples
+train: 24737619
+tune: 1232571
+
+== exported checkpoint
+Exporting checkpoints/ema/checkpoint-72448-0.93683-1

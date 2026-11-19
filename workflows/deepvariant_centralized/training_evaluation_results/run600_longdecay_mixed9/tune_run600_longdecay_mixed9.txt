@@ -1,0 +1,65 @@
+
+0 tune/f1_weighted=0.3571018576622009 tune/precision_het=0.0 tune/precision_homalt=0.0 tune/recall_het=0.0 tune/recall_homalt=0.0 tune/recall_homref=0.0
+ tune/f1_weighted=MirroredVariable:
+2560 tune/f1_weighted=0.9104170799255371 tune/precision_het=0.9210614562034607 tune/precision_homalt=0.9157676696777344 tune/recall_het=0.9577458500862122 tune/recall_homalt=0.9758461117744446 tune/recall_homref=0.7502343058586121
+ tune/f1_weighted=0.9104171 tune/f1_weighted=0.9104171
+5120 tune/f1_weighted=0.9137295484542847 tune/precision_het=0.9225487112998962 tune/precision_homalt=0.9180790781974792 tune/recall_het=0.9612954258918762 tune/recall_homalt=0.9769173264503479 tune/recall_homref=0.7573868036270142
+ tune/f1_weighted=0.91372955 tune/f1_weighted=0.91372955
+7680 tune/f1_weighted=0.9160217046737671 tune/precision_het=0.9239407181739807 tune/precision_homalt=0.9192823171615601 tune/recall_het=0.9629908800125122 tune/recall_homalt=0.9779067635536194 tune/recall_homref=0.7631103992462158
+ tune/f1_weighted=0.9160217 tune/f1_weighted=0.9160217
+10240 tune/f1_weighted=0.9177801609039307 tune/precision_het=0.9241447448730469 tune/precision_homalt=0.9195099472999573 tune/recall_het=0.9652431607246399 tune/recall_homalt=0.9801240563392639 tune/recall_homref=0.7647392153739929
+ tune/f1_weighted=0.91778016 tune/f1_weighted=0.91778016
+12800 tune/f1_weighted=0.91892409324646 tune/precision_het=0.9258251190185547 tune/precision_homalt=0.9201117157936096 tune/recall_het=0.9654187560081482 tune/recall_homalt=0.9801220297813416 tune/recall_homref=0.7679725289344788
+ tune/f1_weighted=0.9189241 tune/f1_weighted=0.9189241
+15360 tune/f1_weighted=0.9201244115829468 tune/precision_het=0.9257991909980774 tune/precision_homalt=0.9199241995811462 tune/recall_het=0.9679847955703735 tune/recall_homalt=0.9818476438522339 tune/recall_homref=0.7652387022972107
+ tune/f1_weighted=0.9201244 tune/f1_weighted=0.9201244
+17920 tune/f1_weighted=0.9216656684875488 tune/precision_het=0.9280577898025513 tune/precision_homalt=0.92039555311203 tune/recall_het=0.9677642583847046 tune/recall_homalt=0.9825683236122131 tune/recall_homref=0.7699862718582153
+ tune/f1_weighted=0.92166567 tune/f1_weighted=0.92166567
+20480 tune/f1_weighted=0.9227905869483948 tune/precision_het=0.9277335405349731 tune/precision_homalt=0.9226766228675842 tune/recall_het=0.9701557755470276 tune/recall_homalt=0.981214165687561 tune/recall_homref=0.7712627649307251
+ tune/f1_weighted=0.9227906 tune/f1_weighted=0.9227906
+23040 tune/f1_weighted=0.9237518310546875 tune/precision_het=0.9285008907318115 tune/precision_homalt=0.9220455884933472 tune/recall_het=0.9707551598548889 tune/recall_homalt=0.9827354550361633 tune/recall_homref=0.772729218006134
+ tune/f1_weighted=0.92375183 tune/f1_weighted=0.92375183
+24192 tune/f1_weighted=0.924288272857666 tune/precision_het=0.9285669922828674 tune/precision_homalt=0.9224756956100464 tune/recall_het=0.9713100790977478 tune/recall_homalt=0.9824870824813843 tune/recall_homref=0.7751373648643494
+ tune/f1_weighted=0.9242883 tune/f1_weighted=0.9242883
+25600 tune/f1_weighted=0.9248989820480347 tune/precision_het=0.9297623038291931 tune/precision_homalt=0.922977864742279 tune/recall_het=0.9708751440048218 tune/recall_homalt=0.9826004505157471 tune/recall_homref=0.7782536745071411
+ tune/f1_weighted=0.924899 tune/f1_weighted=0.924899
+28160 tune/f1_weighted=0.9258321523666382 tune/precision_het=0.9291359186172485 tune/precision_homalt=0.9230504035949707 tune/recall_het=0.9730105996131897 tune/recall_homalt=0.983014702796936 tune/recall_homref=0.7777616381645203
+ tune/f1_weighted=0.92583215 tune/f1_weighted=0.92583215
+30720 tune/f1_weighted=0.9269240498542786 tune/precision_het=0.9300035238265991 tune/precision_homalt=0.9239094853401184 tune/recall_het=0.9736870527267456 tune/recall_homalt=0.9832521080970764 tune/recall_homref=0.7806211709976196
+ tune/f1_weighted=0.92692405 tune/f1_weighted=0.92692405
+33280 tune/f1_weighted=0.9278690218925476 tune/precision_het=0.9316285848617554 tune/precision_homalt=0.9244725704193115 tune/recall_het=0.9731460809707642 tune/recall_homalt=0.9834872484207153 tune/recall_homref=0.7850465774536133
+ tune/f1_weighted=0.927869 tune/f1_weighted=0.927869
+35840 tune/f1_weighted=0.9283204078674316 tune/precision_het=0.9304593801498413 tune/precision_homalt=0.9255849123001099 tune/recall_het=0.9754751324653625 tune/recall_homalt=0.9828311800956726 tune/recall_homref=0.7825372815132141
+ tune/f1_weighted=0.9283204 tune/f1_weighted=0.9283204
+38400 tune/f1_weighted=0.9293041229248047 tune/precision_het=0.9322512745857239 tune/precision_homalt=0.9254856705665588 tune/recall_het=0.974821925163269 tune/recall_homalt=0.9837238788604736 tune/recall_homref=0.7868958711624146
+ tune/f1_weighted=0.9293041 tune/f1_weighted=0.9293041
+40960 tune/f1_weighted=0.9297232627868652 tune/precision_het=0.9329262971878052 tune/precision_homalt=0.9261172413825989 tune/recall_het=0.9748334288597107 tune/recall_homalt=0.9835582971572876 tune/recall_homref=0.7877125144004822
+ tune/f1_weighted=0.92972326 tune/f1_weighted=0.92972326
+43520 tune/f1_weighted=0.9305782318115234 tune/precision_het=0.9331986904144287 tune/precision_homalt=0.9266750812530518 tune/recall_het=0.9755741357803345 tune/recall_homalt=0.9841070175170898 tune/recall_homref=0.7891882061958313
+ tune/f1_weighted=0.93057823 tune/f1_weighted=0.93057823
+46080 tune/f1_weighted=0.9314870238304138 tune/precision_het=0.9342445731163025 tune/precision_homalt=0.9271737337112427 tune/recall_het=0.97548508644104 tune/recall_homalt=0.9842607378959656 tune/recall_homref=0.7932825684547424
+ tune/f1_weighted=0.931487 tune/f1_weighted=0.931487
+48384 tune/f1_weighted=0.9322628974914551 tune/precision_het=0.9343873262405396 tune/precision_homalt=0.9274019002914429 tune/recall_het=0.9764145612716675 tune/recall_homalt=0.9849528670310974 tune/recall_homref=0.7947920560836792
+ tune/f1_weighted=0.9322629 tune/f1_weighted=0.9322629
+48640 tune/f1_weighted=0.9318645000457764 tune/precision_het=0.9343870878219604 tune/precision_homalt=0.9272565841674805 tune/recall_het=0.9759588837623596 tune/recall_homalt=0.984607458114624 tune/recall_homref=0.7934660911560059
+ tune/f1_weighted=0.9318645 tune/f1_weighted=0.9322629
+51200 tune/f1_weighted=0.9323890209197998 tune/precision_het=0.9352428317070007 tune/precision_homalt=0.9274266362190247 tune/recall_het=0.9759812951087952 tune/recall_homalt=0.9849211573600769 tune/recall_homref=0.793965220451355
+ tune/f1_weighted=0.932389 tune/f1_weighted=0.932389
+53760 tune/f1_weighted=0.9327210187911987 tune/precision_het=0.9356100559234619 tune/precision_homalt=0.9282233119010925 tune/recall_het=0.9760552048683167 tune/recall_homalt=0.9849343299865723 tune/recall_homref=0.7949034571647644
+ tune/f1_weighted=0.932721 tune/f1_weighted=0.932721
+56320 tune/f1_weighted=0.9337256550788879 tune/precision_het=0.9363347887992859 tune/precision_homalt=0.9291141033172607 tune/recall_het=0.9767894148826599 tune/recall_homalt=0.984950602054596 tune/recall_homref=0.7969256639480591
+ tune/f1_weighted=0.93372566 tune/f1_weighted=0.93372566
+58880 tune/f1_weighted=0.9341714382171631 tune/precision_het=0.9367469549179077 tune/precision_homalt=0.9288303256034851 tune/recall_het=0.9770118594169617 tune/recall_homalt=0.9855028986930847 tune/recall_homref=0.7984523773193359
+ tune/f1_weighted=0.93417144 tune/f1_weighted=0.93417144
+61440 tune/f1_weighted=0.9346909523010254 tune/precision_het=0.9382251501083374 tune/precision_homalt=0.9290246367454529 tune/recall_het=0.9758350849151611 tune/recall_homalt=0.9856863617897034 tune/recall_homref=0.8029149770736694
+ tune/f1_weighted=0.93469095 tune/f1_weighted=0.93469095
+64000 tune/f1_weighted=0.9352416396141052 tune/precision_het=0.938683271408081 tune/precision_homalt=0.9294487833976746 tune/recall_het=0.9761617183685303 tune/recall_homalt=0.9853678941726685 tune/recall_homref=0.8047282099723816
+ tune/f1_weighted=0.93524164 tune/f1_weighted=0.93524164
+66560 tune/f1_weighted=0.9361098408699036 tune/precision_het=0.9392346143722534 tune/precision_homalt=0.930255115032196 tune/recall_het=0.9766970276832581 tune/recall_homalt=0.9853775501251221 tune/recall_homref=0.807325541973114
+ tune/f1_weighted=0.93610984 tune/f1_weighted=0.93610984
+69120 tune/f1_weighted=0.9364776611328125 tune/precision_het=0.93975430727005 tune/precision_homalt=0.9305917024612427 tune/recall_het=0.9766584038734436 tune/recall_homalt=0.9852784276008606 tune/recall_homref=0.8086222410202026
+ tune/f1_weighted=0.93647766 tune/f1_weighted=0.93647766
+71680 tune/f1_weighted=0.9366263151168823 tune/precision_het=0.9392123222351074 tune/precision_homalt=0.9304298758506775 tune/recall_het=0.9772180318832397 tune/recall_homalt=0.9861553311347961 tune/recall_homref=0.8076700568199158
+ tune/f1_weighted=0.9366263 tune/f1_weighted=0.9366263
+72448 tune/f1_weighted=0.9368290305137634 tune/precision_het=0.9400619864463806 tune/precision_homalt=0.9304666519165039 tune/recall_het=0.97685307264328 tune/recall_homalt=0.9861060976982117 tune/recall_homref=0.8084930777549744
+ tune/f1_weighted=0.93682903 tune/f1_weighted=0.93682903
