@@ -1,4 +1,4 @@
-]633;E;echo "sample,model,pass_calls,qual_lt10,pct_lt10,median_qual";b4f20f00-8148-40b0-ab28-315988227699]633;Csample,model,pass_calls,qual_lt10,pct_lt10,median_qual
+sample,model,pass_calls,qual_lt10,pct_lt10,median_qual
 HG00121,stock,17324,92,0.5,24.8
 HG001,stock,25898,141,0.5,24.8
 HG00250,stock,17788,99,0.6,24.8

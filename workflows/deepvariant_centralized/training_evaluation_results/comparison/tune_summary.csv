@@ -1,0 +1,10 @@
+run,checkpoint,step,f1_weighted,recall_het,recall_homalt,recall_homref
+run600,first,2560,0.8875,0.9686,0.9852,0.6491
+run600,exported (best F1),43520,0.8907,0.9652,0.9864,0.6604
+run600,last,48256,0.8905,0.9651,0.9863,0.6596
+run600_decay,first,2560,0.8871,0.9691,0.9849,0.6479
+run600_decay,exported (best F1),43520,0.8898,0.9666,0.986,0.6558
+run600_decay,last,48256,0.8896,0.9665,0.986,0.6546
+run600_longdecay_mixed9,first,2560,0.9104,0.9577,0.9758,0.7502
+run600_longdecay_mixed9,exported (best F1),72448,0.9368,0.9769,0.9861,0.8085
+run600_longdecay_mixed9,last,72448,0.9368,0.9769,0.9861,0.8085

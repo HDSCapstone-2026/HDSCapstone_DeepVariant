@@ -1,0 +1,9 @@
+label,set,samples,mean_pct_lt10,min_pct_lt10,max_pct_lt10,median_qual
+stock,1KGP,50,0.5,0.2,0.7,24.8
+run600,1KGP,50,45.0,32.0,63.2,10.1
+run600_decay,1KGP,50,53.6,42.6,68.0,9.8
+run600_longdecay_mixed9,1KGP,50,16.6,15.0,18.0,14.2
+stock,GIAB,7,0.5,0.5,0.6,24.8
+run600,GIAB,7,19.2,18.1,21.3,10.9
+run600_decay,GIAB,7,26.1,24.8,28.5,10.5
+run600_longdecay_mixed9,GIAB,7,20.7,20.2,21.1,14.2
