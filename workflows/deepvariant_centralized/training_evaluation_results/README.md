@@ -166,3 +166,8 @@ All three runs were tested on the same 50 held-out 1KGP exomes (1KGP labels, 10 
 - **The drop happens before the first checkpoint in every run**; median QUAL of TP-like calls falls from 24.8 to 9.8–12.0 by step 2,560, even with a 2,000- or 7,000-step warmup
 - **Head only: QUAL immediately drops then stays flat at about 10** for the rest of training, and the two schedules give approximately the same curve
 - **`mixed10` + head: true and false calls drift apart.** TP-like calls rise from 12.0 to 14.5 while FP-like calls fall from 11.2 to 8.3. On the validation set, which uses the same labels as training, this looks like better separation; on GIAB, it doesn't translate into a better cutoff (Table 7)
+
+## Next Steps
+1. **Evaluate results with extended warmup/decay time on classifier head only** (priority; ~6 GPU-hours)
+2. **Assess single-silo performance for comparison** (stretch goal; ~15-20 GPU-hours)
+
