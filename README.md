@@ -23,26 +23,26 @@
 - **Software:** Parabricks [v4.7.1-1], DeepVariant training [1.10.0-gpu], training-example preparation [deepvariant_train:4.3.2-1], GATK, GLnexus [v1.4.3], hap.py, Nextflow
 - **Environment:** Brev (NVIDIA cloud compute)
 
-## Action Items (06-Nov)
-1. Request new compute resources from NVIDIA (Adriana & Alex) --> **COMPLETED**
-2. Evaluate centralized WES fine-tuning configurations over the 500+ 1KGP cohort samples (Adriana) --> **COMPLETED**
+## Action Items (13-Nov)
+1. Draft a timeline of deliverables for review (Adriana & Alex) --> **COMPLETED**
+2. Run centralized & federated fine-tuning experiments (Adriana & Alex) --> **COMPLETED**
 3. Evaluate federated fine-tuning with multi-VM isolation (Alex) --> **PLANNED**
 
 ## Updates (13-Nov-2026)
 - **Compute Resources**
     - Ran central pipeline using NVIDIA remote compute
-    - Used CPU-only node to download 200 samples each from remaining superpopulations (~884GB), fine-tuned on 4-GPU node
+    - Resources exhausted; will need to request additional resources to complete the remaining experiments
 - **DeepVariant Pipeline:** 
-    - Conducted finetuning over 1050-sample population from 1KGP
-    - Quality score issue persists but suggests that further training may improve results, QUAL recalibration may still be necessary for joint genotyping step
-    - Freezing layers during the finetuning process mitigates the previously observed drop in performance, but new training runs suggest model may be too stagnant when training only the classifier head
-    - Finetuning process has been validated on new cluster, first full-run completed !!  (see [training_evaluation_results](./workflows/deepvariant_centralized/training_evaluation_results/run600/) for most recent findings)
+    - Conducted finetuning over 1050-sample population from 1KGP (scheduled learning rate, unfrozen layers)
+    - Quality scores exhibit mixed results after adjusting learning rate and trainable parameters, QUAL recalibration or lower QUAL threshold may still be necessary for joint genotyping step
+    - Increasing the number of trainable parameters reintroduced the drop performance on benchmark samples, but improved performance on 1KGP samples
+    - Finetuning process has been validated on new cluster, three full runs completed (see [training_evaluation_results](./workflows/deepvariant_centralized/training_evaluation_results/README.md) for most recent findings)
 - **Flower Orchestration Pipeline**
     - Designed multiVM isolation set-up
     - Designed imbalance experiment, pending mentor review
 
 ## In Progress
-- Explore additional full-cohort fine-tuning configurations, explore source of QUAL score drop
+- Pending resource availability, explore source of QUAL score drop
 - Complete federated fine-tuning run with multi-VM isolation
 
 ## Planned
