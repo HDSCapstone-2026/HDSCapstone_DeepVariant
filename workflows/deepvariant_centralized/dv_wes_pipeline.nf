@@ -750,8 +750,10 @@ process StreamMakeExamples {
     ${SAM} samtools view -b -@ ${task.cpus} -T ${ref} -o reads.bam ${cram}
     ${SAM} samtools index -@ ${task.cpus} reads.bam
 
-    for g in 0 1 2 3; do exec 9>/tmp/dv_gpu_\$g.lock; flock -n 9 && { export CUDA_VISIBLE_DEVICES=\$g; break; }; done
-    echo "using GPU \$CUDA_VISIBLE_DEVICES" >&2
+    if [ "${params.use_gpu_lock}" = "true" ] && [ -z "\${SLURM_JOB_ID:-}" ]; then
+        for g in 0 1 2 3; do exec 9>/tmp/dv_gpu_\$g.lock; flock -n 9 && { export CUDA_VISIBLE_DEVICES=\$g; break; }; done
+        echo "using GPU \$CUDA_VISIBLE_DEVICES" >&2
+    fi
 
     ${PB} pbrun make_examples \\
         --ref ${pb_ref} --reads reads.bam \\
@@ -790,8 +792,10 @@ process StreamCall {
     """
     export SINGULARITYENV_SSL_CERT_FILE=${params.cert_path} SINGULARITYENV_CURL_CA_BUNDLE=${params.cert_path}
     
-    for g in 0 1 2 3; do exec 9>/tmp/dv_gpu_\$g.lock; flock -n 9 && { export CUDA_VISIBLE_DEVICES=\$g; break; }; done
-    echo "using GPU \$CUDA_VISIBLE_DEVICES" >&2
+    if [ "${params.use_gpu_lock}" = "true" ] && [ -z "\${SLURM_JOB_ID:-}" ]; then
+        for g in 0 1 2 3; do exec 9>/tmp/dv_gpu_\$g.lock; flock -n 9 && { export CUDA_VISIBLE_DEVICES=\$g; break; }; done
+        echo "using GPU \$CUDA_VISIBLE_DEVICES" >&2
+    fi
     
     ${SAM} samtools view -b -@ ${task.cpus} -T ${ref} -o reads.bam ${cram}
     ${SAM} samtools index -@ ${task.cpus} reads.bam
