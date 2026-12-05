@@ -168,6 +168,6 @@ All three runs were tested on the same 50 held-out 1KGP exomes (1KGP labels, 10 
 - **`mixed10` + head: true and false calls drift apart.** TP-like calls rise from 12.0 to 14.5 while FP-like calls fall from 11.2 to 8.3. On the validation set, which uses the same labels as training, this looks like better separation; on GIAB, it doesn't translate into a better cutoff (Table 7)
 
 ## Next Steps
-1. **Evaluate results with extended warmup/decay time on classifier head only** (priority; ~6 GPU-hours)
+1. **Evaluate results with extended warmup/decay time on classifier head only** (priority; ~6-10 GPU-hours)
 2. **Assess single-silo performance for comparison** (stretch goal; ~15-20 GPU-hours)
 
