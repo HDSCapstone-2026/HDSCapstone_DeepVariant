@@ -9,16 +9,139 @@
   remains `federated_variant_calling` under `flower_app/src/`.
 - `brev/` contains the Brev-specific preparation, smoke, and E2E runners.
 
-## Readiness
+## Current status
+
+The repository contains a completed **run1050 containerized Flower/FedProx
+pilot** and the configuration/specification for the larger federated study.
+The completed pilot used the Brev/VM container runtime, five Flower clients,
+two synchronous FedProx rounds, and a central evaluator. It was not an NVIDIA
+FLARE run; the planned FLARE migration was not used for these results.
+
+The completed run1050 pilot included two paired assignment cells, both using
+seed 17 and the same official DeepVariant 1.10.0 WES initialization:
+
+| Assignment | Training split across S1–S5 | Tuning split across S1–S5 |
+|---|---|---|
+| Balanced mixed | 200 / 200 / 200 / 200 / 200 | 10 / 10 / 10 / 10 / 10 |
+| Imbalanced mixed | 100 / 100 / 200 / 300 / 300 | 5 / 5 / 10 / 15 / 15 |
+
+The development cohort contained 1,050 samples: 1,000 training and 50 tuning
+samples. Both assignments retained the same 20% AFR, AMR, EAS, EUR, and SAS
+composition within each silo. A separate locked evaluation cohort contained
+50 1KGP exomes, with 10 samples per superpopulation. Tuning samples did not
+contribute gradients, and the locked evaluation cohort was not available to
+clients during training.
+
+The completed pilot used one local epoch per client per round, two federated
+rounds, FedProx with `mu=0.01`, and person-count-weighted FedAvg aggregation.
+The reported balanced and imbalanced checkpoints and WES-to-WGS concordance
+results are documented in
+[`reports/run1050_round2_balanced_mixed_centralized_2026-11-15.md`](../../reports/run1050_round2_balanced_mixed_centralized_2026-11-15.md).
+
+## Run1050 protocol and containerization
+
+The planned run1050 study extends the pilot to a 2 × 2 × 5 matrix:
+
+- assignments: balanced mixed and imbalanced mixed;
+- client objectives: FedAvg and FedProx; and
+- five fixed training seeds: 17, 29, 42, 73, and 101.
+
+Each planned run has five synchronous rounds and one complete local epoch per
+silo per round. FedAvg and FedProx use the same person-count-weighted FedAvg
+server aggregation; FedProx differs only through the client-side proximal
+penalty relative to the round-start global model. The full 20-run matrix is a
+planned study design; the currently reported completed results cover the two
+seed-17 FedProx pilot cells and two rounds.
+
+The containerized runtime uses the following pinned images:
+
+| Role | Image |
+|---|---|
+| Example preparation | `nvcr.io/nvidia/clara/deepvariant_train:4.3.2-1` |
+| Training and checkpoint reconstruction | `google/deepvariant:1.10.0-gpu` |
+| Variant calling | `nvcr.io/nvidia/clara/clara-parabricks:4.7.1-1` |
+
+The completed pilot ran Flower server/client controllers and DeepVariant
+workflows in the Brev/VM container environment. It demonstrated the
+containerized software path, but it did not establish independent multi-VM
+privacy or Cannon ACL isolation. Those remain deployment gates for the full
+production study.
+
+## 12/5 experiment plan
+
+The next experiments use the run1050 cohort and retain the same locked
+evaluation protocol. They are ordered by priority.
+
+### Priority 1: FedProx versus FedAvg
+
+This experiment isolates the client optimization method using the balanced
+mixed assignment as the controlled federation design.
+
+| Setting | Specification |
+|---|---|
+| Cohort | 1,000 training and 50 tuning individuals; 50 locked server-evaluation individuals |
+| Clients | Five Flower clients: S1–S5 |
+| Training split | 200 training individuals per client; 10 tuning individuals per client |
+| Population composition | Each client contains 20% AFR, AMR, EAS, EUR, and SAS |
+| Methods | One FedAvg arm and one FedProx arm |
+| Initialization | Same official DeepVariant 1.10.0 WES checkpoint for both arms |
+| Rounds | Five synchronous federation rounds |
+| Local training | One complete local epoch per client per round |
+| Optimizer | SGD, learning rate `0.0001`, momentum `0.9`, batch size `1024` |
+| Model updates | Freeze through `mixed10`; train the classification head; preserve EMA state |
+| FedProx | `mu=0.01`, applied to the round-start trainable variables only |
+| Aggregation | Person-count-weighted FedAvg; 20% weight per client |
+| Evaluation | Same locked 50-person test cohort, intervals, caller settings, and hap.py/vcfeval configuration |
+
+The two arms must use the same assignment ledger, seed, data order, model
+schema, number of rounds, optimizer exposure, and evaluation inputs. The only
+intended difference is the FedProx proximal term in the local objective. The
+initial pilot uses seed 17; additional seeds should be added only after the
+two primary arms complete successfully.
+
+### Priority 2: extreme silo imbalance
+
+This experiment stress-tests the effect of a highly concentrated client. The
+percentages apply to the 1,000 optimizer-training individuals, not to the
+locked test cohort.
+
+| Client | Training individuals | Aggregation weight |
+|---|---:|---:|
+| S1 | 50 (5%) | 5% |
+| S2 | 50 (5%) | 5% |
+| S3 | 50 (5%) | 5% |
+| S4 | 50 (5%) | 5% |
+| S5 | 800 (80%) | 80% |
+
+The training allocation remains population-stratified: each small client
+receives 10 individuals from each of AFR, AMR, EAS, EUR, and SAS, while S5
+receives 160 from each population. The 50 tuning individuals are allocated
+separately using deterministic largest-remainder rounding: 3, 3, 3, 3, and 38
+across S1–S5. Tuning individuals do not contribute gradients.
+
+Use the same five-round, one-local-epoch schedule, official WES checkpoint,
+optimizer settings, freeze boundary, EMA policy, and locked test cohort as in
+Priority 1. Run both FedAvg and FedProx under this assignment so that the
+imbalance effect can be separated from the optimizer effect. Aggregation must
+use the fixed person-count weights above rather than generated-example counts.
+Report per-client update norms, optimizer steps, training time, and test
+performance in addition to pooled and per-superpopulation SNP/INDEL metrics.
+
+The extreme-imbalance experiment is a stress test, not a population-composition
+comparison. The same 20% superpopulation mixture is maintained in the training
+data, and the locked test cohort remains server-only. Results should be
+interpreted jointly with the balanced FedAvg and FedProx controls.
+
+## Earlier protocols and readiness gates
 
 This README follows the target protocol in
 [`docs/1KGP_WES_CENTRAL_VS_FEDPROX_CRAFTING_SPEC.md`](../../docs/1KGP_WES_CENTRAL_VS_FEDPROX_CRAFTING_SPEC.md).
 It describes the 30/20/20 comparison below; the older fractional 80/20 and
 central-pretraining instructions have been retired.
 
-The repository now encodes the exact 30/20/20 roles, separate root-specific
+The repository also retains the earlier 30/20/20 target protocol, separate root-specific
 manifest inventories, WES seed/config paths, and one local epoch per round.
-This is still **not ready for the 70-person pilot**: no audited 70-person WES/WGS
+That earlier protocol is still **not ready for the 70-person pilot**: no audited 70-person WES/WGS
 cohort or storage snapshots are staged, and the checkpoint, FedProx, Flower
 lifecycle, and Cannon ACL evidence gates remain unvalidated. The local code
 changes do not substitute for those data and runtime gates.
@@ -119,7 +242,10 @@ A successful run writes `e2e_result.json`. Preserve its
 `NOT_ISOLATED_SINGLE_HOST` and `UNTRUSTED_CLIENT_CLAIMS` labels; do not report
 this as an isolated federation result.
 
-## Target comparison
+## Earlier 70-person target comparison (not run1050)
+
+The following 30/20/20 protocol is retained as an earlier target design. It is
+not the completed run1050 experiment described above.
 
 Use 70 eligible, uniquely identified 1KGP individuals, selected only after
 WES/WGS identity matching, family and relatedness audits, capture-kit checks,
@@ -251,9 +377,10 @@ output, federated checkpoints, and evaluation artifacts under separate
 immutable model/run IDs. Inference model-type flags remain unchanged pending
 verification in the pinned runtime.
 
-## Implementation and evidence gates
+## Remaining implementation and evidence gates
 
-The following work remains before the full pilot:
+The following work remains before the full isolated deployment and the complete
+run1050 matrix:
 
 1. Stage the frozen 70-person roster and audited family graph. Run the exact
    assignment builder, then stop if it reports any infeasible family-safe
@@ -274,10 +401,9 @@ The following work remains before the full pilot:
 5. Pass one real client update and one Flower aggregation round. Verify schema,
    example-weighted aggregation, fail-round quorum, immutable retry behavior,
    client identity, and site-specific file access.
-6. Run the frozen five-site/two-round experiment. Evaluate both trained models
-   (and optionally the seed) exactly once on the locked 20-person test cohort;
-   preserve model IDs, checksums, caller settings, intervals, and label-source
-   provenance.
+6. Complete the remaining run1050 assignment/method/seed cells. The completed
+   seed-17 FedProx balanced and imbalanced two-round cells are not evidence that
+   the planned five-round, 20-run matrix is complete.
 
 Do not hand-edit checkpoint or FedProx gate status to `validated`. Local
 configuration checks cannot promote either gate; retain the Cannon evidence
