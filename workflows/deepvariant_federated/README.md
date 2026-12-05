@@ -9,16 +9,74 @@
   remains `federated_variant_calling` under `flower_app/src/`.
 - `brev/` contains the Brev-specific preparation, smoke, and E2E runners.
 
-## Readiness
+## Current status
+
+The repository contains a completed **run1050 containerized Flower/FedProx
+pilot** and the configuration/specification for the larger federated study.
+The completed pilot used the Brev/VM container runtime, five Flower clients,
+two synchronous FedProx rounds, and a central evaluator. It was not an NVIDIA
+FLARE run; the planned FLARE migration was not used for these results.
+
+The completed run1050 pilot included two paired assignment cells, both using
+seed 17 and the same official DeepVariant 1.10.0 WES initialization:
+
+| Assignment | Training split across S1–S5 | Tuning split across S1–S5 |
+|---|---|---|
+| Balanced mixed | 200 / 200 / 200 / 200 / 200 | 10 / 10 / 10 / 10 / 10 |
+| Imbalanced mixed | 100 / 100 / 200 / 300 / 300 | 5 / 5 / 10 / 15 / 15 |
+
+The development cohort contained 1,050 samples: 1,000 training and 50 tuning
+samples. Both assignments retained the same 20% AFR, AMR, EAS, EUR, and SAS
+composition within each silo. A separate locked evaluation cohort contained
+50 1KGP exomes, with 10 samples per superpopulation. Tuning samples did not
+contribute gradients, and the locked evaluation cohort was not available to
+clients during training.
+
+The completed pilot used one local epoch per client per round, two federated
+rounds, FedProx with `mu=0.01`, and person-count-weighted FedAvg aggregation.
+The reported balanced and imbalanced checkpoints and WES-to-WGS concordance
+results are documented in
+[`reports/run1050_round2_balanced_mixed_centralized_2026-11-15.md`](../../reports/run1050_round2_balanced_mixed_centralized_2026-11-15.md).
+
+## Run1050 protocol and containerization
+
+The planned run1050 study extends the pilot to a 2 × 2 × 5 matrix:
+
+- assignments: balanced mixed and imbalanced mixed;
+- client objectives: FedAvg and FedProx; and
+- five fixed training seeds: 17, 29, 42, 73, and 101.
+
+Each planned run has five synchronous rounds and one complete local epoch per
+silo per round. FedAvg and FedProx use the same person-count-weighted FedAvg
+server aggregation; FedProx differs only through the client-side proximal
+penalty relative to the round-start global model. The full 20-run matrix is a
+planned study design; the currently reported completed results cover the two
+seed-17 FedProx pilot cells and two rounds.
+
+The containerized runtime uses the following pinned images:
+
+| Role | Image |
+|---|---|
+| Example preparation | `nvcr.io/nvidia/clara/deepvariant_train:4.3.2-1` |
+| Training and checkpoint reconstruction | `google/deepvariant:1.10.0-gpu` |
+| Variant calling | `nvcr.io/nvidia/clara/clara-parabricks:4.7.1-1` |
+
+The completed pilot ran Flower server/client controllers and DeepVariant
+workflows in the Brev/VM container environment. It demonstrated the
+containerized software path, but it did not establish independent multi-VM
+privacy or Cannon ACL isolation. Those remain deployment gates for the full
+production study.
+
+## Earlier protocols and readiness gates
 
 This README follows the target protocol in
 [`docs/1KGP_WES_CENTRAL_VS_FEDPROX_CRAFTING_SPEC.md`](../../docs/1KGP_WES_CENTRAL_VS_FEDPROX_CRAFTING_SPEC.md).
 It describes the 30/20/20 comparison below; the older fractional 80/20 and
 central-pretraining instructions have been retired.
 
-The repository now encodes the exact 30/20/20 roles, separate root-specific
+The repository also retains the earlier 30/20/20 target protocol, separate root-specific
 manifest inventories, WES seed/config paths, and one local epoch per round.
-This is still **not ready for the 70-person pilot**: no audited 70-person WES/WGS
+That earlier protocol is still **not ready for the 70-person pilot**: no audited 70-person WES/WGS
 cohort or storage snapshots are staged, and the checkpoint, FedProx, Flower
 lifecycle, and Cannon ACL evidence gates remain unvalidated. The local code
 changes do not substitute for those data and runtime gates.
@@ -119,7 +177,10 @@ A successful run writes `e2e_result.json`. Preserve its
 `NOT_ISOLATED_SINGLE_HOST` and `UNTRUSTED_CLIENT_CLAIMS` labels; do not report
 this as an isolated federation result.
 
-## Target comparison
+## Earlier 70-person target comparison (not run1050)
+
+The following 30/20/20 protocol is retained as an earlier target design. It is
+not the completed run1050 experiment described above.
 
 Use 70 eligible, uniquely identified 1KGP individuals, selected only after
 WES/WGS identity matching, family and relatedness audits, capture-kit checks,
@@ -251,9 +312,10 @@ output, federated checkpoints, and evaluation artifacts under separate
 immutable model/run IDs. Inference model-type flags remain unchanged pending
 verification in the pinned runtime.
 
-## Implementation and evidence gates
+## Remaining implementation and evidence gates
 
-The following work remains before the full pilot:
+The following work remains before the full isolated deployment and the complete
+run1050 matrix:
 
 1. Stage the frozen 70-person roster and audited family graph. Run the exact
    assignment builder, then stop if it reports any infeasible family-safe
@@ -274,10 +336,9 @@ The following work remains before the full pilot:
 5. Pass one real client update and one Flower aggregation round. Verify schema,
    example-weighted aggregation, fail-round quorum, immutable retry behavior,
    client identity, and site-specific file access.
-6. Run the frozen five-site/two-round experiment. Evaluate both trained models
-   (and optionally the seed) exactly once on the locked 20-person test cohort;
-   preserve model IDs, checksums, caller settings, intervals, and label-source
-   provenance.
+6. Complete the remaining run1050 assignment/method/seed cells. The completed
+   seed-17 FedProx balanced and imbalanced two-round cells are not evidence that
+   the planned five-round, 20-run matrix is complete.
 
 Do not hand-edit checkpoint or FedProx gate status to `validated`. Local
 configuration checks cannot promote either gate; retain the Cannon evidence
