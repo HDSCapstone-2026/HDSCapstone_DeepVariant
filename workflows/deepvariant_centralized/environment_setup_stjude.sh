@@ -18,6 +18,15 @@ if [ ! -x "$MF/bin/conda" ]; then
         && bash Miniforge3-Linux-x86_64.sh -b -p "$MF")
 fi
 
+# Java 17 for Nextflow (compute nodes only have Java 8 in /usr/bin)
+if [ ! -x "$MF/envs/java17/bin/java" ]; then
+    "$MF/bin/conda" create -y -n java17 -c conda-forge openjdk=17
+fi
+JH=$(dirname "$(dirname "$(readlink -f $MF/envs/java17/bin/java)")")
+export NXF_JAVA_HOME=$JH JAVA_HOME=$JH
+grep -q NXF_JAVA_HOME ~/.bashrc || echo "export NXF_JAVA_HOME=$JH JAVA_HOME=$JH" >> ~/.bashrc
+
+
 if ! grep -q '# >>> dv_wes >>>' ~/.bashrc; then
     cat >> ~/.bashrc <<EOB
 # >>> dv_wes >>>
@@ -41,7 +50,7 @@ source "$CONDA_SH"; ENVS=$(conda info --base)/envs
 conda config --add pkgs_dirs $BIG/cache/conda_pkgs
 cd "$SCRATCH_DIR"
 
-java -version 2>&1 | head -1; nextflow -version | grep version; apptainer --version
+$JH/bin/java -version 2>&1 | head -1; nextflow -version | grep version; apptainer --version
 # ---------------------------------------------------------------------------
 
 mkdir -p $SCRATCH_DIR/refs $SCRATCH_DIR/containers $SCRATCH_DIR/certs $SCRATCH_DIR/bin $SCRATCH_DIR/src/wes $SCRATCH_DIR/training_config $SCRATCH_DIR/giab_truth $SCRATCH_DIR/checkpoints/wgs_pretrained $SCRATCH_DIR/checkpoints/wes_pretrained
