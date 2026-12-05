@@ -67,6 +67,71 @@ containerized software path, but it did not establish independent multi-VM
 privacy or Cannon ACL isolation. Those remain deployment gates for the full
 production study.
 
+## 12/5 experiment plan
+
+The next experiments use the run1050 cohort and retain the same locked
+evaluation protocol. They are ordered by priority.
+
+### Priority 1: FedProx versus FedAvg
+
+This experiment isolates the client optimization method using the balanced
+mixed assignment as the controlled federation design.
+
+| Setting | Specification |
+|---|---|
+| Cohort | 1,000 training and 50 tuning individuals; 50 locked server-evaluation individuals |
+| Clients | Five Flower clients: S1–S5 |
+| Training split | 200 training individuals per client; 10 tuning individuals per client |
+| Population composition | Each client contains 20% AFR, AMR, EAS, EUR, and SAS |
+| Methods | One FedAvg arm and one FedProx arm |
+| Initialization | Same official DeepVariant 1.10.0 WES checkpoint for both arms |
+| Rounds | Five synchronous federation rounds |
+| Local training | One complete local epoch per client per round |
+| Optimizer | SGD, learning rate `0.0001`, momentum `0.9`, batch size `1024` |
+| Model updates | Freeze through `mixed10`; train the classification head; preserve EMA state |
+| FedProx | `mu=0.01`, applied to the round-start trainable variables only |
+| Aggregation | Person-count-weighted FedAvg; 20% weight per client |
+| Evaluation | Same locked 50-person test cohort, intervals, caller settings, and hap.py/vcfeval configuration |
+
+The two arms must use the same assignment ledger, seed, data order, model
+schema, number of rounds, optimizer exposure, and evaluation inputs. The only
+intended difference is the FedProx proximal term in the local objective. The
+initial pilot uses seed 17; additional seeds should be added only after the
+two primary arms complete successfully.
+
+### Priority 2: extreme silo imbalance
+
+This experiment stress-tests the effect of a highly concentrated client. The
+percentages apply to the 1,000 optimizer-training individuals, not to the
+locked test cohort.
+
+| Client | Training individuals | Aggregation weight |
+|---|---:|---:|
+| S1 | 50 (5%) | 5% |
+| S2 | 50 (5%) | 5% |
+| S3 | 50 (5%) | 5% |
+| S4 | 50 (5%) | 5% |
+| S5 | 800 (80%) | 80% |
+
+The training allocation remains population-stratified: each small client
+receives 10 individuals from each of AFR, AMR, EAS, EUR, and SAS, while S5
+receives 160 from each population. The 50 tuning individuals are allocated
+separately using deterministic largest-remainder rounding: 3, 3, 3, 3, and 38
+across S1–S5. Tuning individuals do not contribute gradients.
+
+Use the same five-round, one-local-epoch schedule, official WES checkpoint,
+optimizer settings, freeze boundary, EMA policy, and locked test cohort as in
+Priority 1. Run both FedAvg and FedProx under this assignment so that the
+imbalance effect can be separated from the optimizer effect. Aggregation must
+use the fixed person-count weights above rather than generated-example counts.
+Report per-client update norms, optimizer steps, training time, and test
+performance in addition to pooled and per-superpopulation SNP/INDEL metrics.
+
+The extreme-imbalance experiment is a stress test, not a population-composition
+comparison. The same 20% superpopulation mixture is maintained in the training
+data, and the locked test cohort remains server-only. Results should be
+interpreted jointly with the balanced FedAvg and FedProx controls.
+
 ## Earlier protocols and readiness gates
 
 This README follows the target protocol in
