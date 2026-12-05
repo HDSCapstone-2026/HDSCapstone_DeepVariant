@@ -73,7 +73,21 @@ def _clone_keep_trainable(model, *args, **kwargs):
     dst.trainable = src.trainable
   return copy
 
+_WARM_START = flags.DEFINE_float(
+    'warmup_start_lr', -1.0,
+    'Learning rate at step 0 of the warmup; <0 keeps the DeepVariant default (learning_rate/10).')
+_LinearWarmup = dv_train.optimization.LinearWarmup
 
+
+def _linear_warmup(*args, **kwargs):
+  if _WARM_START.value >= 0:
+    logging.info('WARMUP start lr %s (DeepVariant default %s)',
+                 _WARM_START.value, kwargs.get('warmup_learning_rate'))
+    kwargs['warmup_learning_rate'] = _WARM_START.value
+  return _LinearWarmup(*args, **kwargs)
+
+
+dv_train.optimization.LinearWarmup = _linear_warmup
 keras_modeling.inceptionv3 = _frozen_inceptionv3
 tf.keras.models.clone_model = _clone_keep_trainable
 

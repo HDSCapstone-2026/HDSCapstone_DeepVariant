@@ -278,9 +278,10 @@ process Train {
         --config.init_checkpoint=\$(pwd)/${checkpoint_prefix} \\
         --config.train_dataset_pbtxt=train_local.pbtxt \\
         --config.tune_dataset_pbtxt=tune_local.pbtxt \\
-        --config.learning_rate=0.0001 \\
+        --config.learning_rate=${params.learning_rate} \\
         --config.batch_size=1024 \\
         --config.warmup_steps=${params.warmup_steps} \\
+        --warmup_start_lr=${params.warmup_start_lr} \\
         --config.num_epochs=${params.num_epochs} \\
         --config.learning_rate_num_epochs_per_decay=${params.lr_epochs_per_decay} \\
         --config.learning_rate_decay_rate=${params.lr_decay_rate} \\
