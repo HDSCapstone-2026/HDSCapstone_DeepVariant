@@ -12,6 +12,7 @@ export NXF_OPTS="-Xms1g -Xmx6g"
 cd "$SLURM_SUBMIT_DIR"
 echo "java: $($NXF_JAVA_HOME/bin/java -version 2>&1 | head -1)  work: $DV_WORK"
 
+export SBATCH_ACCOUNT=datasci     # every task job is submitted with -A datasci
 nextflow run dv_wes_pipeline.nf \
     -profile newhpc \
     -resume \
