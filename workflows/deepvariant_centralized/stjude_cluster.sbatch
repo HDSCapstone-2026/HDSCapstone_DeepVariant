@@ -4,7 +4,7 @@
 #SBATCH -A datasci
 #SBATCH -c 2
 #SBATCH --mem=8G
-#SBATCH -t 7-00:00:00
+#SBATCH -t 3-00:00:00
 #SBATCH -o head_%j.log
 
 source ~/.bashrc                       # Java 17 (NXF_JAVA_HOME), DV_SCRATCH, DV_WORK, PATH to nextflow
@@ -14,6 +14,6 @@ echo "java: $($NXF_JAVA_HOME/bin/java -version 2>&1 | head -1)  work: $DV_WORK"
 
 nextflow run dv_wes_pipeline.nf \
     -profile newhpc \
-    -resume \
-    -with-trace trace_newhpc_stage1.txt \
-    -with-report report_newhpc_stage1.html
+    -resume a4253dfe-c9c2-4772-ad73-7df1d0fe83df \
+    -with-trace trace_longwarm_pad100_5.txt \
+    -with-report report_longwarm_pad100_5.html
