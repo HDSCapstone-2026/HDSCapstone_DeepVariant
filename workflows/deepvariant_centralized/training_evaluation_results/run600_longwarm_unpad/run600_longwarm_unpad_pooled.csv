@@ -1,0 +1,9 @@
+run,test,type,model,samples,tp,fn,fp,recall,precision,f1
+1KGP test,"head-only, 6 ep, warmup 15000 from 1e-10, x0.7/0.75 ep, unpadded (filtered pad100 examples), new HPC",INDEL,finetuned,50,6972,6482,8065,0.5182,0.4637,0.4894
+1KGP test,"head-only, 6 ep, warmup 15000 from 1e-10, x0.7/0.75 ep, unpadded (filtered pad100 examples), new HPC",INDEL,stock,50,7079,6375,8601,0.5262,0.4515,0.4860
+1KGP test,"head-only, 6 ep, warmup 15000 from 1e-10, x0.7/0.75 ep, unpadded (filtered pad100 examples), new HPC",SNP,finetuned,50,885615,90907,101539,0.9069,0.8971,0.9020
+1KGP test,"head-only, 6 ep, warmup 15000 from 1e-10, x0.7/0.75 ep, unpadded (filtered pad100 examples), new HPC",SNP,stock,50,887994,88528,110064,0.9093,0.8897,0.8994
+GIAB,"HG001-HG007, NIST truth",INDEL,finetuned,7,3471,286,26,0.9239,0.9926,0.9570
+GIAB,"HG001-HG007, NIST truth",INDEL,stock,7,3483,274,41,0.9271,0.9884,0.9567
+GIAB,"HG001-HG007, NIST truth",SNP,finetuned,7,153630,3297,294,0.9790,0.9981,0.9884
+GIAB,"HG001-HG007, NIST truth",SNP,stock,7,153800,3127,350,0.9801,0.9977,0.9888

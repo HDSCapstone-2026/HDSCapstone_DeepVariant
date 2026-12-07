@@ -1,0 +1,3 @@
+name: "run600_longwarm_unpad_tune"
+tfrecord_path: "/lustre_scratch/user_scratch/amanjon/dv/work_newhpc/99/2617d092b04795510c910f8678d02c/*_tune.tfrecord-*.gz"
+num_examples: 1245709

@@ -1,0 +1,30 @@
+label:      run600_longwarm_unpad
+collected:  2026-12-07 18:28 UTC on splpslurm03
+run:        2026-12-07 08:48:48 3h 12m 5s distraught_yalow OK 0ea55b946b a4253dfe-c9c2-4772-ad73-7df1d0fe83df nextflow run dv_wes_pipeline.nf -profile newhpc,unpad -resume a4253dfe-c9c2-4772-ad73-7df1d0fe83df -with-trace trace_longwarm_unpad_2.txt -with-report report_longwarm_unpad_2.html
+git commit: c4034d9
+test set:   head-only, 6 ep, warmup 15000 from 1e-10, x0.7/0.75 ep, unpadded (filtered pad100 examples), new HPC
+
+== tasks by process and status
+      1 BuildPbEngine	COMPLETED
+      1 ConvertOnnx	COMPLETED
+      2 CountExamples	CACHED
+      1 ExportSavedModel	COMPLETED
+     50 ExtractTruth	CACHED
+    114 HapPyEval	COMPLETED
+     57 IntersectConfidentBed	CACHED
+     57 RegionBed	CACHED
+    114 ROCplot	COMPLETED
+     57 StreamCall	COMPLETED
+      1 Train	COMPLETED
+
+== failed or skipped tasks (samples dropped after all retries)
+
+== freezing
+I1207 08:49:25.512428 23456244233344 train_frozen.py:61] FREEZE freeze_through=mixed10: 3 of 314 layers trainable, 6147 of 21810083 variables trainable
+
+== examples
+train: 25066512
+tune: 1245709
+
+== exported checkpoint
+Exporting checkpoints/ema/checkpoint-138240-0.89223-1

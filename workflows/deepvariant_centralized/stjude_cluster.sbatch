@@ -14,7 +14,7 @@ echo "java: $($NXF_JAVA_HOME/bin/java -version 2>&1 | head -1)  work: $DV_WORK"
 
 export SBATCH_ACCOUNT=datasci     # every task job is submitted with -A datasci
 nextflow run dv_wes_pipeline.nf \
-    -profile newhpc \
+    -profile newhpc,unpad \
     -resume a4253dfe-c9c2-4772-ad73-7df1d0fe83df \
-    -with-trace trace_longwarm_pad100_5.txt \
-    -with-report report_longwarm_pad100_5.html
+    -with-trace trace_longwarm_unpad_2.txt \
+    -with-report report_longwarm_unpad_2.html
