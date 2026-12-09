@@ -1,54 +1,67 @@
 # Federated Learning and Evaluation for Joint Variant Calling using DeepVariant
 ## HDSC325 Capstone Project 4 
 
-**Authors:** Adriana Manjon & Hengyuan Wang
+**Authors:** Adriana Manjon & Alex Wang
 
-**Status:** Centralized baselines for DeepVariant and GATK are working end to end on a small test region. Federated components are in development.
+This project fine-tunes Google's DeepVariant on population-diverse whole-exome sequencing (WES) data from the 1000 Genomes Project (1KGP) and tests whether federated fine-tuning across population-enriched silos (Flower + FedProx) can match centralized fine-tuning without pooling raw genomic data.
+
+## Current Status (08-Dec-2026)
+- **Centralized fine-tuning:** Four full fine-tuning runs completed on the 1,000-exome training cohort, each evaluated on 50 held-out 1KGP exomes and on GIAB HG001–HG007
+    - Training only the classifier head keeps accuracy at the stock level on GIAB (F1 within ±0.001) and gives a small gain against 1KGP labels (SNP F1 +0.002–0.003). Learning-rate schedule, a longer warmup (15,000 steps) and longer training (6 epochs) made no meaningful difference
+    - Also unfreezing the last Inception block (`mixed10`) improves agreement with the 1KGP labels (INDEL F1 +0.09) but loses accuracy on GIAB truth (INDEL F1 −0.22)
+- **Open issue, call quality (QUAL):** Every fine-tuned model calls with much lower confidence than the stock model (median QUAL ~10–14 vs 24.8), so a standard QUAL >= 10 filter removes many true calls. The drop happens before the first validation checkpoint (step 2,560), even with a learning rate below 2e-5, and no schedule or training length changes it. The most likely cause is the 1KGP labels' missing variants, which train as hom-ref (inferred, not yet tested)
+- **Federated fine-tuning:** The run1050 containerized Flower/FedProx pilot completed two rounds for a balanced and an imbalanced five-silo assignment (classifier head only). Both federated models are within ~0.1 percentage points of the centralized head-only model's pooled F1 on the 1KGP test set
+- **Compute:** Centralized runs now execute on the St. Jude Slurm HPC; the federated pilot ran on Brev (NVIDIA cloud compute)
+
+## Key Results
+*Table 1: F1 by test set (hap.py on each sample's whole-exome VCF, pooled over samples; no joint genotyping)*
+| Model | Trainable layers | 1KGP SNP | 1KGP INDEL | GIAB SNP | GIAB INDEL | Median QUAL |
+|---|---|---|---|---|---|---|
+| Stock DeepVariant 1.10 WES | – | 0.8994 | 0.4860 | 0.9888 | 0.9567 | 24.8 |
+| Centralized, constant LR | head | 0.9019 | 0.4892 | 0.9885 | 0.9574 | ~10 |
+| Centralized, short warmup + decay | head | 0.9014 | 0.4879 | 0.9887 | 0.9579 | ~10 |
+| Centralized, long warmup + decay, 6 epochs | head | 0.9020 | 0.4894 | 0.9884 | 0.9570 | ~10 |
+| Centralized, long warmup + decay, 3 epochs | head + `mixed10` | 0.9255 | 0.5742 | 0.9685 | 0.7356 | ~14 |
+| Federated FedProx, balanced silos (round 2) | head | 0.9007 | 0.4878 | – | – | – |
+| Federated FedProx, imbalanced silos (round 2) | head | 0.9008 | 0.4877 | – | – | – |
+
+- **1KGP** = 50 held-out exomes scored against 1KGP labels. These labels are not independent truth and likely miss many real variants (est. ~50% of exome indels), which explains the low INDEL F1 for every model
+- **GIAB** = HG001–HG007 scored against NIST v4.2.1 truth (the gold-standard benchmark)
+- The federated models have not yet been evaluated on GIAB or for QUAL. The federated pilot used one seed, two rounds and an unaudited family map, so its comparison is descriptive
+
+**Sources:**
+- Centralized fine-tuning: [training_evaluation_results](./workflows/deepvariant_centralized/training_evaluation_results/README.md); the three-run comparison including the long-warmup run is in [comparison_headonly](./workflows/deepvariant_centralized/training_evaluation_results/comparison_headonly/)
+- Federated pilot: [run1050 round 2 report](./reports/run1050_round2_balanced_mixed_centralized_2026-11-15.md)
 
 ## Repository Layout
 | Path | Contents |
 |---|---|
-| `workflows/deepvariant_centralized` | DeepVariant baseline (Nextflow + Slurm) |
-| `workflows/deepvariant_federated` | Separate Flower/DeepVariant FedProx implementation with isolated storage; WES and checkpoint compatibility gates remain closed |
+| `workflows/deepvariant_centralized` | Centralized DeepVariant fine-tuning and evaluation (Nextflow + Slurm; profiles for FASRC Cannon, Brev and St. Jude HPC) |
+| `workflows/deepvariant_centralized/training_evaluation_results` | Per-run notes, validation curves and cross-run comparisons |
+| `workflows/deepvariant_federated` | Flower/FedProx federated DeepVariant workflow: configs, manifests, schemas and Brev runners |
+| `workflows/deepvariant_federated/flower_app` | Installable Flower app (`federated_variant_calling`) with tests |
 | `workflows/gatk_centralized`, `workflows/gatk_joint_vqsr` | GATK baseline and joint genotyping with VQSR |
-| `workflows/deepvariant_federated/flower_app` | Flower proof-of-concept for federated learning on HPC |
-| `reports` | Result summaries |
+| `reports` | Result summaries, including the federated pilot reports |
+| `docs` | Design specs, Flower architecture and runbook, and the Flower integration audit |
+| `eda` | Exploratory analysis of the cohort and manifest-building scripts |
+| `slurm`, `scripts`, `tests` | Cluster smoke tests, data download helper and GATK pipeline tests |
 
-## Data and tools
+## Data and Tools
+- **Cohort:** 1KGP phase 3 exomes (WES) from EBI, split by sample and balanced by superpopulation (AFR, AMR, EAS, EUR, SAS)
+    - Train: 1,000 exomes (200 per superpopulation)
+    - Validation: 50 exomes (10 per superpopulation)
+    - Test: 50 exomes (10 per superpopulation), plus GIAB HG001–HG007
+    - The federated pilot splits the same 1,000/50 development cohort across five silos and uses the same 50-exome test set (see the [federated README](./workflows/deepvariant_federated/README.md))
+- **Labels:** 1KGP phase 3 GRCh38 callset restricted to the exome targets (training labels and 1KGP test comparator); GIAB NIST v4.2.1 (truth benchmark)
+- **Regions:** Agilent capture targets on chr1–22 for calling; training examples and 1KGP scoring use Agilent ∩ 1KGP exome targets; GIAB scoring uses Agilent and the NIST high-confidence regions
+- **Software:** Parabricks [v4.7.1-1], DeepVariant training [1.10.0-gpu], training-example preparation [deepvariant_train:4.3.2-1], Flower, GATK, GLnexus [v1.4.3], hap.py, Nextflow
+- **Compute:** St. Jude Slurm HPC (current centralized runs), Brev (NVIDIA cloud compute; federated pilot and earlier centralized runs), FASRC Cannon (early development)
 
-- **Centralized baseline data:** 1000Genomes WES phase 2 (N = 2,553)
-- **Federated WES design:** matched 1KGP exome reads and high-coverage WGS genotype labels on chr1–19; the 20% family-disjoint test cohort and WES manifests still require staging and audit. See the [cohort plan](./workflows/deepvariant_federated/config/cohort_sources.example.yaml).
-- **Evaluation:** held-out 1KGP WES calls are not independently verified truth; GIAB remain separate benchmarks for performance where applicable.
-- **Regions:** Whole exomes from EBI
-- **Software:** Parabricks [v4.7.1-1], DeepVariant training [1.10.0-gpu], training-example preparation [deepvariant_train:4.3.2-1], GATK, GLnexus [v1.4.3], hap.py, Nextflow
-- **Environment:** Brev (NVIDIA cloud compute)
-
-## Action Items (13-Nov)
-1. Draft a timeline of deliverables for review (Adriana & Alex) --> **COMPLETED**
-2. Run centralized & federated fine-tuning experiments (Adriana & Alex) --> **COMPLETED**
-3. Evaluate federated fine-tuning with multi-VM isolation (Alex) --> **PLANNED**
-
-## Updates (13-Nov-2026)
-- **Compute Resources**
-    - Ran central pipeline using NVIDIA remote compute
-    - Resources exhausted; will need to request additional resources to complete the remaining experiments
-- **DeepVariant Pipeline:** 
-    - Conducted finetuning over 1050-sample population from 1KGP (scheduled learning rate, unfrozen layers)
-    - Quality scores exhibit mixed results after adjusting learning rate and trainable parameters, QUAL recalibration or lower QUAL threshold may still be necessary for joint genotyping step
-    - Increasing the number of trainable parameters reintroduced the drop performance on benchmark samples, but improved performance on 1KGP samples
-    - Finetuning process has been validated on new cluster, three full runs completed (see [training_evaluation_results](./workflows/deepvariant_centralized/training_evaluation_results/README.md) for most recent findings)
-- **Flower Orchestration Pipeline**
-    - Designed multiVM isolation set-up
-    - Designed imbalance experiment, pending mentor review
-
-## In Progress
-- Pending resource availability, explore source of QUAL score drop
-- Complete federated fine-tuning run with multi-VM isolation
-
-## Planned
-- Confirm final fine-tuning configuration for deployment (using centralized results)
-- Complete all benchmarking analyses
-- Assess deployment needs and ensure all requirements are met for MVP
+## Future Directions
+- Identify the mechanism behind the drop in QUAL after fine-tuning, and whether QUAL recalibration or a lower QUAL threshold is needed for joint genotyping
+- Explore more imbalanced silo setups, including FedProx vs FedAvg and an extreme imbalance (one silo holding 80% of training samples) as outlined in the [federated experiment plan](./workflows/deepvariant_federated/README.md#125-experiment-plan)
+- Extend the methods to whole-genome sequencing (WGS) and Oxford Nanopore (ONT) long-read data
+- Federated joint genotyping and downstream variant quality filtering (e.g. VQSR)
 
 ## Project Outline
 ### Scaling and Validation Strategy
@@ -63,15 +76,11 @@
 - **Maintenance & Deployment**
     - Containerize federated pipeline for deployment on St. Jude Cloud
     - Establish guardrails, including safeguards to protect against performance degradation and data drift
-- **Future Extensions**
-    - Once we establish a working federated training pipeline, we will explore additional applications, including:
-        - Federated joint genotyping and downstream variant quality filtering (e.g. VQSR)
-        - Federated variant calling using Oxford Nanopore (ONT) long-read sequencing data and WGS.
 
 ### Division of Responsibilities
-**Adriana**: DeepVariant Fine-Tuning
+**Adriana Manjon**: DeepVariant Fine-Tuning
 - Develop and validate the DeepVariant fine-tuning workflow, including training configurations, model evaluation, and adaptation to local silo training
 
-**Alex**: Silo construction & Flower integration
+**Alex Wang**: Silo construction & Flower integration
 - Build the population-enriched silo creation pipeline, incorporating population composition and family relationships
 - Set up the Flower federated learning framework to orchestrate local training and global model aggregation.

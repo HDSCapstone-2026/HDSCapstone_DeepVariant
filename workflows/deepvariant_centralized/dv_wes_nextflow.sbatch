@@ -24,4 +24,5 @@ echo "Running on: $(hostname)"
 
 # cd <whatever directory this file is in>
 
-nextflow run dv_central_pipeline.nf -profile wes -resume
+# wes_cohort = FASRC WES inputs; run600 = experiment settings (listed last so it overrides)
+nextflow run dv_wes_pipeline.nf -profile wes_cohort,run600 -resume

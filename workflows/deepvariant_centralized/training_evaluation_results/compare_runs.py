@@ -68,7 +68,7 @@ print(delta.to_string(index=False))
 # ---- figure: rows = test set, columns = variant type; bars = metric x model ----
 colors = ["#E8663A"] + ["#9DC3F0", "#5A9BE6", "#1F5FAD", "#0B2F5E"][: len(runs)]
 sets, types = ["GIAB", "1KGP"], ["SNP", "INDEL"]
-fig, ax = plt.subplots(2, 2, figsize=(15, 9))
+fig, ax = plt.subplots(2, 2, figsize=(15, 9), sharey=True)   # same y axis everywhere, 0 to 1
 w = 0.8 / len(order)
 for i, st in enumerate(sets):
     for j, ty in enumerate(types):
@@ -80,11 +80,10 @@ for i, st in enumerate(sets):
             vals = [g.loc[lab, m] for m in METRICS]
             xs = [n + (k - (len(order) - 1) / 2) * w for n in range(len(METRICS))]
             bars = a.bar(xs, vals, w, color=colors[k], label=lab)
-            a.bar_label(bars, labels=[f"{v:.3f}" for v in vals], fontsize=7, rotation=90, padding=2)
+            a.bar_label(bars, labels=[f"{v:.3f}" for v in vals], fontsize=7, rotation=90,
+                        label_type="edge", padding=-30, color="black")   # inside the bar top, so labels stay under 1.0
         a.set_xticks(range(len(METRICS)), ["Recall", "Precision", "F1"])
-        v = allm[(allm["set"] == st) & (allm["type"] == ty)][METRICS]
-        lo, hi = v.min().min(), v.max().max()
-        a.set_ylim(max(0, lo - 0.1), min(1.06, hi + 0.04))
+        a.set_ylim(0, 1.0)
         truth = "NIST truth" if st == "GIAB" else "1000G labels"
         a.set_title(f"{st} {ty} ({truth})")
         a.spines[["top", "right"]].set_visible(False)
@@ -149,7 +148,6 @@ if tf:
     fig.tight_layout(rect=(0, 0, 1, 0.93))
     fig.savefig(f"{out}/compare_tune.png", dpi=150)
     print(f"wrote {out}/tune_all_runs.csv, tune_summary.csv, compare_tune.png")
-
 
 # ======================================================================================
 # Call confidence / QUAL (Finding 3). Per run, reads (each optional; missing files are skipped):
@@ -274,4 +272,5 @@ if qb is not None:
     fig.tight_layout(rect=(0, 0, 1, 0.9))
     fig.savefig(f"{out}/compare_qual_by_step.png", dpi=150)
     print(f"wrote {out}/compare_qual_by_step.png")
+
 

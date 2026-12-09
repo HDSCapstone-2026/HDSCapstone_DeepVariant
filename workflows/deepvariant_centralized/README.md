@@ -1,212 +1,191 @@
-# Centralized DeepVariant Baseline Pipeline
+# Centralized DeepVariant Fine-Tuning Pipeline
 ## HDSC325 Capstone Project 4 
 
-**Authors:** Adriana Manjon & Hengyuan Wang
+**Authors:** Adriana Manjon & Alex Wang
 
 ## Overview
-Two Nextflow pipelines share one config, one set of containers and one setup script:
+A Nextflow pipeline (`dv_wes_pipeline.nf`) that fine-tunes DeepVariant 1.10 on 1000 Genomes (1KGP) whole-exome (WES) data and compares the fine-tuned model against the stock model. It fetches 1KGP exome CRAMs from EBI and GIAB Agilent exome BAMs, keeps only on-target reads, fine-tunes DeepVariant's pretrained **WES** checkpoint, and scores stock vs fine-tuned calls with hap.py against GIAB truth (HG001–HG007) and 1KGP labels. These centralized results are the baseline for the federated version of the pipeline ([`../deepvariant_federated`](../deepvariant_federated/README.md)).
 
-- **WGS** (`dv_central_pipeline.nf`): streams CRAM regions from the [1000 Genomes DRAGEN v4.4.7 S3 bucket](s3://1000genomes-dragen-v4-4-7) (1000 Genomes and GIAB samples) and fine-tunes DeepVariant's pretrained **WGS** checkpoint.
-- **WES** (`dv_wes_pipeline.nf`, `-profile wes`): 1000 Genomes exome CRAMs from EBI, restricts every step to the capture targets, and fine-tunes DeepVariant's pretrained **WES** checkpoint.
+Example generation and variant calling run on **NVIDIA Parabricks** (GPU-accelerated DeepVariant). Training runs on Google's DeepVariant trainer (GPU), because Parabricks has none. The fine-tuned checkpoint is converted to a TensorRT engine so Parabricks can call with it. Containers run under Singularity/Apptainer; the pipeline runs on the Harvard FASRC (Cannon) HPC, the St. Jude HPC and Brev (NVIDIA cloud compute).
 
-Both stream regions only (no full-file downloads), compare the fine-tuned model against the stock model with GLnexus joint genotyping, and score with hap.py/vcfeval against GIAB truth.
+A step-by-step explanation of each process is in [WORKFLOW.md](./WORKFLOW.md).
 
-Example generation and variant calling run on **NVIDIA Parabricks** (GPU-accelerated DeepVariant). Training runs on Google's DeepVariant trainer (GPU-accelerated), because Parabricks has none. The fine-tuned checkpoint is converted to a TensorRT engine so Parabricks can call with it. Built for FASRC HPC with Singularity containers and conda environments.
+## Status
+- **WES fine-tuning runs completed on the full cohort** (1,000 train / 50 validation 1KGP exomes; tested on 50 held-out 1KGP exomes and GIAB HG001–HG007): `run600`, `run600_decay`, `run600_longdecay_mixed9` (Brev) and `run600_longwarm_unpad` (St. Jude HPC)
+- Training only the classifier head keeps GIAB accuracy at the stock level; unfreezing the last Inception block improves agreement with 1KGP labels but loses GIAB accuracy
+- **Open issue:** every fine-tuned model has much lower QUAL than stock (median ~10–14 vs 24.8)
+- Results, figures and next steps: [training_evaluation_results](./training_evaluation_results/README.md)
+- Earlier milestones (still valid): checkpoint → TensorRT engine conversion reproduces NVIDIA's bundled stock engine; the WES smoke test (HG002 train, HG003 chr20 test) gave identical stock and fine-tuned results
 
-These results are the baseline for comparison against the federated-learning version of the pipeline.
-A step-by-step explanation of the workflow is in WORKFLOW.md.
-
-Once complete, these results will serve as a baseline for comparison against variant calling results using the federated learning framework.
-
-## Current Status
-- CRAM region-streaming from S3 (no local full-file downloads)
-- Parabricks `make_examples` (training examples) and `deepvariant` calling on GPU (H200)
-- Integrated DeepVariant pre-trained checkpoint for fine-tuning to avoid training model from scratch (`gs://deepvariant/models/DeepVariant/1.10.0/checkpoints/wgs/`)
-- Example shuffling (`ShuffleExamples`, via `shuffle_tfrecords_beam.py`)
-- DeepVariant fine-tuning (Keras-based `train` binary; EMA checkpoint selection against a held-out tune set)
-- **Checkpoint --> TensorRT engine conversion** (`ExportSavedModel` --> `ConvertOnnx` --> `BuildPbEngine`), enabling fine-tuned calls using Parabricks container
-- **DeepVariant model fine-tuning demonstrated end-to-end** — A complete training run (2 epochs, early stopping, checkpoint selection) has been executed successfully, producing real checkpoints under `training/experiment_test/checkpoints/`
-- **Conversion Validated:** Converting the pre-trained checkpoint (`converted_stock`) reproduces NVIDIA's bundled stock engine (validated on a small test window)
-- **Training Labels:** GIAB NIST v4.2.1 benchmark calls for GIAB samples. WGS: 1KGP DRAGEN cohort VCFs, restricted to hg38 callable regions. WES: the 1000 Genomes GRCh38 phased callset (`20190312_biallelic_SNV_and_INDEL`), restricted to the 1000 Genomes exome targets
-- **GLnexus joint genotyping:** Joint genotyping per model tag, hap.py evaluation and ROC plots for every GIAB sample in the manifest, each against its own truth VCF and high-confidence bed 
-- **WES pipeline smoke test passed end to end** (HG002 chr1–5 train, chr21–22 tune; HG003 chr20 exome test): SNP recall 0.995, precision 1.000 (590/593); INDEL 9/9. `stock`, `converted_stock` and `finetuned` are identical on this small test set
-
-
-## In Progress
-- WES: training on 1000 Genomes exome samples (labels from the 1000 Genomes GRCh38 callset), first test on HG00096
-- WES scale-up: train on HG001, HG002, HG004–HG007 (chr1–19), tune on chr21–22, evaluate HG003 on the whole exome
-
-## Planned
-- WGS: scale fine-tuning to the full 1000 Genomes cohort and full callable regions
-- Expand evaluation beyond chr20 to a representative set of regions and all GIAB samples
-
-## Nextflow Pipeline Steps
-See [WORKFLOW.md](./WORKFLOW.md) for inputs, outputs and the reasoning behind each step.
- 
-1. **StreamCRAM**: extracts a region from a sample's remote CRAM (GIAB or 1000 Genomes bucket, chosen by sample ID)
-2. **IndexBAM**: indexes the extracted BAM
-3. **ExtractTruth**: training labels per sample and region (GIAB benchmark VCF for HG001–HG007; otherwise the DRAGEN cohort VCF for WGS or the 1000 Genomes GRCh38 callset for WES) plus the confident BED
-4. **Pb_MakeExamples**: labelled training examples with Parabricks
-5. **ShuffleExamples**: shuffles examples per split and writes the `.dataset_config.pbtxt` that `train` needs (Apache Beam, `dv_shuffle` env)
-6. **Train**: fine-tunes the pretrained WGS checkpoint (Google DeepVariant)
-7. **ExportSavedModel --> ConvertOnnx --> BuildPbEngine**: turns a checkpoint into a Parabricks-loadable TensorRT engine
-8. **Pb_DeepVariantStock / Pb_DeepVariantCustom**: call variants with NVIDIA's stock engine and with our engines (`finetuned`, and optionally `converted_stock`)
-9. **GLnexus**: joint-genotypes the cohort's gVCFs per model tag
-10. **ExtractSampleVCF**: pulls each GIAB sample back out of the joint VCF\
-11. **RegionBed / IntersectConfidentBed**: `RegionBed` builds each region's target BED (WES: capture targets ∩ region). `IntersectConfidentBed` restricts the GIAB high-confidence BED to it for evaluation
-12. **HapPyEval / ROCplot**: accuracy against each sample's GIAB truth, per model tag
-
-**WES differences:** `Pb_MakeExamples` and both callers take `--interval-file <targets BED>` and `--use-wes-model` instead of `-L <region>`. `Train` uses the `:exome` config and the WES checkpoint. GLnexus uses `--config DeepVariant` (see Troubleshooting).
+## Pipeline Steps
+1. **RegionBed**: each sample's target BED (capture targets ∩ region)
+2. **FetchCram**: downloads each sample's CRAM/BAM once (parallel byte ranges, with repair of EBI transfer errors) and keeps only on-target reads as `<sample>.target.cram`
+3. **ExtractTruth**: labels per 1KGP sample (training and 1KGP test samples): that sample's genotypes from the 1KGP GRCh38 callset on the 1KGP exome targets, plus the confident BED. GIAB samples are test-only and take their truth directly from `giab_truth_dir`
+4. **StreamMakeExamples**: labelled training examples with Parabricks (`--interval-file <targets BED>`)
+5. **CountExamples**: counts examples per split and writes the `.dataset_config.pbtxt` that `Train` needs
+6. **Train**: fine-tunes the WES checkpoint via `src/train_frozen.py` (layers up to `params.freeze_through` frozen; `:exome` config)
+7. **ExportSavedModel → ConvertOnnx → BuildPbEngine**: turns the best EMA checkpoint into a Parabricks-loadable TensorRT engine
+8. **StreamCall**: calls each test sample with both the stock and fine-tuned engines (`--use-wes-model`)
+9. **GLnexus → ExtractSampleVCF**: joint genotyping, only if `params.joint_genotype = true` (off in all current WES profiles; evaluation uses per-sample VCFs)
+10. **IntersectConfidentBed**: restricts the evaluation BED to the sample's targets (GIAB high-confidence BED for GIAB samples, the 1KGP exome BED otherwise)
+11. **HapPyEval / ROCplot**: hap.py against GIAB truth (GIAB samples) or the 1KGP labels (1KGP test samples), per model tag
 
 ## Setup
 ```bash
 git clone https://github.com/HDSCapstone-2026/HDSCapstone_DeepVariant.git
 cd HDSCapstone_DeepVariant/workflows/deepvariant_centralized
 ```
-Fill in your scratch folder in **two** places before running anything:
-- `environment_setup.sh`: `SCRATCH_DIR=""` at the top
-- `nextflow.config`: `params.scratch = "/path/to/your/scratch/dv_central"` on line 1
+Each cluster has its own setup script. All of them are safe to rerun (they skip anything already present) and:
+- pull the Singularity/Apptainer containers (samtools, bcftools, bedtools, GLnexus 1.4.3, DeepVariant GPU 1.10.0, Parabricks 4.7.1, Parabricks `deepvariant_train` 4.3.2, TensorRT 10.14);
+- create the conda environments (`happy_eval` with hap.py 0.3.14, `dv_shuffle`, `dv_onnx`);
+- download and index GRCh38, plus a header-trimmed copy for Parabricks, and build the vcfeval SDF;
+- install Nextflow and copy the host CA bundle;
+- fetch GIAB NIST v4.2.1 truth for HG001–HG007, the pretrained WGS and WES checkpoints, the target BEDs and the 1KGP exome CRAM table (`src/wes/1kg_exome_crams.tsv`).
 
-```bash
-bash -n environment_setup.sh && bash environment_setup.sh
-# WES only: the 1000 Genomes label VCFs (~20 GB, chr1–22 except chr20) as a batch job
-sbatch -p serial_requeue -t 12:00:00 --mem 4G --wrap "DOWNLOAD_1KG_LABELS=1 bash environment_setup.sh"
-```
-`environment_setup.sh` is safe to rerun: it skips anything already present. It:
-- pulls the Singularity containers (samtools, bcftools, bedtools, GLnexus 1.4.3, DeepVariant GPU 1.10.0, Parabricks 4.7.1, Parabricks `deepvariant_train` 4.3.2, TensorRT 10.14);
-- creates the conda environments (`happy_eval` with hap.py 0.3.14, `dv_shuffle`, `dv_onnx`);
-- downloads and indexes GRCh38, plus a header-trimmed copy for Parabricks, and builds the vcfeval SDF;
-- installs Nextflow and copies the host CA bundle;
-- fetches GIAB NIST v4.2.1 truth for HG001–HG007;
-- fetches the pretrained WGS and WES checkpoints;
-- fetches the WGS callable regions, the Agilent and 1000 Genomes exome target BEDs, and the 1000 Genomes exome CRAM table (`src/wes/1kg_exome_crams.tsv`).
- 
+| Cluster | Setup | Notes |
+|---|---|---|
+| Harvard FASRC (Cannon) | `bash environment_setup_fasrc.sh` | Set `SCRATCH_DIR` at the top of the script, and `DV_SCRATCH` (or the default `params.scratch` on line 2 of `nextflow.config`). 1KGP label VCFs (~20 GB) are opt-in: `sbatch -p serial_requeue -t 12:00:00 --mem 4G --wrap "DOWNLOAD_1KG_LABELS=1 bash environment_setup_fasrc.sh"` |
+| St. Jude HPC | `sbatch setup_job.sbatch` (runs `environment_setup_stjude.sh`) | **Requires St. Jude HPC access and credentials** (jobs are charged to `-A datasci`). Installs Nextflow, Miniforge and Java 17, writes `DV_SCRATCH`, `DV_WORK` and `DV_CONDA_SH` to `~/.bashrc`, and downloads the 1KGP label VCFs. Edit the `BIG` and `LUSTRE` paths at the top for your account |
+| Brev | `bash environment_setup_brev.sh` | Fresh VM: installs system prerequisites and Nextflow and writes `DV_SCRATCH` to `~/.bashrc`. 1KGP labels are opt-in with `DOWNLOAD_1KG_LABELS=1` |
+
 For HG002, NIST ships only `HG002_GRCh38_1_22_v4.2.1_benchmark_noinconsistent.bed`. Link it to the standard name so every sample follows the same pattern:
 ```bash
 ln -s HG002_GRCh38_1_22_v4.2.1_benchmark_noinconsistent.bed giab_truth/HG002/HG002_GRCh38_1_22_v4.2.1_benchmark.bed
 ```
 
 ## Running
+Every WES run combines a **cluster profile** (executor, paths, WES inputs) with an **experiment profile** (training schedule, examples, output folder). List the cluster profile first: profiles listed later override earlier ones.
 
-```bash
-sbatch dv_central_nextflow.sbatch                                           # WGS
-cd runs/wes && nextflow run ../../dv_wes_pipeline.nf -profile wes -resume   # WES (or the same line inside your sbatch script)
-```
-Run `nextflow log` from the folder you launched in. Each pipeline keeps its own history there.
+| Cluster | How to launch | Profiles |
+|---|---|---|
+| Harvard FASRC (Cannon) | `sbatch dv_wes_nextflow.sbatch` | `wes_cohort,run600` |
+| St. Jude HPC | `sbatch stjude_cluster.sbatch` (requires St. Jude HPC access and credentials) | `newhpc,unpad` |
+| Brev | No Slurm executor on Brev, so no sbatch file: run Nextflow directly in the VM (local executor), e.g. inside `tmux`: `nextflow run dv_wes_pipeline.nf -profile brev_full,run600 -resume` | `brev_full,<experiment>` |
 
-Key config parameters:
-- `params.samples`: `sample,region` rows for calling and the joint-genotyping cohort. Every GIAB ID (`HG001`–`HG007`) here is evaluated automatically.
-- `params.training_samples`: `sample,region,split` rows (`train` / `tune` / `test`) for training examples
-- `params.cram_base` / `params.giab_cram_base`: S3 prefixes for 1000 Genomes and GIAB CRAMs
-- `params.giab_truth_dir`: local folder with `HG00X/HG00X_GRCh38_1_22_v4.2.1_benchmark.{vcf.gz,vcf.gz.tbi,bed}`
-- `params.training_confident_bed`: hg38 callable regions, used for training examples
-- `params.pb_ref_path` / `params.pb_ref_fai_path`: header-trimmed reference for Parabricks steps
-- `params.scratch`: netscratch folder for the work directory and large outputs
-- `params.validate_pb_conversion`: also build and call with `converted_stock` to re-check the conversion
-- `-profile wes` switches to `src/wes/manifest.csv` / `src/wes/train_manifest.csv`, the `work_wes` work directory and the WES checkpoint (`params.ckpt_dir`)
+The sbatch files only run the Nextflow head job; Nextflow submits each task to Slurm. Resubmit to resume (`-resume` reuses finished tasks). Run `nextflow log` from the folder you launched in.
+
+**Profiles** (in `nextflow.config`)
+| Profile | Layer | Use |
+|---|---|---|
+| `wes_cohort` | cluster (FASRC) | WES inputs on FASRC with the base Slurm settings; on its own it runs the 35-sample stage manifest (25 train / 5 tune) |
+| `brev_full` | cluster (Brev) | Local executor on a 4-GPU Brev VM; 1KGP + GIAB test manifest |
+| `newhpc` | cluster (St. Jude) | Slurm + Apptainer on the St. Jude HPC; needs `DV_SCRATCH`, `DV_WORK`, `DV_CONDA_SH` |
+| `run600` | experiment | 1,000 train / 50 tune exomes, head only, constant LR, 2 epochs |
+| `run600_decay` | experiment | As `run600`, with a 2,000-step warmup and LR decay |
+| `run600_longdecay_mixed9` | experiment | `mixed10` + head trainable (`freeze_through = 'mixed9'`), 7,000-step warmup, decay, 3 epochs |
+| `longwarm_pad` | experiment (St. Jude) | Head only, 6 epochs, 15,000-step warmup, padded (+100 bp) target BEDs |
+| `unpad` | experiment (St. Jude) | As `longwarm_pad` with unpadded targets and examples (`run600_longwarm_unpad`) |
+
+**Helper scripts**
+- `filter_unpad.sbatch` (St. Jude): filters existing padded examples to the unpadded targets (`src/filter_examples_bed.py`), producing the examples `unpad` uses
+- `qual_by_step.sbatch` (St. Jude): QUAL distribution at each training checkpoint (`src/qual_by_step.py`); the work-directory paths at the top are run-specific
+- `download_only.nf`: fetches target CRAMs only (`FetchCram`), e.g. on a CPU node before training; pass `--download_samples <manifest>`
+- `src/collect_results.sh`: after a run, collects hap.py tables, validation curves, the model and logs into `training_evaluation_results/<label>/`
+- `training_evaluation_results/compare_runs.py`, `src/qual_dist.py`, `src/qual_by_step_plot.py`, `src/plot_tune.py`: cross-run comparisons and figures
+
+**Key config parameters**
+- `params.samples`: `sample,region` rows for calling and evaluation. Every GIAB ID (`HG001`–`HG007`) is scored against GIAB truth; other samples against the 1KGP labels
+- `params.training_samples`: `sample,region,split` rows (`train` / `tune`) for training examples
+- `params.scratch` / `params.outdir`: large-file folder and where results are published
+- `params.ckpt_dir`: pretrained checkpoint (WES: `checkpoints/wes_pretrained`)
+- `params.freeze_through`: last frozen layer (`mixed10` = classifier head only; `mixed9` = `mixed10` + head; `none` = all layers)
+- `params.num_epochs`, `params.learning_rate`, `params.warmup_steps`, `params.warmup_start_lr`, `params.lr_epochs_per_decay`, `params.lr_decay_rate`, `params.tune_every_steps`: training schedule
+- `params.premade_examples` / `params.predownloaded_crams` / `params.extra_train_examples`: reuse examples or CRAMs from an earlier launch (missing folders are ignored)
+- `params.joint_genotype`: run GLnexus joint genotyping before evaluation
 - `params.giab_bam_base` / `params.giab_bam_suffix`: GIAB Agilent exome BAMs (WES)
-- `params.capture_bed`: Agilent targets, used to build the calling targets (WES)
-- `params.kg_exome_map`: sample to 1000 Genomes exome CRAM URL (WES)
-- `params.kg_label_base` / `params.kg_exome_bed`: 1000 Genomes label VCFs on scratch and the 1000 Genomes exome targets (WES)
+- `params.capture_bed` / `params.kg_exome_bed`: Agilent targets for calling and the 1KGP exome targets for labels and evaluation (WES)
+- `params.kg_exome_map`: sample → 1KGP exome CRAM URL (WES)
+- `params.kg_label_pattern`: 1KGP label VCFs on scratch, one per chromosome (WES)
+- `params.pb_ref_path` / `params.pb_ref_fai_path`: header-trimmed reference for Parabricks steps
+- `params.training_confident_bed`: hg38 callable-regions BED; the file must exist because `ExtractTruth` takes it as an input, but exome runs don't read it
 
-
-Use **GIAB IDs** (`HG001`, not `NA12878`) in both manifests. Only names matching `HG00[1-7]` stream from the GIAB folder, get GIAB truth labels, and are evaluated.
+Use **GIAB IDs** (`HG001`, not `NA12878`) in manifests. Only names matching `HG00[1-7]` fetch GIAB data, get GIAB truth labels, and are scored against GIAB truth.
 
 ## Model Training
-`Train` runs automatically once `ShuffleExamples` has written the shuffled TFRecords and `.dataset_config.pbtxt` per split. It uses the `wgs` config (WGS) or the `exome` config with `warmup_steps=0` (WES), with `learning_rate=0.0001` (the default 0.01 collapsed training on an earlier, smaller set) and `batch_size=1024`.
+`Train` runs once `CountExamples` has written the train and tune `.dataset_config.pbtxt` files. It wraps DeepVariant's trainer with `src/train_frozen.py`, which freezes every layer up to `params.freeze_through` (frozen BatchNorm layers also stop updating). Batch size is 1024 and the peak learning rate is 1e-4 (the default 0.01 collapsed training on an earlier, smaller set); warmup and decay come from the experiment profile.
 
-- Checkpoints go under `<experiment_dir>/checkpoints/`: `pre_ema/` (raw) and `ema/` (the exponential moving average weights used for calling). The current best checkpoint is named in `ema/checkpoint` (`model_checkpoint_path`).
-- The WES workflow reads `model.example_info.json` from the selected WES checkpoint directory and passes that model-matched metadata to example generation and model export. The template remains for the separate legacy workflows only.
+- Checkpoints go under `<outdir>/training/experiment_<experiment>/checkpoints/`: `pre_ema/` (raw) and `ema/` (the exponential moving average weights used for calling). Each is named `checkpoint-<step>-<validation F1>-1`; `ExportSavedModel` exports the one with the highest F1 in its name. `ema/checkpoint` (`model_checkpoint_path`) points to the newest checkpoint, not the best, so don't use it to pick one.
+- The WES workflow reads `model.example_info.json` from the WES checkpoint directory and passes it to example generation and model export.
 
-### Checkpoint --> Parabricks Engine
-Parabricks only loads TensorRT engines, so `src/export_savedmodel.py` rebuilds DeepVariant's InceptionV3, loads the checkpoint with `model.load_weights`, and saves a SavedModel. tf2onnx then renames the tensors to NVIDIA's names (`input_1`, `classification`) and fixes the batch at 128. `trtexec` (TensorRT 10.14, matching Parabricks 4.7.1) builds the engine on the same GPU type that calls with it (H200). See [WORKFLOW.md](./WORKFLOW.md) for why each of these is required.
+### Checkpoint → Parabricks Engine
+Parabricks only loads TensorRT engines, so `src/export_savedmodel.py` rebuilds DeepVariant's InceptionV3, loads the checkpoint with `model.load_weights`, and saves a SavedModel. tf2onnx then renames the tensors to NVIDIA's names (`input_1`, `classification`) and fixes the batch at 128. `trtexec` (TensorRT 10.14, matching Parabricks 4.7.1) builds the engine on the same GPU type that calls with it. See [WORKFLOW.md](./WORKFLOW.md) for why each of these is required.
 
-- Output: checkpoints under `<experiment_dir>/checkpoints/`, split into `pre_ema/` (raw checkpoint) and `ema/` (Exponential Moving Average weights — the one used for inference — plus a full exported `saved_model/` and its own `example_info.json`). The "current"/best checkpoint is recorded in `ema/checkpoint`'s `model_checkpoint_path` field — read this rather than sorting filenames.
+## Train / Tune / Test Design
+- **Train:** 1,000 1KGP exomes (200 per superpopulation AFR/AMR/EAS/EUR/SAS), whole exome, 1KGP labels
+- **Tune (validation):** 50 1KGP exomes (10 per superpopulation), used for checkpoint selection
+- **Test:** 50 held-out 1KGP exomes (10 per superpopulation; 1KGP labels) and GIAB HG001–HG007 (NIST v4.2.1 truth), run only through the inference path
+
+Splits are by sample, so no individual appears in more than one set (`src/wes/split_run600_1000.csv`, `src/wes/train_manifest_run600.csv`, `src/wes/manifest_small_test_giab.csv`). The 1KGP labels are not independent truth and likely miss many real variants (especially indels), so GIAB is the gold-standard benchmark.
 
 ## Requirements
 - Singularity/Apptainer
-- A `jdk` module (Java 17+)
-- conda/mamba (or Miniforge module)
-- SLURM scheduler with GPU partition access
+- Java 17+ (FASRC: `jdk` module; St. Jude: installed by the setup script)
+- conda/mamba (or a Miniforge install)
+- A Slurm scheduler with GPU partition access (FASRC, St. Jude), or a multi-GPU VM for the local executor (Brev)
 
 ## Outputs
-Small final outputs stay in the pipeline folder; large ones go to `params.scratch`.
- 
+WES outputs go to `params.outdir` (set per experiment profile):
 ```
-results/                                          # home
-├── <sample_id>/deepvariant_<model_tag>/          # model_tag = stock | finetuned | converted_stock
-│   ├── <sample_id>_<region>_<model_tag>.vcf.gz
-│   └── <sample_id>_<region>_<model_tag>.vcf.gz.tbi
-└── joint/<model_tag>/
-    ├── <sample_id>_from_joint_<model_tag>.vcf.gz  (+ .tbi)
-    └── happy/
-        ├── <sample_id>_<model_tag>_happy_eval.summary.csv
-        ├── <sample_id>_<model_tag>_happy_eval.extended.csv
-        ├── <sample_id>_<model_tag>_happy_eval.roc.all.csv.gz
-        └── <sample_id>_<model_tag>_roc.png
-training/engines/<model_tag>.eng                  # home
- 
-<params.scratch>/                                 # netscratch (not backed up, purged periodically)
-├── work/                                         # Nextflow work directory
-├── work_wes/                                     # Nextflow work directory (WES)
-├── results/<sample_id>/deepvariant_<model_tag>/<...>.g.vcf.gz
-├── results/joint/<model_tag>/joint_<model_tag>.bcf
-└── training/experiment_<sample_id>/checkpoints/{pre_ema,ema}/
+<params.outdir>/
+├── <sample_id>/                                   # per-sample stock and fine-tuned VCFs (+ .tbi)
+├── training/experiment_<experiment>/checkpoints/{pre_ema,ema}/
+├── engines/<model_tag>.eng                        # TensorRT engines
+└── joint/<model_tag>/happy/                       # hap.py output per sample (model_tag = stock | finetuned)
+    ├── <sample_id>_<model_tag>_happy_eval.summary.csv
+    ├── <sample_id>_<model_tag>_happy_eval.extended.csv
+    ├── <sample_id>_<model_tag>_happy_eval.roc.all.csv.gz
+    └── <sample_id>_<model_tag>_roc.png
 ```
+The hap.py folder is under `joint/` even when joint genotyping is off. The Nextflow work directory is set per cluster profile (e.g. `$DV_WORK/work_newhpc` on St. Jude). Run `src/collect_results.sh` to copy a finished run's tables, figures, model and logs into [training_evaluation_results](./training_evaluation_results/README.md).
 
 ### Interpreting `*.summary.csv`
-
-One row per variant type (`SNP`, `INDEL`) × filter level (`ALL`, `PASS`). For accuracy assessment, use the **`PASS`** rows — these reflect DeepVariant's actual filtered output, matching real-world usage. Compare the `stock` and `finetuned` summary CSVs for the same evaluation sample/region to assess fine-tuning's effect.
-
-See [test_results/NA12878_<model_tag>_happy_eval.summary.csv](./test_results) and [test_results/NA12878_<model_tag>_roc.png](./test_results) for test results on GIAB HG001 chr20:1000000:2000000 for the stock and fine-tuned DeepVariant models.
+One row per variant type (`SNP`, `INDEL`) × filter level (`ALL`, `PASS`). For accuracy assessment, use the **`PASS`** rows; these reflect DeepVariant's filtered output, matching real-world usage. Compare the `stock` and `finetuned` summaries for the same sample to assess fine-tuning's effect. Results in [training_evaluation_results](./training_evaluation_results/README.md) are pooled over samples (summed TP/FP/FN).
 
 | Column | Meaning |
 |---|---|
-| `TRUTH.TOTAL` | Number of GIAB truth variants within the evaluated region |
+| `TRUTH.TOTAL` | Number of truth variants within the evaluated region |
 | `TRUTH.TP` | Truth variants correctly called (true positives) |
 | `TRUTH.FN` | Truth variants missed (false negatives) |
 | `QUERY.FP` | Called variants not in truth (false positives) |
-| `METRIC.Recall` | TP / (TP + FN) — fraction of real variants found |
-| `METRIC.Precision` | TP / (TP + FP) — fraction of calls that are correct |
+| `METRIC.Recall` | TP / (TP + FN): fraction of real variants found |
+| `METRIC.Precision` | TP / (TP + FP): fraction of calls that are correct |
 | `METRIC.F1_Score` | Harmonic mean of precision and recall |
-
-## Train / Test / Tune Design
-The held-out test set is chr20 (`manifest.csv`), run only through the inference path. HG003 is never trained on in either pipeline. Current WES manifests: HG002 chr1–5 train / chr21–22 tune for the smoke test, and HG00096 chr1 train / chr21 tune for the first 1000 Genomes test.
 
 ## Troubleshooting
 ### Parabricks
-- **"Chr chrN not found in the reference"**: `GRCh38_full.fa` has long FASTA headers (`>chr1  AC:… LN:…`). Parabricks needs a copy with headers trimmed to the name (`refs/GRCh38_pb.fa`), passed only to `Pb_*` steps.
-- **Same error from `make_examples` with a correct reference**: the confident BED must contain only the `-L` contig. `Pb_MakeExamples` subsets it with `awk`.
-- **`pbrun shuffle` exits silently after "Reading input"** on FASRC (Parabricks train 4.3.2). The pipeline uses Google's `shuffle_tfrecords_beam.py` instead.
+- **"Chr chrN not found in the reference"**: `GRCh38_full.fa` has long FASTA headers (`>chr1  AC:… LN:…`). Parabricks needs a copy with headers trimmed to the name (`refs/GRCh38_pb.fa`), passed only to Parabricks steps.
+- **`pbrun shuffle` exits silently after "Reading input"** on FASRC (Parabricks train 4.3.2). The pipeline has no shuffle step; if one is added, use Google's `shuffle_tfrecords_beam.py` (in `src/`) instead.
 - **Flatten shard lists after `groupTuple`**: Parabricks writes sharded TFRecords, so grouped outputs are lists of lists.
 
-### Checkpoint --> Engine Conversion
+### Checkpoint → Engine Conversion
 - **"Cuda failure: 2" when loading a custom engine**: the engine's tensor names or batch size don't match NVIDIA's. Rename to `input_1` / `classification` and fix the batch at 128 (`ConvertOnnx`). It is not a memory problem.
 - **Custom calls are one genotype everywhere / hap.py scores 0**: check, in order:
   1. Did the weights load? `tf.train.Checkpoint(model=...).restore(...).expect_partial()` silently loads nothing for the pretrained checkpoint; use `model.load_weights`. The export now fails if the last layer's weights are unchanged.
   2. Pixel scaling: Parabricks feeds already-scaled input, so the exported graph must **not** apply `(x − 128) / 128` again.
   3. `src/check_ckpt.py` and `src/check_onnx.py` test the checkpoint and ONNX model on 128–512 labelled test examples on CPU (expect ~0.95 accuracy).
-- **Engines are GPU-specific**: build on the same partition that calls with them. FASRC `gpu_test` nodes are A100 MIG 20 GB slices; `gpu_h200` works.
+- **Engines are GPU-specific**: build on the same GPU type that calls with them. FASRC `gpu_test` nodes are A100 MIG 20 GB slices; `gpu_h200` works.
 - **`trtexec` / TensorRT Python hang at "Loading standard plugins"** on FASRC when loading an engine; inspect engines with `strings` instead.
 
-### Storage
-- Nextflow's work directory holds every intermediate file, and `publishDir mode: 'copy'` duplicates what it publishes. Keep `workDir` on netscratch and publish only small outputs to home.
+### Cluster
+- **Storage**: Nextflow's work directory holds every intermediate file, and `publishDir mode: 'copy'` duplicates what it publishes. Keep `workDir` on scratch and publish only small outputs to home.
+- **St. Jude: no `/scratch` on compute nodes**: the base config uses node-local `/scratch` for `FetchCram`/`StreamMakeExamples`/`StreamCall`; `newhpc` sets `scratch = false`.
+- **St. Jude: compute nodes only have Java 8**: `environment_setup_stjude.sh` installs Java 17 with Miniforge and sets `NXF_JAVA_HOME`.
+- **St. Jude: multi-GPU training hangs or fails on H100 nodes**: `newhpc` passes `NCCL_P2P_DISABLE=1,NCCL_NVLS_ENABLE=0,NCCL_CUMEM_ENABLE=0` to `Train` and excludes a failing GPU node (`nodegpu303`).
 
 ### Evaluation + Training
-- **SSL cert errors inside Singularity containers**: minimal biocontainers used for this project lacked a CA bundle; `environment_setup.sh` copies the host's bundle to `./certs/` and processes pass it via `SSL_CERT_FILE`/`CURL_CA_BUNDLE`.
-- **hap.py's confident BED must be intersected to the called region** — passing the genome-wide GIAB confident BED against a region-limited VCF produces near-zero recall (everything outside the called region counts as a false negative). Always use the region-restricted `IntersectConfidentBed` output, never the raw GIAB BED, for region-limited runs.
-- **hap.py version matters**: newer `hap.py`/`rtg-tools` builds (as resolved by an unpinned `mamba create`) can hit a `regex_error` crash inside `quantify`'s default `--roc-regions '*'` handling, which cannot be worked around via CLI flags (hap.py appends rather than overrides). Fix: pin `hap.py=0.3.14` explicitly in `environment_setup.sh`.
-- **RTG Tools auto-sizes its JVM heap off total physical node RAM**, not SLURM cgroup limit — causes silent OOM-kills (exit 137) under SLURM even with generous `memory` directives. Fix: `environment_setup.sh` sets `RTG_MEM=20G` in the conda env's `rtg.cfg`. (a similar value under your job's actual allocation could also be used)
-- **Example channels must match the checkpoint**: the WES path now consumes the official WES checkpoint's `model.example_info.json`; the pinned runtime still needs a restore/inference check before the pilot.
-- **Apache Beam's `DirectRunner` silently delegates to `PrismRunner`** (a local portable job-service runner, Beam ~2.59+), communicating over real local gRPC — this caused "Socket closed"/`DEADLINE_EXCEEDED` failures on larger combined-region shuffles. Fix: pass `--job_server_timeout=600` to `shuffle_tfrecords_beam.py`.
-- **Finding the "current" checkpoint**: read TF's own `CheckpointManager` proto (`ema/checkpoint`'s `model_checkpoint_path` field), which is the authoritative pointer to the best/current checkpoint.
-
+- **SSL cert errors inside Singularity containers**: minimal biocontainers lacked a CA bundle; the setup scripts copy the host's bundle to `./certs/` and processes pass it via `SSL_CERT_FILE`/`CURL_CA_BUNDLE`.
+- **hap.py's confident BED must be intersected to the called region**: passing the genome-wide GIAB confident BED against a region-limited VCF gives near-zero recall (everything outside the called region counts as a false negative). Always use the `IntersectConfidentBed` output.
+- **hap.py version matters**: newer `hap.py`/`rtg-tools` builds (from an unpinned `mamba create`) can hit a `regex_error` crash inside `quantify`'s default `--roc-regions '*'` handling, which cannot be worked around with CLI flags. Fix: pin `hap.py=0.3.14` in the setup script.
+- **RTG Tools sizes its JVM heap from total node RAM**, not the Slurm cgroup limit, causing silent OOM-kills (exit 137). Fix: the setup scripts set `RTG_MEM=20G` in the conda env's `rtg.cfg`.
+- **Apache Beam's `DirectRunner` silently delegates to `PrismRunner`** (Beam ~2.59+), communicating over local gRPC; this caused "Socket closed"/`DEADLINE_EXCEEDED` failures on larger shuffles. Fix: pass `--job_server_timeout=600` to `shuffle_tfrecords_beam.py`.
+- **Finding the best checkpoint**: take the highest validation F1 from the checkpoint file names (`checkpoint-<step>-<F1>-1`). `ema/checkpoint`'s `model_checkpoint_path` is the newest checkpoint, not the best (on the pilot it pointed to step 2,304, F1 0.941, instead of step 128, 0.981).
 ### WES
-- **GLnexus drops single-sample variants with `--config DeepVariantWES`**: DeepVariant 1.10's WES model caps QUAL near 25 (both Google DeepVariant and Parabricks), under that preset's allele-quality cut. On HG003 chr20 this lost 82 private SNPs (recall 0.865 instead of 0.995). Use `--config DeepVariant`.
+- **GLnexus drops single-sample variants with `--config DeepVariantWES`**: DeepVariant 1.10's WES model caps QUAL near 25, under that preset's allele-quality cut. On HG003 chr20 this lost 82 private SNPs (recall 0.865 instead of 0.995). Use `--config DeepVariant`. Fine-tuned models have even lower QUAL, so check QUAL before joint genotyping.
 - **Empty eval BED makes hap.py score the whole genome**: a failing `bedtools` hidden behind `| sort` left `IntersectConfidentBed` with an empty BED. The process now uses `set -o pipefail` and fails on an empty output.
 - **1000 Genomes label VCFs name contigs `1`, not `chr1`**: `ExtractTruth` strips `chr` from the query BED and renames contigs back with `bcftools annotate --rename-chrs`.
 - **`bcftools view -s S -i 'GT="alt"'` in one command keeps sites where *any* sample is non-ref**: subset with `-s` first, then filter in a second `bcftools view` (36,530 vs 823 labels on HG00096 chr20).
-- **Reading the 1000 Genomes VCFs over https with `-R` times out (exit 140)**: one remote request per target interval. Download the per-chromosome VCFs to scratch once (`DOWNLOAD_1KG_LABELS=1`).
+- **Reading the 1000 Genomes VCFs over https with `-R` times out (exit 140)**: one remote request per target interval. Download the per-chromosome VCFs to scratch once (see [Setup](#setup)).
+- **EBI downloads occasionally contain error text in place of data**: `FetchCram` checks each byte range, re-fetches and patches any `<Error><Code>` block, and runs `samtools quickcheck` on the result.
 
 ## References
 - [FASRC HPC Documentation](https://docs.rc.fas.harvard.edu)
@@ -218,4 +197,3 @@ The held-out test set is chr20 (`manifest.csv`), run only through the inference 
 - [1000 Genomes GRCh38 phased callset (20190312)](https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000_genomes_project/release/20190312_biallelic_SNV_and_INDEL/)
 - [1000 Genomes exome targets (GRCh38)](https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000_genomes_project/working/20190125_coords_exon_target/)
 - [Google GIAB sequencing data (WES BAMs)](https://console.cloud.google.com/storage/browser/brain-genomics-public/research/sequencing/grch38)
-
